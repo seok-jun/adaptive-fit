@@ -113,13 +113,14 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             verifyOverlappingPoints(app);
             verifyGoalAvailability(app);
             check(fixture.equals(fingerprint(app, true)), "records views changed workout or coaching files");
-            verifyDaySummary(app);
             verifyContrast(app);
             seedPointSelection(app);
             Map<String, String> pointFixture = fingerprint(app, true);
             verifyAdjacentDates(app);
             verifyCrowdedPoints(app);
             check(pointFixture.equals(fingerprint(app, true)), "point selection changed workout or coaching files");
+            // Opening the DAY summary can initialize coaching.db on a fresh install.
+            verifyDaySummary(app);
             result.putString("stream", "PASS schemas 1–5 and v4 dashboard to detail with unchanged stores; "
                     + "concurrent WAL insert and consistent list/session rows; overlapping point taps and accessibility; "
                     + "four distinct adjacent-date point taps and repeated crowded taps through wraparound; "
