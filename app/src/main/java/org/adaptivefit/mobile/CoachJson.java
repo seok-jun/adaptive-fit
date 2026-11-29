@@ -109,17 +109,27 @@ final class CoachJson {
         return response;
     }
 
-    /**
-     * An independent linear guard: outside strings only JSON's own characters may appear. It also covers
-     * member separators and literal spellings (';', NULL) that a JsonReader may tolerate when not lenient.
-     */
+    /** Checks string escapes and token characters that Android's JsonReader can accept even in strict mode. */
     private static boolean plainJson(String body) {
         boolean quoted = false;
         for (int i = 0; i < body.length(); i++) {
             char c = body.charAt(i);
             if (quoted) {
-                if (c == '\\') i++;
-                else if (c == '"') quoted = false;
+                if (c < 0x20) return false;
+                if (c == '"') {
+                    quoted = false;
+                } else if (c == '\\') {
+                    if (++i == body.length()) return false;
+                    char escape = body.charAt(i);
+                    if (escape == 'u') {
+                        if (i + 4 >= body.length()) return false;
+                        for (int digit = 0; digit < 4; digit++) {
+                            if ("0123456789abcdefABCDEF".indexOf(body.charAt(++i)) < 0) return false;
+                        }
+                    } else if ("\"\\/bfnrt".indexOf(escape) < 0) {
+                        return false;
+                    }
+                }
             } else if (c == '"') {
                 quoted = true;
             } else if (OUTSIDE_STRINGS.indexOf(c) < 0) {

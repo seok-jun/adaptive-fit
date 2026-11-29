@@ -41,6 +41,7 @@ public final class CoachProviderTest extends Instrumentation {
             checkOpenAiRequestAndParse();
             checkOpenAiReplyRejections();
             checkAnthropicRequestAndParse();
+            checkJsonStringEscapes();
             checkTransportFailures();
             checkModelLists();
             checkMainThreadGuard();
@@ -113,6 +114,30 @@ public final class CoachProviderTest extends Instrumentation {
     private void install(FakeHttp.Script script) {
         http = new FakeHttp(script);
         CoachHttp.connector = http;
+    }
+
+    private void checkJsonStringEscapes() throws Exception {
+        String template = reply("req-cardio-1", "[\"" + CARDIO_REF + "\"]", "{\"minutes\":20}");
+        String feedback = "어제 목표 30분 중 20분을 했어요.";
+        List<DailyCoach.Provider> providers = Arrays.asList(
+                new OpenAiCoach(KEY, "gpt-6.2-sol", null),
+                new AnthropicCoach(KEY, "claude-opus-5-5", null, false));
+        for (DailyCoach.Provider provider : providers) {
+            stage = provider.getClass().getSimpleName() + " JSON string escapes";
+            for (String invalid : Arrays.asList("\\q", "\n", "\t", "\0", "\\u12", "\\u00G0", "\\u１２３４")) {
+                String text = template.replace(feedback, "prefix" + invalid + "suffix");
+                installVendorReply(text);
+                check(failure(provider, cardio()) == DailyCoach.Failure.Kind.INVALID, stage);
+            }
+            String escaped = "before\\\"\\\\\\/\\b\\f\\n\\r\\t\\uD55Cafter";
+            installVendorReply(template.replace(feedback, escaped));
+            check("before\"\\/\b\f\n\r\t한after".equals(provider.answer(cardio()).feedback()), stage);
+        }
+    }
+
+    private void installVendorReply(String text) {
+        install(exchange -> FakeHttp.Answer.ok(exchange.getURL().getHost().equals(CoachHttp.OPENAI)
+                ? openAi(text) : anthropic(text, "end_turn")));
     }
 
     private void checkOpenAiRequestAndParse() throws Exception {
