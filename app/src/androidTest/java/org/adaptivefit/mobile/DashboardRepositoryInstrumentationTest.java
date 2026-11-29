@@ -64,6 +64,7 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
             check(fixture.directory.mkdir(), "synthetic cache directory");
             DashboardRepository repository = new DashboardRepository(fixture);
             verifyEmpty(repository, fixture, worker);
+            check(fixture.databases.mkdir(), "create synthetic databases directory");
             SQLiteDatabase db = workouts.getWritableDatabase();
             insertRecords(db, fixture, coaching);
             FeedbackRepository feedback = new FeedbackRepository(workouts, coaching);
@@ -302,7 +303,6 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
 
         @Override public SQLiteDatabase openOrCreateDatabase(String file, int mode, SQLiteDatabase.CursorFactory factory,
                                                               DatabaseErrorHandler errors) {
-            check(databases.isDirectory() || databases.mkdir(), "create synthetic databases directory");
             return SQLiteDatabase.openOrCreateDatabase(getDatabasePath(file).getPath(), factory, errors);
         }
 
