@@ -34,6 +34,8 @@
     <string name="records_range">%1$s – %2$s</string>
     <string name="records_plot_summary">%1$s. 세트 %2$d개. 최고 %3$s kg, 최근 %4$s kg. 구간 반복 세트 %5$d개.</string>
     <string name="records_plot_action">세트 점 상세</string>
+    <string name="records_plot_date_guide">왼쪽부터 기록순 · 점을 눌러 날짜 확인</string>
+    <string name="records_plot_crowded_guide">왼쪽부터 기록순 · 점을 눌러 날짜 확인\n같은 곳을 다시 누르면 다음 세트 표시</string>
     <string name="records_point_details">%1$s · %2$s kg × %3$d회 · 구간 반복 %4$d회</string>
     <string name="records_weekly_volume">주간 총 운동량</string>
     <string name="records_week_actual">이번 주 %1$s kg×회</string>

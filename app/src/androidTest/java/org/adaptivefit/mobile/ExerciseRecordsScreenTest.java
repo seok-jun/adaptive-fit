@@ -30,6 +30,7 @@ import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.text.NumberFormat;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -50,8 +51,13 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     private static final String BENCH = "벤치 프레스";
     private static final String SQUAT = "스쿼트";
     private static final String OVERLAP = "합성 B";
+    private static final String ADJACENT = "인접 날짜";
+    private static final String CROWDED = "밀집 세트";
     private static final long CITED = 10;
     private static final long OVERLAP_CITED = 11;
+    private static final long EARLIER_CITED = 20;
+    private static final long LATER_CITED = 22;
+    private static final int CROWDED_COUNT = 32;
     private static final List<String> PERIODS = List.of("records_period_FOUR", "records_period_EIGHT",
             "records_period_TWELVE", "records_period_ALL");
     private boolean night;
@@ -109,13 +115,20 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(fixture.equals(fingerprint(app, true)), "records views changed workout or coaching files");
             verifyDaySummary(app);
             verifyContrast(app);
+            seedPointSelection(app);
+            Map<String, String> pointFixture = fingerprint(app, true);
+            verifyAdjacentDates(app);
+            verifyCrowdedPoints(app);
+            check(pointFixture.equals(fingerprint(app, true)), "point selection changed workout or coaching files");
             result.putString("stream", "PASS schemas 1–5 and v4 dashboard to detail with unchanged stores; "
                     + "concurrent WAL insert and consistent list/session rows; overlapping point taps and accessibility; "
+                    + "four distinct adjacent-date point taps and repeated crowded taps through wraparound; "
                     + "unavailable, zero and positive goal counts; full Korean date summaries in English locale; "
                     + "all four period buttons visible; dashboard entries, DAY summary, empty, recent five, expansion, "
                     + "cardio, evidence, restoration, store digests and contrast.\nScreenshots: files/"
                     + screenshotName("top") + ", files/" + screenshotName("body")
-                    + ", files/" + screenshotName("plot") + "\n");
+                    + ", files/" + screenshotName("plot") + ", files/" + screenshotName("adjacent-selection")
+                    + ", files/" + screenshotName("crowded-selection") + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL\n" + Log.getStackTraceString(failure));
@@ -520,6 +533,76 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
+    private void verifyAdjacentDates(Context app) throws Exception {
+        LocalDate earlier = today.minusDays(1);
+        open(ExerciseRecordsActivity.evidenceIntent(app, ADJACENT, today, new long[]{EARLIER_CITED, LATER_CITED}),
+                "records_evidence_banner");
+        ui(window -> first(window, "records_period_FOUR").performClick());
+        View plot = awaitView(current, root -> first(root, "records_plot_surface"), "adjacent dates plot");
+        List<Rect> targets = new ArrayList<>();
+        ui(window -> {
+            check(first(window, "records_period_FOUR").isSelected(), "adjacent dates use the review's four-week period");
+            check(text(first(window, "records_plot_guide")).equals("왼쪽부터 기록순 · 점을 눌러 날짜 확인"),
+                    "date guide explains displaced centers");
+            Rect row = citationRow(plot);
+            int y = row.centerY();
+            Rect earlierRing = plotPixels(plot, R.color.chart_evidence, y, 0, row.centerX());
+            Rect laterRing = plotPixels(plot, R.color.chart_evidence, y, row.centerX());
+            int earlierColor = today.getDayOfWeek() == DayOfWeek.MONDAY
+                    ? R.color.chart_lower_soft : R.color.chart_lower;
+            Rect earlierDot = plotPixels(plot, earlierColor, y, earlierRing.right, laterRing.left);
+            Rect laterDot = plotPixels(plot, R.color.chart_lower, y, laterRing.right);
+            targets.addAll(List.of(earlierRing, earlierDot, laterRing, laterDot));
+            for (int i = 0; i < targets.size(); i++) {
+                check(!targets.get(i).isEmpty(), "rendered adjacent-date target " + i);
+                if (i > 0) {
+                    check(targets.get(i).centerX() - targets.get(i - 1).centerX() >= dp(app, 48) - 1,
+                            "adjacent-date centers must be at least 48 dp apart");
+                }
+            }
+        });
+        List<String> expected = List.of(
+                expectedDate(earlier) + " · 60 kg × 8회 · 구간 반복 2회",
+                expectedDate(earlier) + " · 60 kg × 7회 · 구간 반복 0회",
+                expectedDate(today) + " · 60 kg × 9회 · 구간 반복 3회",
+                expectedDate(today) + " · 60 kg × 6회 · 구간 반복 1회");
+        for (int i = 0; i < targets.size(); i++) {
+            Rect target = targets.get(i);
+            tapPlot(plot, new Point(i % 2 == 0 ? target.left : target.centerX(), target.centerY()));
+            String label = expected.get(i);
+            ui(window -> verifyPoint(window, label));
+        }
+        Rect earlierRing = targets.get(0);
+        tapPlot(plot, new Point(earlierRing.left, earlierRing.centerY()));
+        ui(window -> verifyPoint(window, expected.get(0)));
+        capture(app, "adjacent-selection");
+        close();
+    }
+
+    private void verifyCrowdedPoints(Context app) throws Exception {
+        open(ExerciseRecordsActivity.evidenceIntent(app, CROWDED, today, new long[0]), "records_plot");
+        View plot = awaitView(current, root -> first(root, "records_plot_surface"), "crowded plot");
+        Point target = new Point(dp(app, 43), dp(app, 21));
+        ui(window -> {
+            check(text(first(window, "records_plot_guide")).contains("같은 곳을 다시 누르면 다음 세트 표시"),
+                    "crowded plot explains repeated taps");
+            check(plotPixels(plot, R.color.chart_lower, target.y, 0).contains(target.x, target.y),
+                    "leftmost crowded dot is rendered at the tap location");
+        });
+        float radius = 24 * app.getResources().getDisplayMetrics().density;
+        int span = plot.getWidth() - dp(app, 24) - target.x;
+        int candidates = 1 + (int) Math.floor(radius * (CROWDED_COUNT - 1) / span);
+        check(candidates > 1 && candidates < CROWDED_COUNT, "taps cover a subset of the crowded points");
+        for (int i = 0; i <= candidates; i++) {
+            tapPlot(plot, target);
+            int reps = 1 + i % candidates;
+            String label = expectedDate(today) + " · 60 kg × " + reps + "회 · 구간 반복 0회";
+            ui(window -> verifyPoint(window, label));
+            if (i == 1) capture(app, "crowded-selection");
+        }
+        close();
+    }
+
     private void tapPlot(View plot, Point point) {
         int[] screen = new int[2];
         runOnMainSync(() -> plot.requestRectangleOnScreen(new Rect(0, 0, plot.getWidth(), plot.getHeight()), true));
@@ -595,6 +678,30 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 }
                 db.execSQL("INSERT INTO daily_goal(day,kind,exercise,reps,sets,minutes) VALUES(?,'cardio','',0,0,25)",
                         new Object[]{today.toString()});
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
+    private void seedPointSelection(Context app) {
+        try (WorkoutStore store = new WorkoutStore(app)) {
+            SQLiteDatabase db = store.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                for (String name : List.of(ADJACENT, CROWDED)) {
+                    db.execSQL("INSERT INTO exercise(name,weight,goal) VALUES(?, '60', 8)", new Object[]{name});
+                }
+                long earlier = millis(today.minusDays(1));
+                long later = millis(today);
+                set(db, EARLIER_CITED, ADJACENT, 60, 8, 2, earlier, null);
+                set(db, EARLIER_CITED + 1, ADJACENT, 60, 7, 0, earlier + 1, null);
+                set(db, LATER_CITED, ADJACENT, 60, 9, 3, later, null);
+                set(db, LATER_CITED + 1, ADJACENT, 60, 6, 1, later + 1, null);
+                for (int i = 0; i < CROWDED_COUNT; i++) {
+                    set(db, 30 + i, CROWDED, 60, i + 1, 0, later + i, null);
+                }
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
@@ -770,6 +877,10 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private static Rect plotPixels(View plot, int color, int row, int left) {
+        return plotPixels(plot, color, row, left, plot.getWidth());
+    }
+
+    private static Rect plotPixels(View plot, int color, int row, int left, int right) {
         int width = plot.getWidth();
         int height = row < 0 ? plot.getHeight() : 1;
         Bitmap rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -784,7 +895,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             int expected = plot.getContext().getColor(color);
             for (int index = 0; index < pixels.length; index++) {
                 int x = index % width;
-                if (x >= left && pixels[index] == expected) {
+                if (x >= left && x < right && pixels[index] == expected) {
                     int pixelY = y + index / width;
                     hit.union(x, pixelY, x + 1, pixelY + 1);
                 }

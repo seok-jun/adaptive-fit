@@ -4,21 +4,21 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.adaptivefit.mobile.DashboardAggregation.SetPoint;
@@ -30,18 +30,12 @@ final class ExerciseRecordsPlot extends ChartView {
 
     private record Mark(SetPoint point, float x, float y, float radius) {}
 
-    private record Location(LocalDate date, BigDecimal kg) {
-        Location(SetPoint point) { this(point.date(), point.kg().stripTrailingZeros()); }
-    }
-
-    private final List<Mark> marks = new ArrayList<>();
     private final ExerciseRecordsData.Report report;
     private final Set<Long> evidence;
     private final LocalDate monday;
+    private final TextView guide;
     private final TextView details;
-    private final InteractivePlot plot;
     private double maxKg;
-    private int selected = -1;
 
     ExerciseRecordsPlot(Context context, ExerciseRecordsData.Report report, Set<Long> evidence, LocalDate monday) {
         super(context);
@@ -49,9 +43,13 @@ final class ExerciseRecordsPlot extends ChartView {
         this.evidence = evidence;
         this.monday = monday;
 
-        plot = new InteractivePlot(context);
+        InteractivePlot plot = new InteractivePlot(context);
         plot.setTag("records_plot_surface");
         addBeforeCaption(plot, new LayoutParams(LayoutParams.MATCH_PARENT, dp(192)));
+        guide = label();
+        guide.setTag("records_plot_guide");
+        guide.setText(R.string.records_plot_date_guide);
+        addBeforeCaption(guide, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         details = label();
         details.setTag("records_point_details");
         details.setGravity(Gravity.CENTER);
@@ -71,6 +69,7 @@ final class ExerciseRecordsPlot extends ChartView {
         if (points.isEmpty()) {
             summarize(pair(range, text(R.string.records_empty_period)));
             plot.setFocusable(false);
+            guide.setVisibility(GONE);
         } else {
             SetPoint latest = points.get(points.size() - 1);
             summarize(text(R.string.records_plot_summary, range, points.size(), number(maxKg),
@@ -80,9 +79,17 @@ final class ExerciseRecordsPlot extends ChartView {
 
     private final class InteractivePlot extends View {
         private final RectF bounds = new RectF();
+        private final List<Mark> marks = new ArrayList<>();
+        private final float pointSpacing;
+        private final int touchSlop;
+        private boolean crowded;
+        private int selected = -1;
+        private PointF tapAnchor;
 
         InteractivePlot(Context context) {
             super(context);
+            pointSpacing = POINT_TARGET_DP * getResources().getDisplayMetrics().density;
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             if (!report.points().isEmpty()) {
                 setClickable(true);
                 setFocusable(true);
@@ -93,26 +100,21 @@ final class ExerciseRecordsPlot extends ChartView {
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
             marks.clear();
+            tapAnchor = null;
             bounds.set(dp(43), dp(21), width - dp(24), height - dp(24));
             if (bounds.width() <= 0 || bounds.height() <= 0) return;
+
+            List<SetPoint> points = report.points();
+            crowded = ExerciseRecordsPlotLayout.isCrowded(points.size(), bounds.width(), pointSpacing);
+            guide.setText(crowded ? R.string.records_plot_crowded_guide : R.string.records_plot_date_guide);
+            float[] centers = ExerciseRecordsPlotLayout.centers(points, report.start(), report.end(),
+                    bounds.left, bounds.right, pointSpacing);
             double max = maxKg == 0 ? 1 : maxKg;
-            long start = report.start().toEpochDay(), end = report.end().toEpochDay();
-            Map<Location, Integer> counts = new HashMap<>();
-            for (SetPoint point : report.points()) counts.merge(new Location(point), 1, Integer::sum);
-            Map<Location, Integer> slots = new HashMap<>();
-            for (SetPoint point : report.points()) {
-                Location location = new Location(point);
-                float x = position(point.date().toEpochDay(), start, end, bounds.left, bounds.right);
+            for (int i = 0; i < points.size(); i++) {
+                SetPoint point = points.get(i);
                 float y = position(point.kg().doubleValue(), 0, max, bounds.bottom, bounds.top);
-                int count = counts.get(location);
-                if (count > 1) {
-                    float span = Math.min(bounds.width(), dp(POINT_TARGET_DP) * (count - 1f));
-                    float first = Math.max(bounds.left, Math.min(x - span / 2, bounds.right - span));
-                    int slot = slots.merge(location, 1, Integer::sum) - 1;
-                    x = first + span * slot / (count - 1);
-                }
                 float radius = dp(3) + dp(6) * (float) Math.sqrt((point.totalReps() - 1) / 99f);
-                marks.add(new Mark(point, x, y, radius));
+                marks.add(new Mark(point, centers[i], y, radius));
             }
         }
 
@@ -125,22 +127,32 @@ final class ExerciseRecordsPlot extends ChartView {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            boolean repeatsTap = tapAnchor != null && Math.hypot(x - tapAnchor.x, y - tapAnchor.y) <= touchSlop;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (nearest(event.getX(), event.getY()) < 0) return false;
+                    if (!repeatsTap) {
+                        tapAnchor = null;
+                        if (nextTouchTarget(x, y, -1) < 0) return false;
+                    }
                     setPressed(true);
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (!isPressed()) return false;
                     setPressed(false);
-                    int index = nearest(event.getX(), event.getY());
+                    PointF anchor = repeatsTap ? tapAnchor : null;
+                    int index = anchor == null ? preferredTouchTarget(x, y)
+                            : nextTouchTarget(anchor.x, anchor.y, selected);
+                    tapAnchor = null;
                     if (index >= 0) {
                         selected = index;
                         performClick();
+                        if (crowded) tapAnchor = anchor == null ? new PointF(x, y) : anchor;
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     setPressed(false);
+                    tapAnchor = null;
                     return true;
                 default:
                     return isPressed();
@@ -175,6 +187,56 @@ final class ExerciseRecordsPlot extends ChartView {
             }
             return super.performAccessibilityAction(action, arguments);
         }
+
+        private int nextTouchTarget(float x, float y, int after) {
+            // Keep the original tap's candidate set stable despite small finger movements.
+            int first = -1;
+            for (int i = 0; i < marks.size(); i++) {
+                Mark mark = marks.get(i);
+                if (Math.hypot(x - mark.x(), y - mark.y()) > pointSpacing / 2) continue;
+                if (i > after) return i;
+                if (first < 0) first = i;
+            }
+            return first;
+        }
+
+        private int preferredTouchTarget(float x, float y) {
+            double closest = Double.POSITIVE_INFINITY;
+            double closestOutline = Double.POSITIVE_INFINITY;
+            int nearest = -1;
+            int citedOutline = -1;
+            for (int i = 0; i < marks.size(); i++) {
+                Mark mark = marks.get(i);
+                double distance = Math.hypot(x - mark.x(), y - mark.y());
+                if (distance > pointSpacing / 2) continue;
+                if (distance < closest) {
+                    closest = distance;
+                    nearest = i;
+                }
+                if (evidence.contains(mark.point().id())) {
+                    double offset = Math.abs(distance - (mark.radius() + dp(4)));
+                    if (offset <= dp(2) && offset < closestOutline) {
+                        closestOutline = offset;
+                        citedOutline = i;
+                    }
+                }
+            }
+            return citedOutline >= 0 ? citedOutline : nearest;
+        }
+
+        private void showPoint(int index) {
+            tapAnchor = null;
+            selected = index;
+            SetPoint point = report.points().get(index);
+            String label = text(R.string.records_point_details, dateLabel(point.date()),
+                    number(point.kg().doubleValue()), point.totalReps(), point.partialReps());
+            details.setText(label);
+            setContentDescription(label);
+            details.setVisibility(VISIBLE);
+            // A smooth scroll can intercept the next tap on the plot.
+            details.post(() -> details.requestRectangleOnScreen(
+                    new Rect(0, 0, details.getWidth(), details.getHeight()), true));
+        }
     }
 
     private void drawAxis(Canvas canvas, RectF bounds) {
@@ -208,42 +270,6 @@ final class ExerciseRecordsPlot extends ChartView {
             paint.setTextAlign(Paint.Align.CENTER);
             canvas.drawText(Integer.toString(point.totalReps()), mark.x(), mark.y() - mark.radius() - dp(5), paint);
         }
-    }
-
-    private int nearest(float x, float y) {
-        float distance = dp(POINT_TARGET_DP) / 2f;
-        float ringDistance = dp(2);
-        int citedOutline = -1;
-        int nearest = -1;
-        for (int index = 0; index < marks.size(); index++) {
-            Mark mark = marks.get(index);
-            float candidate = (float) Math.hypot(x - mark.x(), y - mark.y());
-            if (evidence.contains(mark.point().id())) {
-                float offset = Math.abs(candidate - (mark.radius() + dp(4)));
-                if (offset <= ringDistance) {
-                    ringDistance = offset;
-                    citedOutline = index;
-                }
-            }
-            if (candidate <= distance) {
-                distance = candidate;
-                nearest = index;
-            }
-        }
-        return citedOutline >= 0 ? citedOutline : nearest;
-    }
-
-    private void showPoint(int index) {
-        selected = index;
-        SetPoint point = report.points().get(index);
-        String label = text(R.string.records_point_details, dateLabel(point.date()),
-                number(point.kg().doubleValue()), point.totalReps(), point.partialReps());
-        details.setText(label);
-        plot.setContentDescription(label);
-        details.setVisibility(VISIBLE);
-        // A smooth scroll can intercept the next tap on the plot.
-        details.post(() -> details.requestRectangleOnScreen(
-                new Rect(0, 0, details.getWidth(), details.getHeight()), true));
     }
 
     private String dateLabel(LocalDate date) { return ExerciseRecordsDates.format(date, report.end()); }
