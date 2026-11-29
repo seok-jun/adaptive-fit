@@ -40,7 +40,8 @@ public final class DashboardActivity extends Activity {
                 () -> startActivity(MainActivity.forRecording(this)),
                 day -> startActivity(FeedbackActivity.forDay(this, day)),
                 () -> startActivity(ExerciseRecordsActivity.intent(this)),
-                part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh);
+                part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh,
+                () -> startActivity(new Intent(this, BodyDetailActivity.class)));
         setContentView(home);
         Foundation.applySystemBars(getWindow(), home, true);
     }
@@ -87,6 +88,12 @@ public final class DashboardActivity extends Activity {
                 publish(loading, () -> home.showGoal(purpose));
             } catch (Exception failure) {
                 publish(loading, home::showGoalError);
+            }
+            try {
+                BodyRecords body = BodyRecords.read(getApplicationContext(), dates.today());
+                publish(loading, () -> home.showBody(body));
+            } catch (RuntimeException failure) {
+                publish(loading, home::showBodyError);
             }
             DashboardAggregation.Snapshot snapshot;
             try {
