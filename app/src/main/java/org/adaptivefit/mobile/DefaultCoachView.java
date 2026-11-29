@@ -1,7 +1,9 @@
 package org.adaptivefit.mobile;
 
 import android.content.Context;
+import android.content.Intent;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -9,6 +11,7 @@ import android.widget.TextView;
 final class DefaultCoachView extends LinearLayout {
     private final boolean cardio;
     private final TextView target, feedback;
+    private final Button settings;
 
     DefaultCoachView(Context context, boolean cardio) {
         super(context);
@@ -22,6 +25,33 @@ final class DefaultCoachView extends LinearLayout {
         feedback.setTag("default_feedback");
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         Foundation.add(this, feedback, R.dimen.space_small);
+        settings = new Button(context);
+        settings.setTag("default_coach_settings");
+        settings.setText(R.string.coach_settings_open);
+        settings.setOnClickListener(v -> context.startActivity(new Intent(context, CoachSettingsActivity.class)));
+        settings.setVisibility(GONE);
+        Foundation.add(this, settings, R.dimen.space_small);
+    }
+
+    static int failure(DailyCoach.Failure.Kind kind, int fallback) {
+        if (kind == null) return fallback;
+        return switch (kind) {
+            case AUTH -> R.string.coach_error_auth;
+            case RATE_LIMIT -> R.string.coach_error_rate;
+            case OFFLINE -> R.string.coach_error_offline;
+            case TIMEOUT -> R.string.coach_error_timeout;
+            case MODEL -> R.string.coach_error_model;
+            case SERVER -> R.string.coach_error_server;
+            case INVALID -> R.string.coach_error_invalid;
+            case TRUNCATED -> R.string.coach_error_truncated;
+            case REFUSED -> R.string.coach_error_refused;
+            case CHANGED -> R.string.coach_error_changed;
+        };
+    }
+
+    /** Problems the user can only fix in the connection settings. */
+    static boolean needsSettings(DailyCoach.Failure.Kind kind) {
+        return kind == DailyCoach.Failure.Kind.AUTH || kind == DailyCoach.Failure.Kind.MODEL;
     }
 
     void show(DefaultCoach.State state) {
@@ -45,10 +75,13 @@ final class DefaultCoachView extends LinearLayout {
                 case NO_PROVIDER -> R.string.daily_coach_no_provider;
                 case NO_GOAL -> R.string.daily_coach_need_goal;
                 case NO_RECORDS -> cardio ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
-                case FAILED -> R.string.default_coach_failed;
+                case ATTEMPTED -> R.string.default_coach_attempted;
+                case FAILED -> failure(state.failure(), R.string.default_coach_failed);
             };
             feedback.setText(message == 0 ? "" : getResources().getString(message));
         }
         feedback.setVisibility(feedback.length() == 0 ? GONE : VISIBLE);
+        settings.setVisibility(state.status() == DefaultCoach.Status.NO_PROVIDER || needsSettings(state.failure())
+                ? VISIBLE : GONE);
     }
 }

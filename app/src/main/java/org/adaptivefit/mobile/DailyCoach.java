@@ -15,8 +15,29 @@ final class DailyCoach {
         Response answer(Request request) throws Exception;
     }
 
-    // The connection issue installs a provider. No simulated feedback in the shipped app.
-    static volatile Provider provider;
+    /** A typed provider failure. The message is only the kind, never a key or a provider body. */
+    static final class Failure extends Exception {
+        enum Kind { AUTH, RATE_LIMIT, OFFLINE, TIMEOUT, MODEL, SERVER, INVALID, TRUNCATED, REFUSED, CHANGED }
+        final Kind kind;
+
+        Failure(Kind kind) {
+            super(kind.name(), null, false, false);
+            this.kind = kind;
+        }
+
+        static Failure forStatus(int status) {
+            if (status == 401 || status == 403) return new Failure(Kind.AUTH);
+            if (status == 429) return new Failure(Kind.RATE_LIMIT);
+            if (status == 400 || status == 404 || status == 422) return new Failure(Kind.MODEL);
+            if (status == 408) return new Failure(Kind.TIMEOUT);
+            // Redirects are disabled, so 3xx is a server problem as well as 5xx and 529.
+            return new Failure(Kind.SERVER);
+        }
+
+        static Kind of(Throwable failure) {
+            return failure instanceof Failure typed ? typed.kind : null;
+        }
+    }
 
     record Target(BigDecimal kg, int reps, int sets, int minutes) {
         boolean valid(boolean cardio) {

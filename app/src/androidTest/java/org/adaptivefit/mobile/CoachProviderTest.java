@@ -1,0 +1,384 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.os.Bundle;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Both vendor adapters against an injected connection, with the device's real org.json. */
+public final class CoachProviderTest extends Instrumentation {
+    private static final String KEY = "synthetic-test-key-0000";
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 29);
+    private static final String CARDIO_REF = "day:cardio:2026-11-28";
+    private static final String WEIGHT_REF = "day:weight:벤치 프레스:2026-11-28";
+    private String stage = "";
+    private FakeHttp http;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        int status = Activity.RESULT_CANCELED;
+        CoachHttp.Connector original = CoachHttp.connector;
+        try {
+            checkOpenAiRequestAndParse();
+            checkOpenAiReplyRejections();
+            checkAnthropicRequestAndParse();
+            checkTransportFailures();
+            checkModelLists();
+            checkMainThreadGuard();
+            result.putString("stream", "PASS coach providers: requests, headers, parsing, errors, model lists");
+            status = Activity.RESULT_OK;
+        } catch (Throwable failure) {
+            String trace = android.util.Log.getStackTraceString(failure).replace(KEY, "<redacted>");
+            result.putString("stream", "FAIL " + stage + "\n" + trace);
+        } finally {
+            CoachHttp.connector = original;
+        }
+        finish(status, result);
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static DailyCoach.Request cardio() {
+        return new DailyCoach.Request("req-cardio-1", null, "오늘 유산소 목표 시간을 제안해 주세요.", CoachingStore.MAINTAIN,
+                DAY, ZoneId.of("Asia/Seoul"), new DailyCoach.Target(null, 0, 0, 30), null,
+                Arrays.asList(new DailyCoach.Evidence(CARDIO_REF, "2026-11-28 유산소 실제 합계 20분"),
+                        new DailyCoach.Evidence("cardio:7", "2026-11-28T19:00:00+09:00 유산소 실제 20분")));
+    }
+
+    private static DailyCoach.Request weight() {
+        return new DailyCoach.Request("req-weight-1", "벤치 프레스", "오늘 목표?", CoachingStore.GROWTH, DAY,
+                ZoneId.of("Asia/Seoul"), new DailyCoach.Target(new BigDecimal("45"), 10, 4, 0), null,
+                Arrays.asList(new DailyCoach.Evidence(WEIGHT_REF, "2026-11-28 벤치 프레스 실제 합계 3세트"),
+                        new DailyCoach.Evidence("set:3", "2026-11-28T18:00:00+09:00 벤치 프레스 실제 40kg × 8회")));
+    }
+
+    private static String reply(String id, String refs, String proposal) {
+        return "{\"requestId\":\"" + id + "\",\"feedback\":\"어제 목표 30분 중 20분을 했어요.\",\"refs\":" + refs
+                + ",\"proposal\":" + proposal + "}";
+    }
+
+    private static String openAi(String text) throws Exception {
+        JSONObject message = new JSONObject().put("type", "message").put("role", "assistant").put("status", "completed")
+                .put("content", new JSONArray().put(new JSONObject().put("type", "output_text").put("text", text)
+                        .put("annotations", new JSONArray())));
+        JSONObject reasoning = new JSONObject().put("type", "reasoning").put("id", "rs_1")
+                .put("summary", new JSONArray());
+        // The top-level output_text is an SDK convenience; a valid-looking decoy proves it is not read.
+        return new JSONObject().put("id", "resp_1").put("object", "response").put("status", "completed")
+                .put("output_text", reply("req-cardio-1", "[\"" + CARDIO_REF + "\"]", "{\"minutes\":45}"))
+                .put("output", new JSONArray().put(reasoning).put(message)).toString();
+    }
+
+    private static String anthropic(String text, String stop) throws Exception {
+        return new JSONObject().put("id", "msg_1").put("type", "message").put("role", "assistant")
+                .put("model", "claude-opus-5-5").put("stop_reason", stop)
+                .put("content", new JSONArray()
+                        .put(new JSONObject().put("type", "thinking").put("thinking", "{\"requestId\":\"decoy\"}")
+                                .put("signature", "sig"))
+                        .put(new JSONObject().put("type", "text").put("text", text))).toString();
+    }
+
+    private DailyCoach.Failure.Kind failure(DailyCoach.Provider provider, DailyCoach.Request request) {
+        try {
+            provider.answer(request);
+        } catch (DailyCoach.Failure failure) {
+            return failure.kind;
+        } catch (Exception other) {
+            throw new AssertionError("untyped failure " + other.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private void install(FakeHttp.Script script) {
+        http = new FakeHttp(script);
+        CoachHttp.connector = http;
+    }
+
+    private void checkOpenAiRequestAndParse() throws Exception {
+        stage = "OpenAI Responses request mapping and raw output parsing";
+        String text = reply("req-cardio-1", "[\"" + CARDIO_REF + "\"]", "{\"minutes\":20}");
+        install(exchange -> FakeHttp.Answer.ok(openAi(text)));
+        DailyCoach.Response response = new OpenAiCoach(KEY, "gpt-6.2-sol", "xhigh").answer(cardio());
+        FakeHttp.Exchange sent = http.last();
+        check(http.opened.size() == 1, "one exchange per answer");
+        check(sent.getURL().toString().equals("https://api.openai.com/v1/responses"), "endpoint " + sent.redacted());
+        check("POST".equals(sent.getRequestMethod()), "method");
+        check(("Bearer " + KEY).equals(sent.headers.get("Authorization")), "bearer header " + sent.redacted());
+        check(!sent.headers.containsKey("x-api-key"), "anthropic header on OpenAI " + sent.redacted());
+        check("application/json".equals(sent.headers.get("Content-Type")), "content type");
+        check(!sent.getInstanceFollowRedirects() && !sent.getUseCaches(), "redirects or cache enabled");
+        check(sent.fixedLength() == sent.sent.size() && sent.fixedLength() > 0, "body not fixed-length streamed");
+        check(sent.connectTimeoutSet > 0 && sent.readTimeoutSet > 0, "unbounded timeouts");
+        check(!sent.onMain && sent.disconnected, "network on main or connection left open");
+        JSONObject body = new JSONObject(sent.body());
+        check("gpt-6.2-sol".equals(body.getString("model")), "model");
+        check(!body.getBoolean("store"), "store must be false");
+        check("xhigh".equals(body.getJSONObject("reasoning").getString("effort")), "effort");
+        check(body.getInt("max_output_tokens") == CoachModels.outputBudget("xhigh"), "output budget");
+        Set<String> keys = keys(body);
+        check(keys.equals(new HashSet<>(Arrays.asList("model", "instructions", "input", "store",
+                "max_output_tokens", "reasoning"))), "unexpected request fields " + keys);
+        JSONObject input = new JSONObject(body.getString("input"));
+        check(keys(input).equals(new HashSet<>(Arrays.asList("requestId", "kind", "exercise", "question", "goal",
+                "date", "timeZone", "yesterdayTarget", "todayTarget", "evidence"))), "input fields " + keys(input));
+        check("req-cardio-1".equals(input.getString("requestId")) && "cardio".equals(input.getString("kind"))
+                && input.getJSONObject("yesterdayTarget").getInt("minutes") == 30
+                && input.getJSONArray("evidence").length() == 2, "input content");
+        check("req-cardio-1".equals(response.requestId()) && response.refs().equals(Collections.singletonList(CARDIO_REF))
+                && response.proposal().minutes() == 20 && response.proposal().kg() == null, "parsed cardio reply");
+
+        install(exchange -> FakeHttp.Answer.ok(openAi(text)));
+        new OpenAiCoach(KEY, "gpt-4.1", null).answer(cardio());
+        JSONObject plain = new JSONObject(http.last().body());
+        check(!plain.has("reasoning") && plain.getInt("max_output_tokens") == CoachModels.outputBudget(null),
+                "default effort must omit the reasoning field");
+        install(exchange -> { throw new AssertionError("unsupported effort was sent"); });
+        check(failure(CoachLink.provider(new CoachSettings.Connection("g", CoachModels.Vendor.OPENAI, "gpt-4.1",
+                "high", Collections.emptyList(), false, true, KEY)), cardio()) == DailyCoach.Failure.Kind.MODEL
+                && http.opened.isEmpty(), "unsupported effort must fail before sending");
+    }
+
+    private void checkOpenAiReplyRejections() throws Exception {
+        stage = "OpenAI and shared reply rejection";
+        OpenAiCoach coach = new OpenAiCoach(KEY, "gpt-6.2-astra", null);
+        String good = "[\"" + CARDIO_REF + "\"]";
+        Object[][] cases = {
+                {reply("req-other", good, "{\"minutes\":20}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", "[\"day:cardio:2020-01-01\"]", "{\"minutes\":20}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", "[]", "{\"minutes\":20}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "{\"minutes\":20.0}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "{\"minutes\":-5}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "{\"minutes\":20,\"kg\":40}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "{\"kg\":40,\"reps\":8,\"sets\":3}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "{\"minutes\":\"20\"}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "null").replace("}", ",\"extra\":1}"), DailyCoach.Failure.Kind.INVALID},
+                {reply("req-cardio-1", good, "null") + " trailing", DailyCoach.Failure.Kind.INVALID},
+                {"{\"requestId\":\"req-cardio-1\",\"feedback\":\"잘림", DailyCoach.Failure.Kind.INVALID},
+        };
+        for (Object[] item : cases) {
+            install(exchange -> FakeHttp.Answer.ok(openAi((String) item[0])));
+            check(failure(coach, cardio()) == item[1], "accepted invalid reply: " + item[0]);
+        }
+        install(exchange -> FakeHttp.Answer.ok("```json\n" + "x" + "\n```"));
+        check(failure(coach, cardio()) == DailyCoach.Failure.Kind.INVALID, "non-JSON body");
+
+        install(exchange -> FakeHttp.Answer.ok(new JSONObject(openAi(reply("req-cardio-1", good, "null")))
+                .put("status", "incomplete").toString()));
+        check(failure(coach, cardio()) == DailyCoach.Failure.Kind.TRUNCATED, "incomplete response");
+        install(exchange -> {
+            JSONObject root = new JSONObject(openAi(reply("req-cardio-1", good, "null")));
+            root.getJSONArray("output").getJSONObject(1).getJSONArray("content")
+                    .put(new JSONObject().put("type", "refusal").put("refusal", "no"));
+            return FakeHttp.Answer.ok(root.toString());
+        });
+        check(failure(coach, cardio()) == DailyCoach.Failure.Kind.REFUSED, "refusal");
+        install(exchange -> FakeHttp.Answer.ok(new JSONObject(openAi(reply("req-cardio-1", good, "null")))
+                .put("output", new JSONArray()).toString()));
+        check(failure(coach, cardio()) == DailyCoach.Failure.Kind.INVALID, "SDK output_text must not be read");
+
+        install(exchange -> FakeHttp.Answer.ok(openAi("```json\n" + reply("req-cardio-1", good, "null") + "\n```")));
+        DailyCoach.Response feedbackOnly = coach.answer(cardio());
+        check(feedbackOnly.proposal() == null && feedbackOnly.refs().equals(Collections.singletonList(CARDIO_REF)), "fenced feedback reply");
+    }
+
+    private void checkAnthropicRequestAndParse() throws Exception {
+        stage = "Anthropic Messages request mapping and text block parsing";
+        String text = reply("req-weight-1", "[\"" + WEIGHT_REF + "\",\"set:3\"]", "{\"kg\":47.5,\"reps\":8,\"sets\":3}");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(text, "end_turn")));
+        DailyCoach.Response response = new AnthropicCoach(KEY, "claude-opus-5-5", "high", true).answer(weight());
+        FakeHttp.Exchange sent = http.last();
+        check(sent.getURL().toString().equals("https://api.anthropic.com/v1/messages"), "endpoint " + sent.redacted());
+        check(KEY.equals(sent.headers.get("x-api-key")) && !sent.headers.containsKey("Authorization"),
+                "anthropic key header " + sent.redacted());
+        check(AnthropicCoach.VERSION.equals(sent.headers.get("anthropic-version")), "version header");
+        check(!sent.getInstanceFollowRedirects() && sent.fixedLength() == sent.sent.size(), "redirect/streaming");
+        JSONObject body = new JSONObject(sent.body());
+        check("claude-opus-5-5".equals(body.getString("model"))
+                && body.getInt("max_tokens") == CoachModels.outputBudget("high"), "model and max_tokens");
+        check("high".equals(body.getJSONObject("output_config").getString("effort")), "effort");
+        check("adaptive".equals(body.getJSONObject("thinking").getString("type")), "adaptive thinking");
+        check(body.getJSONArray("messages").length() == 1
+                && "user".equals(body.getJSONArray("messages").getJSONObject(0).getString("role")), "messages");
+        check(keys(body).equals(new HashSet<>(Arrays.asList("model", "max_tokens", "system", "messages",
+                "output_config", "thinking"))), "unexpected fields " + keys(body));
+        DailyCoach.Target target = response.proposal();
+        check(target.kg().compareTo(new BigDecimal("47.5")) == 0 && target.reps() == 8 && target.sets() == 3
+                && target.minutes() == 0, "weight proposal units");
+        check(response.refs().equals(Arrays.asList(WEIGHT_REF, "set:3")), "weight refs");
+
+        install(exchange -> FakeHttp.Answer.ok(anthropic(text, "end_turn")));
+        new AnthropicCoach(KEY, "claude-haiku-5-5", null, false).answer(weight());
+        JSONObject plain = new JSONObject(http.last().body());
+        check(!plain.has("output_config") && !plain.has("thinking"), "default must omit effort and thinking");
+
+        AnthropicCoach coach = new AnthropicCoach(KEY, "claude-opus-5-5", null, false);
+        install(exchange -> FakeHttp.Answer.ok(anthropic(text, "max_tokens")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.TRUNCATED, "max_tokens stop");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(text, "refusal")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.REFUSED, "refusal stop");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
+                "{\"kg\":-1,\"reps\":8,\"sets\":3}"), "end_turn")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "negative weight");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
+                "{\"kg\":40,\"reps\":8.5,\"sets\":3}"), "end_turn")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "decimal reps");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
+                "{\"minutes\":20}"), "end_turn")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "cardio unit on weight");
+        install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
+                "{\"kg\":40.125,\"reps\":8,\"sets\":3}"), "end_turn")));
+        check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "weight precision");
+    }
+
+    private void checkTransportFailures() throws Exception {
+        stage = "typed HTTP and network failures without retries";
+        Object[][] cases = {
+                {FakeHttp.Answer.status(401, "{\"error\":{\"type\":\"authentication_error\"}}"), DailyCoach.Failure.Kind.AUTH},
+                {FakeHttp.Answer.status(403, "{}"), DailyCoach.Failure.Kind.AUTH},
+                {FakeHttp.Answer.status(429, "{\"error\":{\"code\":\"insufficient_quota\"}}"), DailyCoach.Failure.Kind.RATE_LIMIT},
+                {FakeHttp.Answer.status(404, "{\"error\":{\"code\":\"model_not_found\"}}"), DailyCoach.Failure.Kind.MODEL},
+                {FakeHttp.Answer.status(400, "{\"error\":{\"param\":\"reasoning.effort\"}}"), DailyCoach.Failure.Kind.MODEL},
+                {FakeHttp.Answer.status(500, "boom"), DailyCoach.Failure.Kind.SERVER},
+                {FakeHttp.Answer.status(529, "{\"error\":{\"type\":\"overloaded_error\"}}"), DailyCoach.Failure.Kind.SERVER},
+                {FakeHttp.Answer.status(307, ""), DailyCoach.Failure.Kind.SERVER},
+                {FakeHttp.Answer.fail(new SocketTimeoutException("t")), DailyCoach.Failure.Kind.TIMEOUT},
+                {FakeHttp.Answer.fail(new UnknownHostException("api.openai.com")), DailyCoach.Failure.Kind.OFFLINE},
+                {FakeHttp.Answer.fail(new IOException("reset")), DailyCoach.Failure.Kind.OFFLINE},
+                {FakeHttp.Answer.ok("{" + "\"pad\":\"" + new String(new char[Math.max(OpenAiCoach.REPLY_BYTES, AnthropicCoach.REPLY_BYTES)]).replace('\0', 'x') + "\"}"), DailyCoach.Failure.Kind.INVALID},
+        };
+        for (DailyCoach.Provider provider : new DailyCoach.Provider[]{new OpenAiCoach(KEY, "gpt-6.2-sol", "low"),
+                new AnthropicCoach(KEY, "claude-opus-5-5", "low", false)}) {
+            for (Object[] item : cases) {
+                install(exchange -> (FakeHttp.Answer) item[0]);
+                DailyCoach.Failure.Kind kind = failure(provider, provider instanceof OpenAiCoach ? cardio() : weight());
+                check(kind == item[1], provider + " status " + ((FakeHttp.Answer) item[0]).status() + " → " + kind);
+                check(http.opened.size() == 1, provider + " retried or followed a redirect");
+                check(http.last().disconnected, "connection not closed after failure");
+            }
+        }
+        DailyCoach.Failure typed = new DailyCoach.Failure(DailyCoach.Failure.Kind.AUTH);
+        check(!String.valueOf(typed.getMessage()).contains(KEY) && typed.getCause() == null, "failure leaks detail");
+        CoachSettings.Connection connection = new CoachSettings.Connection("g", CoachModels.Vendor.ANTHROPIC,
+                "claude-opus-5-5", "high", Collections.singletonList("high"), true, true, KEY);
+        check(!connection.toString().contains(KEY) && !new OpenAiCoach(KEY, "m", null).toString().contains(KEY)
+                && !new AnthropicCoach(KEY, "m", null, false).toString().contains(KEY), "toString leaks the key");
+        check(!CoachLink.label(connection).contains(KEY), "label leaks the key");
+    }
+
+    private void checkModelLists() throws Exception {
+        stage = "OpenAI list filter and Anthropic pagination with capabilities";
+        JSONArray data = new JSONArray();
+        String[] ids = {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-sol", "gpt-image-1", "whisper-1", "tts-1",
+                "text-embedding-3-large", "gpt-4o-audio-preview", "gpt-realtime", "gpt-5-codex", "gpt-5.2-pro",
+                "dall-e-3", "omni-moderation-latest", "gpt-5-mini"};
+        for (int i = 0; i < ids.length; i++) {
+            data.put(new JSONObject().put("id", ids[i]).put("object", "model").put("created", 1000 + i)
+                    .put("owned_by", "system"));
+        }
+        install(exchange -> FakeHttp.Answer.ok(new JSONObject().put("object", "list").put("data", data).toString()));
+        List<CoachModels.Choice> openAi = OpenAiCoach.models(KEY);
+        FakeHttp.Exchange list = http.last();
+        check("GET".equals(list.getRequestMethod()) && list.sent.size() == 0 && !list.getDoOutput(), "list sent a body");
+        check(list.getURL().toString().equals(OpenAiCoach.MODELS), "list endpoint");
+        check(list.headers.keySet().equals(new HashSet<>(Arrays.asList("Authorization", "Accept"))),
+                "list must send authentication only " + list.redacted());
+        List<String> offered = new ArrayList<>();
+        for (CoachModels.Choice choice : openAi) offered.add(choice.id());
+        check(offered.equals(Arrays.asList("gpt-5-mini", "gpt-6.3-sol", "gpt-6.2-astra", "gpt-6.2-sol")),
+                "OpenAI offered " + offered);
+        check(openAi.get(3).efforts().contains("max") && openAi.get(1).efforts().isEmpty(), "OpenAI efforts");
+
+        AtomicReference<String> secondUrl = new AtomicReference<>();
+        install(exchange -> {
+            String url = exchange.getURL().toString();
+            check(KEY.equals(exchange.headers.get("x-api-key"))
+                    && AnthropicCoach.VERSION.equals(exchange.headers.get("anthropic-version"))
+                    && !exchange.headers.containsKey("Authorization"), "anthropic list headers " + exchange.redacted());
+            if (!url.contains("after_id")) {
+                JSONObject effort = new JSONObject().put("supported", true);
+                for (String level : new String[]{"low", "medium", "high", "xhigh", "max"}) {
+                    effort.put(level, new JSONObject().put("supported", !"xhigh".equals(level)));
+                }
+                JSONObject capabilities = new JSONObject().put("effort", effort).put("thinking", new JSONObject()
+                        .put("supported", true).put("types", new JSONObject()
+                                .put("adaptive", new JSONObject().put("supported", true))
+                                .put("enabled", new JSONObject().put("supported", true))));
+                return FakeHttp.Answer.ok(new JSONObject().put("data", new JSONArray()
+                        .put(new JSONObject().put("type", "model").put("id", "claude-opus-5-5")
+                                .put("display_name", "Claude Opus 5.5").put("capabilities", capabilities)))
+                        .put("has_more", true).put("first_id", "claude-opus-5-5").put("last_id", "claude-opus-5-5")
+                        .toString());
+            }
+            secondUrl.set(url);
+            return FakeHttp.Answer.ok(new JSONObject().put("data", new JSONArray()
+                    .put(new JSONObject().put("type", "model").put("id", "claude-haiku-5-5")
+                            .put("display_name", "Claude Haiku 5.5")))
+                    .put("has_more", false).put("last_id", "claude-haiku-5-5").toString());
+        });
+        List<CoachModels.Choice> claude = AnthropicCoach.models(KEY);
+        check(http.opened.size() == 2 && secondUrl.get().endsWith("after_id=claude-opus-5-5"), "pagination");
+        check(claude.size() == 2 && claude.get(0).efforts().equals(Arrays.asList("low", "medium", "high", "max"))
+                && claude.get(0).adaptive(), "Opus capabilities " + claude.get(0));
+        check(claude.get(1).efforts().isEmpty() && !claude.get(1).adaptive(), "missing capabilities default only");
+
+        install(exchange -> FakeHttp.Answer.status(401, "{}"));
+        try {
+            AnthropicCoach.models(KEY);
+            throw new AssertionError("unauthorised list accepted");
+        } catch (DailyCoach.Failure failure) {
+            check(failure.kind == DailyCoach.Failure.Kind.AUTH, "list auth failure");
+        }
+    }
+
+    private void checkMainThreadGuard() throws Exception {
+        stage = "network calls refused on the main thread";
+        install(exchange -> FakeHttp.Answer.ok("{}"));
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        runOnMainSync(() -> {
+            try {
+                OpenAiCoach.models(KEY);
+            } catch (Throwable failure) {
+                thrown.set(failure);
+            }
+        });
+        check(thrown.get() instanceof IllegalStateException && http.opened.isEmpty(), "main-thread network allowed");
+        check(CoachHttp.https(new java.net.URL("https://api.openai.com/v1/models")) instanceof javax.net.ssl.HttpsURLConnection,
+                "fixed host must open TLS");
+        for (String blocked : new String[]{"http://api.openai.com/v1/models", "https://example.com/v1/models",
+                "https://api.openai.com:8443/v1/models", "https://user@api.anthropic.com/v1/models"}) {
+            try {
+                CoachHttp.https(new java.net.URL(blocked));
+                throw new AssertionError("opened " + blocked);
+            } catch (IOException expected) {
+                // Only the two fixed HTTPS hosts are reachable.
+            }
+        }
+    }
+
+    private static Set<String> keys(JSONObject json) {
+        Set<String> keys = new HashSet<>();
+        for (java.util.Iterator<String> names = json.keys(); names.hasNext(); ) keys.add(names.next());
+        return keys;
+    }
+}

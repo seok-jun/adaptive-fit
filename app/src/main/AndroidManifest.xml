@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Only for direct calls to the user's chosen AI provider (fixed HTTPS hosts). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -17,6 +18,7 @@
         <activity android:name=".FeedbackActivity" android:exported="false" />
         <activity android:name=".DailyCoachActivity" android:exported="false" />
         <activity android:name=".CoachingActivity" android:exported="false" />
+        <activity android:name=".CoachSettingsActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

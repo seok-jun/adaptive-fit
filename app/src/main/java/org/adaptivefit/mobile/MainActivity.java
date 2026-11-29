@@ -87,6 +87,8 @@ public final class MainActivity extends Activity {
 
     private void coachingButton() {
         button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, CoachingActivity.class)));
+        button(getString(R.string.coach_settings_title),
+                () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
     }
 
     private void choose() {

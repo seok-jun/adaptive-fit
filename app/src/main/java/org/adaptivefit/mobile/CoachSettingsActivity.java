@@ -1,0 +1,375 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Connects one provider with the user's own key. Opening this screen sends nothing. Listing models
+ * sends only the key to the chosen provider; workout data is sent only after the saved consent.
+ */
+public final class CoachSettingsActivity extends Activity {
+    private static final CoachModels.Vendor[] VENDORS = {CoachModels.Vendor.OPENAI, CoachModels.Vendor.ANTHROPIC};
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<CoachModels.Choice> models = new ArrayList<>();
+    private final List<String> efforts = new ArrayList<>();
+    private LinearLayout column;
+    private TextView status, listStatus, consentText, result;
+    private Spinner vendorPicker, modelPicker, effortPicker;
+    private EditText key;
+    private CheckBox consent;
+    private int vendor = -1, model = -1, effort = -1;
+    // Incremented whenever the draft provider or key changes, so a late model list is ignored.
+    private int draft;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        // Keeps the key field out of screenshots and the recent apps preview.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setSaveFromParentEnabled(false);
+        scroll.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        scroll.setBackgroundColor(getColor(R.color.canvas));
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setFocusableInTouchMode(true);
+        Foundation.pad(column, R.dimen.page_margin);
+        scroll.addView(column);
+        setContentView(scroll);
+
+        label(getString(R.string.coach_settings_title), true);
+        status = label("", false);
+        status.setTag("settings_status");
+        label(getString(R.string.coach_settings_byok), false);
+
+        label(getString(R.string.coach_settings_vendor), false);
+        vendorPicker = spinner("settings_vendor", getString(R.string.coach_settings_vendor),
+                getResources().getStringArray(R.array.coach_vendors));
+        TextView keyCaption = label(getString(R.string.coach_settings_key), false);
+        key = new EditText(this);
+        key.setId(View.generateViewId());
+        keyCaption.setLabelFor(key.getId());
+        key.setTag("settings_key");
+        key.setSingleLine(true);
+        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        key.setSaveEnabled(false);
+        key.setHint(R.string.coach_settings_key_hint);
+        column.addView(key);
+        button("settings_list", R.string.coach_settings_list, this::list);
+        listStatus = label("", false);
+        listStatus.setTag("settings_list_status");
+        listStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        label(getString(R.string.coach_settings_model), false);
+        modelPicker = spinner("settings_model", getString(R.string.coach_settings_model), new String[0]);
+        label(getString(R.string.coach_settings_effort), false);
+        effortPicker = spinner("settings_effort", getString(R.string.coach_settings_effort), new String[0]);
+
+        label(getString(R.string.coach_consent_heading), true);
+        consentText = label("", false);
+        consentText.setTag("settings_consent_text");
+        consent = new CheckBox(this);
+        consent.setTag("settings_consent");
+        consent.setText(R.string.coach_consent_agree);
+        Foundation.add(column, consent, R.dimen.space_small);
+        button("settings_save", R.string.coach_settings_save, this::save);
+        result = label("", false);
+        result.setTag("settings_result");
+        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        button("settings_revoke", R.string.coach_settings_revoke, this::revoke);
+        button("settings_delete", R.string.coach_settings_delete, this::delete);
+
+        CoachSettings.Connection saved = CoachSettings.active(this);
+        vendor = saved != null && saved.vendor == CoachModels.Vendor.ANTHROPIC ? 1 : 0;
+        vendorPicker.setSelection(vendor);
+        if (saved != null) {
+            // The saved model and its stored capabilities can be re-chosen without a new list request.
+            models.add(new CoachModels.Choice(saved.model, saved.model, saved.efforts, saved.adaptive));
+            showModels(saved.model, saved.effort);
+        } else {
+            showModels(null, null);
+        }
+        vendorPicker.setOnItemSelectedListener(selected(position -> {
+            if (position == vendor) return;
+            vendor = position;
+            invalidate();
+        }));
+        modelPicker.setOnItemSelectedListener(selected(position -> {
+            if (position == model) return;
+            model = position;
+            showEfforts(null);
+        }));
+        effortPicker.setOnItemSelectedListener(selected(position -> {
+            if (position == effort) return;
+            effort = position;
+            consent.setChecked(false);
+            describe();
+        }));
+        key.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void afterTextChanged(Editable s) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { invalidate(); }
+        });
+        showStatus();
+    }
+
+    @Override protected void onDestroy() {
+        draft++;
+        super.onDestroy();
+    }
+
+    private interface Selection { void at(int position); }
+
+    private static AdapterView.OnItemSelectedListener selected(Selection action) {
+        return new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                action.at(position);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        };
+    }
+
+    private TextView label(String value, boolean heading) {
+        TextView view = Foundation.text(this, heading ? R.style.FitHeading : R.style.FitBody, heading);
+        view.setText(value);
+        Foundation.add(column, view, R.dimen.space_small);
+        return view;
+    }
+
+    private void button(String tag, int text, Runnable action) {
+        Button view = new Button(this);
+        view.setText(text);
+        view.setTag(tag);
+        view.setOnClickListener(v -> action.run());
+        Foundation.add(column, view, R.dimen.space_small);
+    }
+
+    private Spinner spinner(String tag, String description, String[] items) {
+        Spinner view = new Spinner(this);
+        view.setTag(tag);
+        view.setContentDescription(description);
+        fill(view, items);
+        Foundation.add(column, view, R.dimen.space_small);
+        return view;
+    }
+
+    private void fill(Spinner view, String[] items) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        view.setAdapter(adapter);
+    }
+
+    private CoachModels.Vendor vendor() {
+        return VENDORS[Math.max(0, vendor)];
+    }
+
+    /** Changing the provider or key discards the model list, choices and consent of the old draft. */
+    private void invalidate() {
+        draft++;
+        models.clear();
+        showModels(null, null);
+        listStatus.setText("");
+        result.setText("");
+    }
+
+    private void showModels(String selectId, String selectEffort) {
+        String[] names = new String[models.size()];
+        int index = models.isEmpty() ? -1 : 0;
+        for (int i = 0; i < names.length; i++) {
+            names[i] = models.get(i).label().equals(models.get(i).id()) ? models.get(i).id()
+                    : models.get(i).label() + " (" + models.get(i).id() + ")";
+            if (models.get(i).id().equals(selectId)) index = i;
+        }
+        fill(modelPicker, names);
+        model = index;
+        if (index >= 0) modelPicker.setSelection(index);
+        showEfforts(selectEffort);
+    }
+
+    private void showEfforts(String select) {
+        efforts.clear();
+        List<String> names = new ArrayList<>();
+        CoachModels.Choice choice = choice();
+        int index = -1;
+        if (choice != null) {
+            efforts.add(null);
+            names.add(getString(R.string.coach_effort_default));
+            for (String level : choice.efforts()) {
+                efforts.add(level);
+                names.add(effortName(level));
+            }
+            index = Math.max(0, efforts.indexOf(select));
+        }
+        fill(effortPicker, names.toArray(new String[0]));
+        effort = index;
+        if (index >= 0) effortPicker.setSelection(index);
+        consent.setChecked(false);
+        describe();
+    }
+
+    private String effortName(String level) {
+        int resource = switch (level) {
+            case "none" -> R.string.coach_effort_none;
+            case "minimal" -> R.string.coach_effort_minimal;
+            case "low" -> R.string.coach_effort_low;
+            case "medium" -> R.string.coach_effort_medium;
+            case "high" -> R.string.coach_effort_high;
+            case "xhigh" -> R.string.coach_effort_xhigh;
+            case "max" -> R.string.coach_effort_max;
+            default -> 0;
+        };
+        return resource == 0 ? level : getString(resource, level);
+    }
+
+    private CoachModels.Choice choice() {
+        return model >= 0 && model < models.size() ? models.get(model) : null;
+    }
+
+    private String selectedEffort() {
+        return effort >= 0 && effort < efforts.size() ? efforts.get(effort) : null;
+    }
+
+    private void describe() {
+        CoachModels.Choice choice = choice();
+        String name = getResources().getStringArray(R.array.coach_vendors)[Math.max(0, vendor)];
+        consentText.setText(getString(R.string.coach_consent_body, name,
+                choice == null ? getString(R.string.coach_settings_no_model) : choice.id(),
+                choice == null || selectedEffort() == null ? getString(R.string.coach_effort_default)
+                        : effortName(selectedEffort())));
+    }
+
+    private void showStatus() {
+        CoachSettings.Connection saved = CoachSettings.active(this);
+        status.setText(saved == null ? getString(R.string.coach_settings_none)
+                : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(saved))
+                : getString(R.string.coach_settings_revoked, CoachLink.label(saved)));
+    }
+
+    /** The typed key, or the saved key when the draft keeps the saved provider. */
+    private String draftKey() {
+        String typed = key.getText().toString().trim();
+        if (!typed.isEmpty()) return typed;
+        CoachSettings.Connection saved = CoachSettings.active(this);
+        return saved != null && saved.vendor == vendor() ? saved.key() : null;
+    }
+
+    private void list() {
+        String secret = draftKey();
+        if (secret == null) {
+            key.setError(getString(R.string.coach_settings_key_missing));
+            return;
+        }
+        if (!secret.matches("[\\x21-\\x7e]{8,512}")) {
+            key.setError(getString(R.string.coach_settings_key_invalid));
+            return;
+        }
+        int token = ++draft;
+        CoachModels.Vendor target = vendor();
+        listStatus.setText(R.string.coach_settings_listing);
+        new Thread(() -> {
+            List<CoachModels.Choice> found = Collections.emptyList();
+            DailyCoach.Failure.Kind error = null;
+            try {
+                found = CoachLink.models(target, secret);
+            } catch (DailyCoach.Failure failure) {
+                error = failure.kind;
+            } catch (RuntimeException failure) {
+                error = DailyCoach.Failure.Kind.INVALID;
+            }
+            List<CoachModels.Choice> listed = found;
+            DailyCoach.Failure.Kind kind = error;
+            ui.post(() -> listed(token, listed, kind));
+        }, "coach-model-list").start();
+    }
+
+    private void listed(int token, List<CoachModels.Choice> listed, DailyCoach.Failure.Kind error) {
+        if (token != draft || isDestroyed()) return;
+        String previous = choice() == null ? null : choice().id();
+        models.clear();
+        models.addAll(listed);
+        showModels(previous, null);
+        if (error != null) listStatus.setText(DefaultCoachView.failure(error, R.string.coach_error_server));
+        else listStatus.setText(listed.isEmpty() ? getString(R.string.coach_settings_empty)
+                : getString(R.string.coach_settings_listed, listed.size()));
+    }
+
+    private void save() {
+        CoachModels.Choice choice = choice();
+        String secret = draftKey();
+        if (choice == null) {
+            result.setText(R.string.coach_settings_pick_model);
+            return;
+        }
+        if (secret == null) {
+            key.setError(getString(R.string.coach_settings_key_missing));
+            return;
+        }
+        if (!consent.isChecked()) {
+            result.setText(R.string.coach_settings_need_consent);
+            return;
+        }
+        String level = selectedEffort();
+        if (!CoachModels.selectable(choice.efforts(), level)) {
+            result.setText(R.string.coach_error_model);
+            return;
+        }
+        try {
+            CoachSettings.save(this, vendor(), choice.id(), level, choice.efforts(), choice.adaptive(), secret);
+        } catch (Exception failure) {
+            result.setText(R.string.coach_settings_save_failed);
+            showStatus();
+            return;
+        }
+        key.setText("");
+        // Clearing the field invalidated the draft list; keep the saved choice selectable.
+        models.add(choice);
+        showModels(choice.id(), level);
+        result.setText(R.string.coach_settings_saved);
+        showStatus();
+    }
+
+    private void revoke() {
+        try {
+            CoachSettings.revoke(this);
+            result.setText(R.string.coach_settings_revoked_done);
+        } catch (Exception failure) {
+            result.setText(R.string.coach_settings_save_failed);
+        }
+        consent.setChecked(false);
+        showStatus();
+    }
+
+    private void delete() {
+        CoachSettings.delete(this);
+        key.setText("");
+        invalidate();
+        result.setText(R.string.coach_settings_deleted);
+        showStatus();
+    }
+}
