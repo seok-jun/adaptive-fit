@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -18,7 +19,9 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -101,20 +104,18 @@ public final class BodyRecordsScreenTest extends Instrumentation
     private void verifyFreshInstall() throws Exception {
         Map<String, String> before = fingerprint();
         check(before.isEmpty(), "fresh install data directories");
-        openHome(R.id.body_status, target.getString(R.string.body_empty));
-        TextView message = home.findViewById(R.id.body_status);
-        reveal(message);
+        BodyCard card = openHome(R.id.body_status, target.getString(R.string.body_empty));
         ui(() -> {
-            completeText(message, target.getString(R.string.body_empty));
+            completeText(card.findViewById(R.id.body_status), target.getString(R.string.body_empty));
             return null;
         });
         openDetail();
         await(() -> detail.findViewById(R.id.body_status) != null
                 && detail.findViewById(R.id.body_weight_chart) != null, "detail empty chart");
-        TextView empty = detail.findViewById(R.id.body_status);
-        reveal(empty);
+        View panel = detail.findViewById(R.id.body_chart_panel);
+        reveal(panel);
         ui(() -> {
-            completeText(empty, target.getString(R.string.body_empty));
+            completeText(panel.findViewById(R.id.body_status), target.getString(R.string.body_empty));
             check(pixelCount(plot(detail), R.color.chart_grid) > 0, "empty chart axis is visible");
             check(pixelCount(plot(detail), R.color.chart_body_soft) == 0, "empty chart has no measurement");
             return null;
@@ -127,7 +128,11 @@ public final class BodyRecordsScreenTest extends Instrumentation
         check(target.getSharedPreferences("coaching", Context.MODE_PRIVATE).edit()
                 .putString(today.minusDays(1).toString(), "74.8").commit(), "seed preferences");
         Map<String, String> before = fingerprint();
-        openHome(R.id.body_latest, "74.8 kg");
+        BodyCard card = openHome(R.id.body_latest, "74.8 kg");
+        ui(() -> {
+            completeText(card.findViewById(R.id.body_latest), "74.8 kg");
+            return null;
+        });
         openDetail();
         await(() -> chartSummary().contains("74.8 kg"), "legacy detail weight");
         tap(detail.findViewById(R.id.body_measurements));
@@ -164,9 +169,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
         Files.write(data.resolve("shared_prefs/coaching.xml.bak"),
                 legacy.append("</map>").toString().getBytes(StandardCharsets.UTF_8));
         Map<String, String> before = fingerprint();
-        openHome(R.id.body_latest, "74.2 kg");
-        BodyCard card = home.findViewById(R.id.home_body_slot);
-        reveal(card);
+        BodyCard card = openHome(R.id.body_latest, "74.2 kg");
         ui(() -> {
             fullView(card);
             completeText(card.findViewById(R.id.body_latest), "74.2 kg");
@@ -180,7 +183,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
             check(pixelCount(plot(home), R.color.chart_body_soft) > 0, "home has soft measurement points");
             return null;
         });
-        screenshot(home, card, "home");
+        screenshot(card, "home");
         openDetail();
         await(() -> chartSummary().contains("6건"), "30-day detail measurements");
         View panel = detail.findViewById(R.id.body_chart_panel);
@@ -193,7 +196,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
             verifyPlot();
             return null;
         });
-        screenshot(detail, panel, "detail");
+        screenshot(panel, "detail");
         verifyPeriodsAndState();
 
         BodyRecords synthetic = BodyRecords.read(target, today, last ->
@@ -214,12 +217,21 @@ public final class BodyRecordsScreenTest extends Instrumentation
         });
         finishDetail();
         await(() -> hasText(home, R.id.body_latest, "74.2 kg"), "home returned");
-        // Wait for the normal resume refresh before rebinding synthetic values in the real window.
-        View initial = ui(() -> home.findViewById(R.id.body_latest));
-        runOnMainSync(home::refresh);
-        await(() -> home.findViewById(R.id.body_latest) != initial, "home reloaded");
-        BodyCard resumedCard = home.findViewById(R.id.home_body_slot);
-        runOnMainSync(() -> resumedCard.bind(synthetic));
+        // Refresh publishes the body first and replaces the report link after the last workout card.
+        View initial = ui(() -> {
+            View reports = home.findViewById(R.id.home_exercise_reports_slot);
+            home.refresh();
+            return reports;
+        });
+        await(() -> {
+            View reports = home.findViewById(R.id.home_exercise_reports_slot);
+            return reports != null && reports != initial;
+        }, "home reloaded");
+        BodyCard resumedCard = ui(() -> {
+            BodyCard current = home.findViewById(R.id.home_body_slot);
+            current.bind(synthetic);
+            return current;
+        });
         reveal(resumedCard.findViewById(R.id.body_latest));
         ui(() -> {
             assertNode(resumedCard, "최근 체중 74.2kg, 30일간 1.9kg 감소, 목표 72.0kg까지 2.2kg", true);
@@ -237,7 +249,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
     private void verifyPeriodsAndState() throws Exception {
         int[] identifiers = {R.id.body_30_days, R.id.body_90_days, R.id.body_year};
         String[] labels = {"30일", "90일", "1년"};
-        reveal(detail.findViewById(R.id.body_30_days));
+        reveal((View) detail.findViewById(R.id.body_30_days).getParent());
         ui(() -> {
             Rect previous = new Rect();
             for (int i = 0; i < identifiers.length; i++) {
@@ -368,11 +380,16 @@ public final class BodyRecordsScreenTest extends Instrumentation
         return bitmap;
     }
 
-    private void openHome(int id, String expected) throws Exception {
+    private BodyCard openHome(int id, String expected) throws Exception {
         Intent intent = new Intent(target, DashboardActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         home = (DashboardActivity) startActivitySync(intent);
-        await(() -> hasText(home, id, expected) && home.findViewById(R.id.home_selected_volume) != null,
-                "dashboard body and workout data");
+        await(() -> hasText(home, id, expected)
+                        && home.findViewById(R.id.home_selected_volume) != null
+                        && home.findViewById(R.id.home_exercise_reports_slot) != null,
+                "dashboard body and all workout cards");
+        BodyCard card = ui(() -> home.findViewById(R.id.home_body_slot));
+        reveal(card);
+        return card;
     }
 
     private void openDetail() throws Exception {
@@ -467,7 +484,8 @@ public final class BodyRecordsScreenTest extends Instrumentation
     private static void fullView(View view) {
         Rect visible = new Rect();
         check(view.getLocalVisibleRect(visible) && visible.width() == view.getWidth()
-                && visible.height() == view.getHeight(), "view fully visible: " + view);
+                && visible.height() == view.getHeight(), "view fully visible: " + view
+                + " visible=" + visible + " size=" + view.getWidth() + "x" + view.getHeight());
     }
 
     private static boolean touchSize(View view) {
@@ -475,10 +493,42 @@ public final class BodyRecordsScreenTest extends Instrumentation
         return view.getWidth() >= minimum && view.getHeight() >= minimum;
     }
 
-    private void reveal(View view) {
+    private void reveal(View view) throws Exception {
         check(view != null, "view exists");
-        runOnMainSync(() -> view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true));
-        waitForIdleSync();
+        CountDownLatch frame = new CountDownLatch(1);
+        await(() -> {
+            View root = view.getRootView();
+            if (!view.isAttachedToWindow() || !view.isShown() || !view.isLaidOut()
+                    || view.getWidth() == 0 || view.getHeight() == 0
+                    || view.isLayoutRequested() || root.isLayoutRequested()) return false;
+
+            ScrollView scroll = scrollParent(view);
+            if (scroll.isLayoutRequested()) return false;
+            Rect bounds = new Rect();
+            view.getDrawingRect(bounds);
+            scroll.offsetDescendantRectToMyCoords(view, bounds);
+            // Align inside the inset padding. ScrollView clamps at the bottom of the page.
+            scroll.scrollTo(0, bounds.top - scroll.getPaddingTop());
+            if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated()) {
+                root.getViewTreeObserver().registerFrameCommitCallback(frame::countDown);
+            } else {
+                root.postOnAnimation(() -> root.postOnAnimation(frame::countDown));
+            }
+            root.invalidate();
+            return true;
+        }, "layout ready to reveal " + view);
+        check(frame.await(5, TimeUnit.SECONDS), "frame submitted after revealing " + view);
+        ui(() -> {
+            fullView(view);
+            return null;
+        });
+    }
+
+    private static ScrollView scrollParent(View view) {
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof ScrollView scroll) return scroll;
+        }
+        throw new AssertionError("scroll container for " + view);
     }
 
     private void tap(View view) throws Exception {
@@ -505,17 +555,8 @@ public final class BodyRecordsScreenTest extends Instrumentation
         waitForIdleSync();
     }
 
-    private void screenshot(Activity activity, View section, String name) throws Exception {
+    private void screenshot(View section, String name) throws Exception {
         reveal(section);
-        CountDownLatch frame = new CountDownLatch(1);
-        ui(() -> {
-            fullView(section);
-            View decor = activity.getWindow().getDecorView();
-            decor.getViewTreeObserver().registerFrameCommitCallback(frame::countDown);
-            decor.invalidate();
-            return null;
-        });
-        check(frame.await(5, TimeUnit.SECONDS), "screenshot frame submitted");
         Bitmap image = getUiAutomation().takeScreenshot();
         check(image != null, "window screenshot");
         File folder = new File(target.getCacheDir(), "body-spec");
