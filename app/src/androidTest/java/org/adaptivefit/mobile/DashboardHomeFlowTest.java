@@ -5,16 +5,23 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
+
+import org.adaptivefit.mobile.DashboardHomeAccessibility.Stop;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,8 +35,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
@@ -90,12 +101,15 @@ public final class DashboardHomeFlowTest extends Instrumentation {
             verifyEmpty();
             long session = seed();
             verifyLegacy();
+            verifyBrokenSources();
             verifyDashboard();
             verifyRecord(session);
+            verifyCardioBack();
             report.putString("stream", "PASS empty and populated dashboard, canonical weekly aggregates, heatmap "
                     + "navigation, dated feedback, legacy reads, clock refresh, isolated retry, accessibility, zero read-side writes "
-                    + "and provider requests, and record return\n"
-                    + "Screenshot: cache/dashboard-home/" + screenshotName() + "\n");
+                    + "and provider requests, record return, malformed weight and goal isolation, and cardio back with zero saved sets\n"
+                    + "Screenshot: cache/dashboard-home/" + screenshotName() + "\n"
+                    + "Accessibility order: cache/dashboard-home/" + a11yOrderName() + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
@@ -206,6 +220,57 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         }
     }
 
+    private void verifyBrokenSources() throws Exception {
+        String date = MONDAY.toString();
+        fixtureSql("coaching.db", "INSERT INTO coaching(key,value) VALUES(?,'invalid-weight')", date);
+        try {
+            verifyWorkoutCardsWithBrokenSource();
+        } finally {
+            fixtureSql("coaching.db", "DELETE FROM coaching WHERE key=?", date);
+        }
+        fixtureSql("workouts.db", "INSERT INTO daily_goal(day,kind,exercise,weight,reps,sets,minutes)"
+                + " VALUES(?,'weight',?,'invalid-goal',8,4,0)", date, leg);
+        try {
+            verifyWorkoutCardsWithBrokenSource();
+        } finally {
+            fixtureSql("workouts.db", "DELETE FROM daily_goal WHERE day=? AND kind='weight' AND exercise=?", date, leg);
+        }
+    }
+
+    private void fixtureSql(String database, String sql, Object... args) {
+        File path = new File(target.getDataDir(), "databases/" + database);
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.execSQL(sql, args);
+        }
+    }
+
+    private void verifyWorkoutCardsWithBrokenSource() throws Exception {
+        Map<String, String> before = storage();
+        dashboard = launch(this);
+        try {
+            awaitLoaded();
+            ui(() -> {
+                check(text(R.id.home_days_metric).equals("2/7"), "malformed source hid workout days");
+                check(text(R.id.home_volume_metric).contains(number(1300)), "malformed source hid volume");
+                check(text(R.id.home_cardio_metric).contains("30"), "malformed source hid cardio");
+                check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0,
+                        "malformed source hid heatmap activity");
+                TextView monday = (TextView) rows().findViewWithTag(MONDAY);
+                check(monday.getText().toString().contains("2세트 · 0분"), "malformed source hid date totals");
+                String shares = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
+                check(findDescription(dashboard.findViewById(R.id.home_balance), shares),
+                        "malformed source hid balance shares");
+                return null;
+            });
+            check(before.equals(storage()) && requests.get() == 0,
+                    "dashboard changed storage or sent a request with a malformed source");
+        } finally {
+            runOnMainSync(dashboard::finish);
+            waitForIdleSync();
+            dashboard = null;
+        }
+    }
+
     private void verifyDashboard() throws Exception {
         Map<String, String> before = storage();
         DashboardHomeData.Dates dates = new DashboardHomeData.Dates(now.get().toLocalDate(), now.get().getZone());
@@ -246,6 +311,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
             return null;
         });
         check(before.equals(storage()) && requests.get() == 0, "populated launch changed storage or sent a request");
+        verifyA11yOrder();
 
         ui(() -> {
             click(heatWeeks().findViewWithTag(MONDAY.minusWeeks(2)));
@@ -325,6 +391,74 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         check(requests.get() == 1, "dashboard return sent a provider request");
     }
 
+    private void verifyCardioBack() throws Exception {
+        long setCount = savedSetCount();
+        MainActivity recording = openRecord(this, dashboard);
+        try {
+            ui(() -> {
+                View root = recording.getWindow().getDecorView();
+                click(findText(root, leg));
+                SetInputView input = findType(root, SetInputView.class);
+                check(input != null, "selected exercise must have set input");
+                click(findText(input, target.getString(R.string.edit_weight, "100")));
+                findType(input, EditText.class).setText("92.5");
+                click(findType(input, Switch.class));
+                findType(input, Spinner.class).setSelection(2);
+                return null;
+            });
+            String newKey = verifyCardioBackTo(recording, "feedback_new_cardio", recording);
+            verifySetDraft(recording);
+            check(savedSetCount() == setCount, "cardio start and back saved a set");
+            check(newKey.equals(verifyCardioBackTo(recording, "feedback_resume_cardio", recording)),
+                    "resume did not reopen the cardio draft");
+            verifySetDraft(recording);
+            check(savedSetCount() == setCount, "cardio resume and back saved a set");
+        } finally {
+            runOnMainSync(recording::finish);
+        }
+
+        await(dashboard::hasWindowFocus, "dashboard after closing set input");
+        MainActivity chooser = openRecord(this, dashboard);
+        try {
+            verifyCardioBackTo(chooser, "feedback_new_cardio", dashboard);
+            check(ui(chooser::isFinishing), "cardio from chooser must close recording activity");
+            check(savedSetCount() == setCount, "cardio from chooser saved a set");
+        } finally {
+            runOnMainSync(chooser::finish);
+        }
+    }
+
+    private String verifyCardioBackTo(MainActivity from, String action, Activity backTo) throws Exception {
+        child = open(this, FeedbackActivity.class, () -> click(from.getWindow().getDecorView().findViewWithTag(action)));
+        check("cardio".equals(child.getIntent().getStringExtra("mode")), "must open cardio mode");
+        String key = child.getIntent().getStringExtra("key");
+        check(key != null, "missing cardio draft key");
+        await(child::hasWindowFocus, "cardio ready for back");
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        await(backTo::hasWindowFocus, "system back returns to " + backTo.getClass().getSimpleName());
+        child = null;
+        return key;
+    }
+
+    private void verifySetDraft(MainActivity recording) throws Exception {
+        ui(() -> {
+            SetInputView input = findType(recording.getWindow().getDecorView(), SetInputView.class);
+            check(input != null, "set input missing after cardio back");
+            EditText weight = findType(input, EditText.class);
+            Spinner partial = findType(input, Spinner.class);
+            check(weight.isShown() && "92.5".contentEquals(weight.getText()), "edited set weight retained");
+            check(findType(input, Switch.class).isChecked() && partial.isShown()
+                    && partial.getSelectedItemPosition() == 2, "three partial reps retained");
+            return null;
+        });
+    }
+
+    private long savedSetCount() {
+        try (WorkoutStore workouts = new WorkoutStore(target)) {
+            return DatabaseUtils.longForQuery(workouts.getReadableDatabase(), "SELECT COUNT(*) FROM actual", null);
+        }
+    }
+
     private static DashboardActivity launch(Instrumentation test) {
         return (DashboardActivity) test.startActivitySync(new Intent(test.getTargetContext(), DashboardActivity.class)
                 .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -385,6 +519,31 @@ public final class DashboardHomeFlowTest extends Instrumentation {
     }
 
     private String screenshotName() { return "dashboard-" + theme + (large ? "-200" : "") + ".png"; }
+
+    private String a11yOrderName() { return "a11y-order-" + theme + (large ? "-200" : "") + ".txt"; }
+
+    private void verifyA11yOrder() throws Exception {
+        await(dashboard::hasWindowFocus, "dashboard accessibility window");
+        DateTimeFormatter date = DateTimeFormatter.ofPattern("M/d EEE", Locale.KOREAN);
+        List<Stop> visualOrder = new ArrayList<>(List.of(
+                new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
+                new Stop(target.getString(R.string.home_record), true),
+                new Stop(target.getString(R.string.home_volume), false),
+                new Stop("2/7", false), new Stop(number(1300) + " kg×회", false), new Stop("30 분", false)));
+        visualOrder.add(new Stop(date.format(MONDAY) + " · 가슴", true));
+        for (int i = 1; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 유산소", true));
+        visualOrder.add(new Stop(target.getString(R.string.home_consistency), false));
+        visualOrder.add(new Stop(target.getString(R.string.home_heat_legend), false));
+        for (int i = 11; i >= 0; i--) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " 시작 주 · ", true));
+        visualOrder.add(new Stop(target.getString(R.string.home_previous_week), true));
+        visualOrder.add(new Stop(target.getString(R.string.home_next_week), true));
+        for (int i = 0; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + "\n", true));
+        visualOrder.add(new Stop(target.getString(R.string.home_balance), false));
+        visualOrder.add(new Stop(target.getString(R.string.home_balance_summary, 2, 2), false));
+        visualOrder.add(new Stop(target.getString(R.string.home_this_week) + " · ", false));
+        for (int i = 1; i < 4; i++) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " · ", false));
+        DashboardHomeAccessibility.verify(getUiAutomation(), target, visualOrder, a11yOrderName());
+    }
 
     private void saveScreenshot() throws IOException {
         ViewGroup scroll = (ViewGroup) dashboard.findViewById(android.R.id.content);
@@ -493,6 +652,17 @@ public final class DashboardHomeFlowTest extends Instrumentation {
     }
 
     private static boolean hasText(View view, String text) { return findText(view, text) != null; }
+
+    private static <T extends View> T findType(View view, Class<T> type) {
+        if (type.isInstance(view)) return type.cast(view);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T found = findType(group.getChildAt(i), type);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
 
     private static void click(View view) {
         check(view != null && view.isEnabled() && view.performClick(), "required action unavailable");

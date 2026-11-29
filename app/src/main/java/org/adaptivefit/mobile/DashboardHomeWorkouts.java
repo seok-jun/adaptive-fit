@@ -6,44 +6,47 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.database.sqlite.SQLiteException;
 import android.os.Build;
+import android.os.Looper;
 
 import java.io.File;
 import java.math.BigDecimal;
 
-/** Dashboard projection of data from app versions before the current workout schema. */
-final class DashboardLegacyWorkouts {
-    private DashboardLegacyWorkouts() {}
+/** Reads the actual sets and completed cardio used by the home dashboard. */
+final class DashboardHomeWorkouts {
+    private DashboardHomeWorkouts() {}
 
-    static DashboardAggregation.Snapshot read(Context context, DashboardDateRange range, SQLiteException original) {
+    static DashboardAggregation.Snapshot read(Context context, DashboardDateRange range) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IllegalStateException("Dashboard database reads require a worker thread");
+        }
+        DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
         File path = new File(context.getDataDir(), "databases/workouts.db");
-        if (!path.exists()) throw original;
+        if (!path.exists()) return result.build();
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
-                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read legacy workout records"); })) {
+                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read workout records"); })) {
             if (Build.VERSION.SDK_INT >= 35) {
                 db.beginTransactionReadOnly();
                 try {
-                    DashboardAggregation.Snapshot snapshot = readSnapshot(db, range, original);
+                    readActuals(db, range, result);
                     db.setTransactionSuccessful();
-                    return snapshot;
                 } finally {
                     db.endTransaction();
                 }
+            } else {
+                // Keep cursor-window refills on the same read-only connection.
+                db.disableWriteAheadLogging();
+                db.execSQL("SAVEPOINT dashboard_home");
+                readActuals(db, range, result);
+                db.execSQL("RELEASE SAVEPOINT dashboard_home");
             }
-            // As in DashboardRepository, keep cursor-window refills on the same read-only connection.
-            db.disableWriteAheadLogging();
-            db.execSQL("SAVEPOINT dashboard_legacy");
-            DashboardAggregation.Snapshot snapshot = readSnapshot(db, range, original);
-            db.execSQL("RELEASE SAVEPOINT dashboard_legacy");
-            return snapshot;
         }
+        return result.build();
     }
 
-    private static DashboardAggregation.Snapshot readSnapshot(SQLiteDatabase db, DashboardDateRange range,
-                                                               SQLiteException original) {
+    private static void readActuals(SQLiteDatabase db, DashboardDateRange range, DashboardAggregation.Builder result) {
         int version = db.getVersion();
-        if (version < 1 || version > 4) throw original;
+        if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
         String from = Long.toString(range.from()), until = Long.toString(range.until());
-        DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
         try (Cursor sets = db.rawQuery("SELECT id,recorded_at,exercise,weight,reps,partial FROM actual"
                 + " WHERE recorded_at>=? AND recorded_at<? ORDER BY recorded_at,id", new String[]{from, until})) {
             while (sets.moveToNext()) {
@@ -57,6 +60,5 @@ final class DashboardLegacyWorkouts {
                 while (cardio.moveToNext()) result.cardio(cardio.getLong(0), cardio.getLong(1));
             }
         }
-        return result.build();
     }
 }

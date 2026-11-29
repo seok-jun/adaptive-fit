@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.database.sqlite.SQLiteException;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,7 +19,7 @@ import java.util.function.Supplier;
 public final class DashboardActivity extends Activity {
     interface CardCheck { void before(int card); }
 
-    // The app uses the system clock and the canonical repository. Instrumentation can
+    // The app uses the system clock and stored workout actuals. Instrumentation can
     // advance civil time and simulate an isolated calculation failure.
     static volatile Supplier<ZonedDateTime> clock = ZonedDateTime::now;
     static volatile CardCheck cardCheck = card -> {};
@@ -31,14 +30,12 @@ public final class DashboardActivity extends Activity {
     private final BroadcastReceiver timeChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { refresh(); }
     };
-    private DashboardRepository repository;
     private DashboardHomeView home;
     private int request;
     private boolean visible;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        repository = new DashboardRepository(this);
         home = new DashboardHomeView(this, state,
                 () -> startActivity(MainActivity.forRecording(this)),
                 day -> startActivity(FeedbackActivity.forDay(this, day)), this::refresh);
@@ -91,7 +88,7 @@ public final class DashboardActivity extends Activity {
             }
             DashboardAggregation.Snapshot snapshot;
             try {
-                snapshot = readSnapshot(dates.range());
+                snapshot = DashboardHomeWorkouts.read(getApplicationContext(), dates.range());
             } catch (RuntimeException failure) {
                 publish(loading, home::showReadError);
                 return;
@@ -103,14 +100,6 @@ public final class DashboardActivity extends Activity {
             load(loading, R.id.home_balance, () -> DashboardHomeData.balance(dates, snapshot,
                     ExerciseBodyPart.forCatalog(getResources())), home::showBalance);
         });
-    }
-
-    private DashboardAggregation.Snapshot readSnapshot(DashboardDateRange range) {
-        try {
-            return repository.read(range);
-        } catch (SQLiteException failure) {
-            return DashboardLegacyWorkouts.read(getApplicationContext(), range, failure);
-        }
     }
 
     private <T> void load(int loading, int card, Supplier<T> calculate, Consumer<T> display) {

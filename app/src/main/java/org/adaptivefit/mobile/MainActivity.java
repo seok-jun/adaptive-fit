@@ -364,7 +364,7 @@ public final class MainActivity extends Activity {
 
     private void openCardio(String key) {
         startActivity(feedback("cardio").putExtra("key", key));
-        if (getIntent().getBooleanExtra(RECORDING_ENTRY, false)) finish();
+        if (exercise == null && getIntent().getBooleanExtra(RECORDING_ENTRY, false)) finish();
     }
 
     private static int[] choices(int goal) {
