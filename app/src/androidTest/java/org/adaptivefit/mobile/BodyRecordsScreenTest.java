@@ -13,6 +13,8 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.InputDevice;
@@ -50,7 +52,9 @@ public final class BodyRecordsScreenTest extends Instrumentation
     private Context target;
     private volatile DashboardActivity home;
     private volatile BodyDetailActivity detail;
-    private volatile Bundle savedDetail;
+    // Only accessed on the main thread.
+    private BodyDetailActivity detailToSave;
+    private Bundle savedDetail;
     private LocalDate today;
     private String theme;
     private boolean large;
@@ -216,7 +220,8 @@ public final class BodyRecordsScreenTest extends Instrumentation
             return null;
         });
         finishDetail();
-        await(() -> hasText(home, R.id.body_latest, "74.2 kg"), "home returned");
+        await(() -> home != null && home.hasWindowFocus() && hasText(home, R.id.body_latest, "74.2 kg"),
+                "home returned and focused");
         // Refresh publishes the body first and replaces the report link after the last workout card.
         View initial = ui(() -> {
             View reports = home.findViewById(R.id.home_exercise_reports_slot);
@@ -286,25 +291,31 @@ public final class BodyRecordsScreenTest extends Instrumentation
         tap(detail.findViewById(R.id.body_year));
         BodyDetailActivity old = detail;
         int orientation = ui(() -> old.getResources().getConfiguration().orientation);
-        runOnMainSync(() -> old.setRequestedOrientation(orientation == Configuration.ORIENTATION_PORTRAIT
-                ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+        runOnMainSync(() -> {
+            savedDetail = null;
+            detailToSave = old;
+            old.setRequestedOrientation(orientation == Configuration.ORIENTATION_PORTRAIT
+                    ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        });
         await(() -> detail != old && detail.getResources().getConfiguration().orientation != orientation
                 && chartSummary().contains("10건"), "rotated and reloaded detail");
         ui(() -> {
             check(detail.findViewById(R.id.body_year).isSelected(), "year selection restored");
             check(detail.findViewById(R.id.body_measurement_list) != null, "expanded measurement list restored");
+            check(savedDetail != null, "rotation captured outgoing detail state");
+            check("YEAR".equals(savedDetail.getString("period")), "rotation saved selected period");
+            check(savedDetail.getBoolean("expanded"), "rotation saved expanded measurement list");
+            for (String key : savedDetail.keySet()) {
+                check(!key.toLowerCase(java.util.Locale.ROOT).contains("weight")
+                        && !"74.2".equals(String.valueOf(savedDetail.get(key))), "body weight in activity bundle");
+            }
             return null;
         });
-        check(savedDetail != null && "YEAR".equals(savedDetail.getString("period")),
-                "rotation saved selected period");
-        for (String key : savedDetail.keySet()) {
-            check(!key.toLowerCase(java.util.Locale.ROOT).contains("weight")
-                    && !"74.2".equals(String.valueOf(savedDetail.get(key))), "body weight in activity bundle");
-        }
         BodyDetailActivity rotated = detail;
         runOnMainSync(() -> rotated.setRequestedOrientation(orientation == Configuration.ORIENTATION_PORTRAIT
                 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
-        await(() -> detail != rotated && detail.getResources().getConfiguration().orientation == orientation
+        await(() -> detail != rotated && detail.hasWindowFocus()
+                && detail.getResources().getConfiguration().orientation == orientation
                 && chartSummary().contains("10건"), "restored original orientation");
     }
 
@@ -622,7 +633,21 @@ public final class BodyRecordsScreenTest extends Instrumentation
     }
 
     @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {
-        if (activity instanceof BodyDetailActivity) savedDetail = new Bundle(state);
+        if (Build.VERSION.SDK_INT < 29 && activity == detailToSave) {
+            // Before API 29, defer the copy until the current save call has returned.
+            new Handler(Looper.getMainLooper()).post(() -> captureSavedDetail(activity, state));
+        }
+    }
+
+    @Override public void onActivityPostSaveInstanceState(Activity activity, Bundle state) {
+        captureSavedDetail(activity, state);
+    }
+
+    private void captureSavedDetail(Activity activity, Bundle state) {
+        if (activity == detailToSave) {
+            savedDetail = new Bundle(state);
+            detailToSave = null;
+        }
     }
 
     @Override public void onActivityCreated(Activity activity, Bundle state) {}
