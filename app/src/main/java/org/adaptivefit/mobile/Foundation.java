@@ -2,6 +2,7 @@ package org.adaptivefit.mobile;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
@@ -13,11 +14,32 @@ import java.util.regex.Pattern;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class Foundation {
     private Foundation() {}
+
+    static void applySystemBars(Window window, View content, boolean lightNavigationBar) {
+        int mode = content.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        boolean light = mode != Configuration.UI_MODE_NIGHT_YES;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                int navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                int appearance = light ? status | (lightNavigationBar ? navigation : 0) : 0;
+                controller.setSystemBarsAppearance(appearance, status | navigation);
+                return;
+            }
+        }
+        int status = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        int navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int appearance = light ? status | (lightNavigationBar ? navigation : 0) : 0;
+        content.setSystemUiVisibility((content.getSystemUiVisibility() & ~(status | navigation)) | appearance);
+    }
 
     static int size(Context context, int resource) {
         return context.getResources().getDimensionPixelSize(resource);
@@ -79,7 +101,7 @@ final class Foundation {
                 recommended ? R.color.action_secondary : R.color.muted)), surface, null));
         button.setTextAppearance(R.style.FitHeading);
         button.setTextColor(new ColorStateList(new int[][]{disabled, {}}, new int[]{
-                context.getColor(R.color.inactive), context.getColor(recommended ? R.color.surface : R.color.ink)}));
+                context.getColor(R.color.inactive), context.getColor(recommended ? R.color.on_active : R.color.ink)}));
         button.setStateListAnimator(null);
         button.setMinHeight(size(context, R.dimen.rep_touch));
         pad(button, R.dimen.space_small);

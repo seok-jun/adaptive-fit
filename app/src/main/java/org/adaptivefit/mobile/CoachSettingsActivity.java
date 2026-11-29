@@ -61,13 +61,13 @@ public final class CoachSettingsActivity extends Activity {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setFocusableInTouchMode(true);
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
         setContentView(scroll);
+        Foundation.applySystemBars(getWindow(), scroll, false);
 
         label(getString(R.string.coach_settings_title), true);
         status = label("", false);

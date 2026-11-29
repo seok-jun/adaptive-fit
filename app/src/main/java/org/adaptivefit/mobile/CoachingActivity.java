@@ -19,6 +19,7 @@ import java.text.DecimalFormatSymbols;
 import java.time.LocalDate;
 
 public final class CoachingActivity extends Activity {
+    private static final String WEIGHT_DRAFT = "weightDraft";
     private CoachingStore records;
     private LocalDate baseline;
     private LocalDate selected;
@@ -28,6 +29,7 @@ public final class CoachingActivity extends Activity {
     private String confirmedGoal;
     private TextView goalStatus;
     private EditText weight;
+    private String restoredWeightDraft;
     private TextView weightStatus;
     private TextView comparison;
     private LinearLayout column;
@@ -37,6 +39,7 @@ public final class CoachingActivity extends Activity {
         records = new CoachingStore(this);
         selected = state == null ? LocalDate.now() : LocalDate.parse(state.getString("selected"));
         baseline = state == null ? selected.minusDays(1) : LocalDate.parse(state.getString("baseline"));
+        restoredWeightDraft = state == null ? null : state.getString(WEIGHT_DRAFT);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setSaveFromParentEnabled(false);
@@ -47,13 +50,13 @@ public final class CoachingActivity extends Activity {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setFocusableInTouchMode(true);
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
         setContentView(scroll);
+        Foundation.applySystemBars(getWindow(), scroll, true);
         label(R.string.coaching_title, true);
         label(R.string.coaching_goal, false);
         goals = new RadioGroup(this);
@@ -91,6 +94,10 @@ public final class CoachingActivity extends Activity {
         }
         showConfirmedGoal();
         refresh(true);
+        if (restoredWeightDraft != null) {
+            weight.setText(restoredWeightDraft);
+            restoredWeightDraft = null;
+        }
     }
 
     private void addGoal(String key, int title) {
@@ -212,6 +219,7 @@ public final class CoachingActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putString("baseline", baseline.toString());
         state.putString("selected", selected.toString());
+        state.putString(WEIGHT_DRAFT, restoredWeightDraft != null ? restoredWeightDraft : weight.getText().toString());
     }
 
     @Override protected void onDestroy() {

@@ -4,6 +4,7 @@
     <color name="ink">#152B22</color>
     <color name="muted">#465C50</color>
     <color name="active">#185A41</color>
+    <color name="on_active">#FFFFFF</color>
     <color name="inactive">#525D56</color>
     <color name="error">#9B282E</color>
     <dimen name="touch">48dp</dimen>
