@@ -33,6 +33,8 @@ final class DashboardHomeView extends ScrollView {
     private final Card consistency;
     private final Card balance;
     private final Consumer<LocalDate> showDay;
+    private final Runnable showRecords;
+    private final Consumer<ExerciseBodyPart> showBodyPart;
     private final Runnable retry;
     private final NumberFormat number;
     private final NumberFormat percent;
@@ -50,9 +52,12 @@ final class DashboardHomeView extends ScrollView {
     private Button previous;
     private Button next;
 
-    DashboardHomeView(Context context, Bundle state, Runnable record, Consumer<LocalDate> showDay, Runnable retry) {
+    DashboardHomeView(Context context, Bundle state, Runnable record, Consumer<LocalDate> showDay,
+                      Runnable showRecords, Consumer<ExerciseBodyPart> showBodyPart, Runnable retry) {
         super(context);
         this.showDay = showDay;
+        this.showRecords = showRecords;
+        this.showBodyPart = showBodyPart;
         this.retry = retry;
         Locale locale = getResources().getConfiguration().getLocales().get(0);
         number = NumberFormat.getNumberInstance(locale);
@@ -382,12 +387,14 @@ final class DashboardHomeView extends ScrollView {
             title.setContentDescription(text(R.string.home_balance_week, weekTitle,
                     details.isEmpty() ? text(R.string.home_no_records) : String.join(" · ", details)));
             Foundation.add(balance.body, title, R.dimen.space_small);
-            balance.body.addView(new ShareRow(segments));
+            balance.body.addView(new ShareRow(segments, i == 0));
             if (i == 0 && sum > 0) {
                 summary.setText(text(R.string.home_balance_summary, segments.size(), sum));
             }
         }
-        reserve(balance.body, R.id.home_exercise_reports_slot);
+        Button reports = button(R.string.records_open, showRecords, false);
+        reports.setId(R.id.home_exercise_reports_slot);
+        Foundation.add(balance.body, reports, R.dimen.space_small);
         restoreScroll();
     }
 
@@ -403,30 +410,84 @@ final class DashboardHomeView extends ScrollView {
         private final DashboardHomeCharts.BalancePlot plot;
         private final List<DashboardHomeCharts.Share> shares;
         private final List<TextView> labels = new ArrayList<>();
+        private final List<Button> segmentButtons = new ArrayList<>();
 
-        ShareRow(List<DashboardHomeCharts.Share> shares) {
+        ShareRow(List<DashboardHomeCharts.Share> shares, boolean opensRecords) {
             super(DashboardHomeView.this.getContext());
             this.shares = shares;
             setOrientation(VERTICAL);
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            setImportantForAccessibility(opensRecords ? IMPORTANT_FOR_ACCESSIBILITY_NO
+                    : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             plot = new DashboardHomeCharts.BalancePlot(getContext(), shares,
                     label(R.style.FitLabel, 0, false).getTextSize());
-            addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
+            if (opensRecords) {
+                FrameLayout segments = new FrameLayout(getContext());
+                segments.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+                segments.addView(plot, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                addView(segments, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
+                for (DashboardHomeCharts.Share share : shares) {
+                    Button target = new Button(getContext());
+                    target.setBackground(null);
+                    connect(target, share);
+                    segments.addView(target, new FrameLayout.LayoutParams(0, LayoutParams.MATCH_PARENT));
+                    segmentButtons.add(target);
+                }
+            } else {
+                addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
+            }
             for (DashboardHomeCharts.Share share : shares) {
                 TextView label = label(R.style.FitLabel, 0, false);
                 label.setText(share.label());
                 label.setTextColor(getContext().getColor(share.part().textColorResource));
                 label.setBackground(shape(share.part().colorResource));
                 Foundation.pad(label, R.dimen.space_small);
+                if (opensRecords) {
+                    label.setMinHeight(dp(48));
+                    label.setGravity(Gravity.CENTER_VERTICAL);
+                    connect(label, share);
+                }
                 Foundation.add(this, label, R.dimen.space_small);
                 labels.add(label);
             }
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            List<DashboardHomeCharts.Share> fallback = plot.fallback(MeasureSpec.getSize(widthSpec));
-            for (int i = 0; i < shares.size(); i++) labels.get(i).setVisibility(fallback.contains(shares.get(i)) ? VISIBLE : GONE);
+            int width = MeasureSpec.getSize(widthSpec);
+            List<DashboardHomeCharts.Share> fallback = plot.fallback(width);
+            if (segmentButtons.isEmpty()) {
+                for (int i = 0; i < shares.size(); i++) {
+                    labels.get(i).setVisibility(fallback.contains(shares.get(i)) ? VISIBLE : GONE);
+                }
+            } else {
+                measureTargets(width, fallback);
+            }
             super.onMeasure(widthSpec, heightSpec);
+        }
+
+        private void connect(View target, DashboardHomeCharts.Share share) {
+            target.setContentDescription(share.description());
+            target.setFocusable(true);
+            target.setOnClickListener(view -> showBodyPart.accept(share.part()));
+        }
+
+        private void measureTargets(int width, List<DashboardHomeCharts.Share> fallback) {
+            int gap = dp(2);
+            // Match the existing BalancePlot's painted spans and gaps.
+            int available = Math.max(0, width - gap * (shares.size() - 1));
+            long total = shares.stream().mapToLong(DashboardHomeCharts.Share::sets).sum();
+            float left = 0;
+            for (int i = 0; i < shares.size(); i++) {
+                DashboardHomeCharts.Share share = shares.get(i);
+                float right = left + available * (share.sets() / (float) total);
+                Button target = segmentButtons.get(i);
+                FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) target.getLayoutParams();
+                bounds.leftMargin = Math.round(left);
+                bounds.width = Math.round(right) - bounds.leftMargin;
+                boolean useRow = bounds.width < dp(48) || fallback.contains(share);
+                target.setVisibility(useRow ? GONE : VISIBLE);
+                labels.get(i).setVisibility(useRow ? VISIBLE : GONE);
+                left = right + gap;
+            }
         }
     }
 
