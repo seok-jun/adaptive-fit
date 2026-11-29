@@ -55,4 +55,6 @@
     <string name="coach_error_changed">연결 설정이 바뀌어 이전 요청의 답변은 사용하지 않았어요.</string>
     <string name="default_coach_attempted">오늘 이 운동의 자동 코칭은 이미 요청했어요. 코칭 화면에서 직접 질문할 수 있어요.</string>
     <string name="daily_coach_target_changed">질문 뒤에 오늘 목표가 바뀌었어요. 새로 질문해 주세요.</string>
+    <string name="coach_key_expiry_openai">키 만료일은 이 개인 키로 조회할 수 없어요. OpenAI 대시보드의 API keys에서 확인하세요.</string>
+    <string name="coach_key_expiry_anthropic">키 만료일은 이 개인 키로 조회할 수 없어요. Claude Console의 API keys에서 확인하세요.</string>
 </resources>
