@@ -82,7 +82,7 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             String image = night ? " Screenshot " + save(target, capture.get()).getName()
                     + "; card=" + String.format(Locale.ROOT, "#%06X", target.getColor(R.color.surface) & 0xffffff) : "";
             result.putString("stream", "PASS: six populated/empty charts, accessibility summaries, week selection, "
-                    + "attached share label updates, under-goal chest boundary contrast, "
+                    + "attached share label updates, under-goal chest edge token and track contrast, "
                     + "200% font in portrait and landscape." + image + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable error) {
@@ -132,6 +132,7 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             check(image.getPixel(end - bullet.dp(4), y) == context.getColor(R.color.chart_chest),
                     "under-goal chest actual");
             int edge = image.getPixel(end - 1, y);
+            check(edge == context.getColor(R.color.chart_bullet_actual_edge), "under-goal actual edge token");
             int track = image.getPixel(end + bullet.dp(4), y);
             check(track == context.getColor(R.color.chart_grid), "under-goal track");
             float a = Color.luminance(edge), b = Color.luminance(track);
@@ -151,6 +152,8 @@ public final class DashboardChartsRenderTest extends Instrumentation {
     }
 
     private void verifyTokens(Context context) {
+        check(context.getColor(R.color.chart_bullet_actual_edge) == (night ? 0xffffffff : 0xff000000),
+                "under-goal actual edge theme token");
         check(context.getColor(R.color.chart_heat_1) == (night ? 0xff2e8a60 : 0xff529c77), "heat theme token");
         check(context.getColor(R.color.chart_cell_edge) == (night ? 0xff66746d : 0xff8a978f), "cell edge theme token");
         check(context.getColor(R.color.chart_heat_0) == context.getColor(R.color.surface), "empty cell uses surface");

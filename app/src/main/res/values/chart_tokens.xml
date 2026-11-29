@@ -9,6 +9,7 @@
     <color name="chart_body">#0E7C8F</color>
     <color name="chart_body_soft">#3F9AAA</color>
     <color name="chart_grid">#E3E8E4</color>
+    <color name="chart_bullet_actual_edge">#000000</color>
     <color name="chart_heat_1">#529C77</color>
     <color name="chart_heat_2">#3B8763</color>
     <color name="chart_heat_3">#24704D</color>
