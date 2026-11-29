@@ -3,10 +3,12 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,19 +54,27 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             boolean actualNight = (target.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
             check(actualNight == night, "set device night mode to " + night + " before running");
-            runOnMainSync(() -> {
-                try {
-                    Context normal = configuration(target, 1, Configuration.ORIENTATION_PORTRAIT);
-                    verifyTokens(normal);
-                    verifyCatalog(normal);
-                    verifyCharts(normal, 360);
-                    verifyCharts(configuration(target, 2, Configuration.ORIENTATION_PORTRAIT), 320);
-                    verifyCharts(configuration(target, 2, Configuration.ORIENTATION_LANDSCAPE), 640);
-                    if (night) capture.set(gallery(normal));
-                } catch (Throwable error) {
-                    failure.set(error);
-                }
-            });
+            Activity activity = startActivitySync(new Intent(target, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try {
+                waitForIdleSync();
+                runOnMainSync(() -> {
+                    try {
+                        ViewGroup host = activity.findViewById(android.R.id.content);
+                        Context normal = configuration(target, 1, Configuration.ORIENTATION_PORTRAIT);
+                        verifyTokens(normal);
+                        verifyCatalog(normal);
+                        verifyCharts(host, normal, 360);
+                        verifyCharts(host, configuration(target, 2, Configuration.ORIENTATION_PORTRAIT), 320);
+                        verifyCharts(host, configuration(target, 2, Configuration.ORIENTATION_LANDSCAPE), 640);
+                        if (night) capture.set(gallery(normal));
+                    } catch (Throwable error) {
+                        failure.set(error);
+                    }
+                });
+            } finally {
+                runOnMainSync(activity::finish);
+            }
             if (failure.get() != null) throw new AssertionError(failure.get());
             String image = night ? " Screenshot " + save(target, capture.get()).getName()
                     + "; card=" + String.format(Locale.ROOT, "#%06X", target.getColor(R.color.surface) & 0xffffff) : "";
@@ -122,14 +132,14 @@ public final class DashboardChartsRenderTest extends Instrumentation {
         return new ChartView[]{spark, target, calendar, dots, bullet, share};
     }
 
-    private static void verifyCharts(Context context, int widthDp) {
+    private static void verifyCharts(ViewGroup host, Context context, int widthDp) {
         ChartView[] charts = populated(context);
         for (int i = 0; i < charts.length; i++) {
             ChartView chart = charts[i];
             Bitmap image = render(chart, chart.dp(widthDp));
             try {
                 check(hasColor(image, context.getColor(COLORS[i])), "missing plot ink " + chart.getClass());
-                assertSummary(chart, SUMMARIES[i]);
+                assertSummary(host, chart, SUMMARIES[i]);
                 checkLabels(chart);
                 if (chart instanceof SparkLine) {
                     int middle = image.getWidth() / 2;
@@ -158,7 +168,7 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             Bitmap image = render(chart, chart.dp(widthDp));
             try {
                 boolean calendar = chart instanceof CalendarHeatmap;
-                assertSummary(chart, calendar ? "총 0일 기록" : "기록 없음");
+                assertSummary(host, chart, calendar ? "총 0일 기록" : "기록 없음");
                 int token = calendar ? R.color.chart_cell_edge : R.color.chart_grid;
                 check(hasColor(image, context.getColor(token)), "empty plot outline " + chart.getClass());
                 checkLabels(chart);
@@ -195,11 +205,20 @@ public final class DashboardChartsRenderTest extends Instrumentation {
         return null;
     }
 
-    private static void assertSummary(ChartView chart, String value) {
+    private static void assertSummary(ViewGroup host, ChartView chart, String value) {
+        CharSequence summary = chart.summary();
+        check(summary != null && summary.toString().contains(value), "summary expected " + value + " in " + summary);
         View caption = chart.getChildAt(chart.getChildCount() - 1);
-        AccessibilityNodeInfo node = caption.createAccessibilityNodeInfo();
-        check(chart.summary().toString().contains(value), "summary expected " + value + " in " + chart.summary());
-        check(chart.summary().toString().contentEquals(node.getContentDescription()), "accessibility node mismatch");
+        // Android populates the node's content description only while the caption is attached.
+        host.addView(chart);
+        try {
+            check(caption.isAttachedToWindow(), "caption window attachment " + chart.getClass());
+            AccessibilityNodeInfo node = caption.createAccessibilityNodeInfo();
+            check(node != null && TextUtils.equals(summary, node.getContentDescription()),
+                    "accessibility node summary mismatch " + chart.getClass());
+        } finally {
+            host.removeView(chart);
+        }
     }
 
     private static void checkLabels(View view) {
