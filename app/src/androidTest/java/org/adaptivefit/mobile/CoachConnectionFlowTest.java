@@ -268,8 +268,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
 
         stage = "disconnected exercise entry offers settings and keeps set input";
         CoachSettings.delete(context);
-        context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
-        page = launch(new Intent(context, MainActivity.class));
+        page = DashboardHomeFlowTest.launchRecording(this);
         ui(() -> {
             View item = findText(page.getWindow().getDecorView(), BENCH);
             check(item != null && item.performClick(), "exercise selection");

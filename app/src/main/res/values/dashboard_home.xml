@@ -1,0 +1,60 @@
+<resources>
+    <item type="id" name="home_goal" />
+    <item type="id" name="home_record" />
+    <item type="id" name="home_goal_slot" />
+    <item type="id" name="home_volume" />
+    <item type="id" name="home_consistency" />
+    <item type="id" name="home_balance" />
+    <item type="id" name="home_body_slot" />
+    <item type="id" name="home_coach_slot" />
+    <item type="id" name="home_exercise_reports_slot" />
+    <item type="id" name="home_days_metric" />
+    <item type="id" name="home_volume_metric" />
+    <item type="id" name="home_cardio_metric" />
+    <item type="id" name="home_volume_chart" />
+    <item type="id" name="home_volume_plot" />
+    <item type="id" name="home_selected_volume" />
+    <item type="id" name="home_heatmap" />
+    <item type="id" name="home_previous_week" />
+    <item type="id" name="home_next_week" />
+    <item type="id" name="home_date_rows" />
+
+    <string name="home_title">내 운동</string>
+    <string name="home_record">운동 기록</string>
+    <string name="home_goal_unset">운동 목적 미설정</string>
+    <string name="home_goal_value">운동 목적 · %1$s</string>
+    <string name="home_goal_error">운동 목적을 불러오지 못했습니다.</string>
+    <string name="home_volume">이번 주 운동량</string>
+    <string name="home_consistency">꾸준함</string>
+    <string name="home_balance">부위 밸런스</string>
+    <string name="home_loading">기록을 불러오는 중…</string>
+    <string name="home_card_error">운동 기록을 불러오지 못했습니다.</string>
+    <string name="home_retry">다시 불러오기</string>
+    <string name="home_active_days">운동한 날</string>
+    <string name="home_days_value">%1$d/7</string>
+    <string name="home_weight_volume">웨이트 볼륨</string>
+    <string name="home_cardio">유산소</string>
+    <string name="home_unit_days">일</string>
+    <string name="home_unit_volume">kg×회</string>
+    <string name="home_unit_minutes">분</string>
+    <string name="home_metric">%1$s %2$s</string>
+    <string name="home_comparison">지난주 같은 요일까지 대비 %1$s %2$s</string>
+    <string name="home_cardio_legend">유산소 (분)</string>
+    <string name="home_day_button">%1$s · %2$s</string>
+    <string name="home_part_volume">%1$s %2$s kg×회</string>
+    <string name="home_day_cardio">유산소 %1$s분</string>
+    <string name="home_volume_empty">운동을 기록하면 요일별 운동량이 여기에 쌓입니다</string>
+    <string name="home_unclassified">미분류</string>
+    <string name="home_heat_legend">12주 · 기록 없음 및 활동량 1~4단계</string>
+    <string name="home_heat_week">%1$s 시작 주 · %2$d일 운동</string>
+    <string name="home_previous_week">이전 주</string>
+    <string name="home_next_week">다음 주</string>
+    <string name="home_no_records">기록 없음</string>
+    <string name="home_date_row">%1$s\n%2$s · %3$d세트 · %4$d분</string>
+    <string name="home_date_accessible">%1$s · 활동량 %2$d단계</string>
+    <string name="home_balance_empty">이번 주 부위별 웨이트 기록이 없습니다.</string>
+    <string name="home_this_week">이번 주</string>
+    <string name="home_balance_summary">이번 주 %1$d부위에서 %2$d세트를 기록했습니다.</string>
+    <string name="home_share">%1$s %2$s</string>
+    <string name="home_balance_week">%1$s · %2$s</string>
+</resources>

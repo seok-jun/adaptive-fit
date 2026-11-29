@@ -1,0 +1,500 @@
+package org.adaptivefit.mobile;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+
+final class DashboardHomeView extends ScrollView {
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M/d EEE", Locale.KOREAN);
+    private static final DateTimeFormatter TODAY = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE", Locale.KOREAN);
+    private final LinearLayout page;
+    private final TextView date;
+    private final TextView goal;
+    private final Card volume;
+    private final Card consistency;
+    private final Card balance;
+    private final Consumer<LocalDate> showDay;
+    private final Runnable retry;
+    private final NumberFormat number;
+    private final NumberFormat percent;
+    private DashboardHomeData.Dates dates;
+    private LocalDate selectedDay;
+    private LocalDate selectedWeek;
+    private int initialScroll;
+    private DashboardHomeData.Volume weekly;
+    private DashboardHomeData.Consistency recent;
+    private final List<Button> volumeDays = new ArrayList<>();
+    private final List<DashboardHomeCharts.HeatColumn> heatColumns = new ArrayList<>();
+    private TextView selectedVolume;
+    private LinearLayout dateRows;
+    private HorizontalScrollView heatScroll;
+    private Button previous;
+    private Button next;
+
+    DashboardHomeView(Context context, Bundle state, Runnable record, Consumer<LocalDate> showDay, Runnable retry) {
+        super(context);
+        this.showDay = showDay;
+        this.retry = retry;
+        Locale locale = getResources().getConfiguration().getLocales().get(0);
+        number = NumberFormat.getNumberInstance(locale);
+        number.setMaximumFractionDigits(2);
+        percent = NumberFormat.getPercentInstance(locale);
+        percent.setMaximumFractionDigits(1);
+        if (state != null) {
+            selectedDay = restoreDate(state, "homeDay");
+            selectedWeek = restoreDate(state, "homeWeek");
+            initialScroll = state.getInt("homeScroll");
+        }
+
+        setBackgroundColor(context.getColor(R.color.canvas));
+        setFillViewport(true);
+        setOnApplyWindowInsetsListener((view, insets) -> {
+            setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        page = column();
+        Foundation.pad(page, R.dimen.page_margin);
+        addView(page);
+
+        page.addView(label(R.style.FitTitle, R.string.home_title, true));
+        date = label(R.style.FitLabel, 0, false);
+        Foundation.add(page, date, R.dimen.space_small);
+        goal = label(R.style.FitBody, R.string.home_goal_unset, false);
+        goal.setId(R.id.home_goal);
+        goal.setBackground(shape(R.color.action_secondary));
+        Foundation.pad(goal, R.dimen.space_small);
+        Foundation.add(page, goal, R.dimen.space_small);
+        Button recordButton = button(R.string.home_record, record, true);
+        recordButton.setId(R.id.home_record);
+        Foundation.add(page, recordButton, R.dimen.space_medium);
+
+        reserve(page, R.id.home_goal_slot);
+        volume = new Card(R.id.home_volume, R.string.home_volume);
+        consistency = new Card(R.id.home_consistency, R.string.home_consistency);
+        balance = new Card(R.id.home_balance, R.string.home_balance);
+        reserve(page, R.id.home_body_slot);
+        reserve(page, R.id.home_coach_slot);
+    }
+
+    void save(Bundle state) {
+        if (selectedDay != null) state.putString("homeDay", selectedDay.toString());
+        if (selectedWeek != null) state.putString("homeWeek", selectedWeek.toString());
+        state.putInt("homeScroll", initialScroll != 0 ? initialScroll : getScrollY());
+    }
+
+    private static LocalDate restoreDate(Bundle state, String key) {
+        String date = state.getString(key);
+        return date == null ? null : LocalDate.parse(date);
+    }
+
+    void showDate(DashboardHomeData.Dates value) {
+        if (dates != null && !dates.equals(value)) {
+            // Activity labels and controls must refer to the same range as their data.
+            weekly = null;
+            recent = null;
+            for (Card card : new Card[]{volume, consistency, balance}) card.loading();
+        }
+        dates = value;
+        date.setText(TODAY.format(dates.today()));
+        if (selectedDay != null && (selectedDay.isBefore(dates.monday())
+                || selectedDay.isAfter(dates.monday().plusDays(6)))) selectedDay = null;
+        if (selectedWeek != null && (selectedWeek.isAfter(dates.monday())
+                || selectedWeek.isBefore(dates.firstMonday()))) selectedWeek = null;
+    }
+
+    void showGoal(String value) {
+        int title = 0;
+        if (CoachingStore.GROWTH.equals(value)) title = R.string.goal_growth;
+        else if (CoachingStore.LOSS.equals(value)) title = R.string.goal_loss;
+        else if (CoachingStore.MAINTAIN.equals(value)) title = R.string.goal_maintain;
+        if (value != null && title == 0) showGoalError();
+        else goal.setText(title == 0 ? text(R.string.home_goal_unset) : text(R.string.home_goal_value, text(title)));
+    }
+
+    void showGoalError() { goal.setText(R.string.home_goal_error); }
+
+    void showReadError() {
+        showError(R.id.home_volume);
+        showError(R.id.home_consistency);
+        showError(R.id.home_balance);
+    }
+
+    void showError(int cardId) {
+        Card card;
+        if (cardId == R.id.home_volume) card = volume;
+        else if (cardId == R.id.home_consistency) card = consistency;
+        else card = balance;
+        card.clear();
+        card.body.addView(label(R.style.FitBody, R.string.home_card_error, false));
+        Foundation.add(card.body, button(R.string.home_retry, () -> {
+            card.loading();
+            retry.run();
+        }, false), R.dimen.space_small);
+        if (card == balance) restoreScroll();
+    }
+
+    void showVolume(DashboardHomeData.Volume value) {
+        weekly = value;
+        volume.clear();
+        DashboardHomeData.Totals current = value.current(), previous = value.previous();
+        metric(R.string.home_active_days, text(R.string.home_days_value, current.activeDays()),
+                difference(current.activeDays() - previous.activeDays()), text(R.string.home_unit_days), R.id.home_days_metric);
+        metric(R.string.home_weight_volume, number.format(current.volume()),
+                difference(current.volume().subtract(previous.volume())), text(R.string.home_unit_volume), R.id.home_volume_metric);
+        metric(R.string.home_cardio, number.format(current.cardio()),
+                difference(current.cardio() - previous.cardio()), text(R.string.home_unit_minutes), R.id.home_cardio_metric);
+
+        LinearLayout chart = new LinearLayout(getContext());
+        chart.setId(R.id.home_volume_chart);
+        chart.setBaselineAligned(false);
+        Foundation.add(volume.body, chart, R.dimen.space_medium);
+        List<Map<ExerciseBodyPart, BigDecimal>> bars = new ArrayList<>();
+        BigDecimal max = BigDecimal.ZERO;
+        for (DashboardHomeData.Day day : value.days()) {
+            Map<ExerciseBodyPart, BigDecimal> parts = day.volumes(value.catalog());
+            bars.add(parts);
+            max = max.max(parts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add));
+        }
+        volumeDays.clear();
+        boolean hasCardio = current.cardio() > 0;
+        for (int i = 0; i < value.days().size(); i++) {
+            DashboardHomeData.Day day = value.days().get(i);
+            LinearLayout cell = column();
+            chart.addView(cell, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+            View plot = new DashboardHomeCharts.VolumePlot(getContext(), bars.get(i), max);
+            plot.setId(R.id.home_volume_plot);
+            cell.addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(92)));
+            Runnable select = () -> {
+                selectedDay = day.date().equals(dates.today()) ? null : day.date();
+                updateSelectedDay();
+            };
+            plot.setOnClickListener(v -> select.run());
+            plot.setFocusable(false);
+            String weekday = day.date().format(DateTimeFormatter.ofPattern("EEE", Locale.KOREAN));
+            Button dayButton = button(0, select, false);
+            dayButton.setText(weekday);
+            dayButton.setContentDescription(text(R.string.home_day_button, DATE.format(day.date()), dayDetails(day)));
+            dayButton.setTag(day.date());
+            dayButton.setPadding(0, 0, 0, 0);
+            cell.addView(dayButton);
+            volumeDays.add(dayButton);
+            if (hasCardio) {
+                TextView cardio = label(R.style.FitLabel, 0, false);
+                cardio.setText(day.cardio() == 0 ? "–" : number.format(day.cardio()));
+                cardio.setGravity(Gravity.CENTER);
+                cardio.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                cell.addView(cardio);
+            }
+        }
+        if (hasCardio) volume.body.addView(label(R.style.FitLabel, R.string.home_cardio_legend, false));
+        if (current.activeDays() == 0) {
+            Foundation.add(volume.body, label(R.style.FitBody, R.string.home_volume_empty, false), R.dimen.space_small);
+        }
+        selectedVolume = label(R.style.FitBody, 0, false);
+        selectedVolume.setId(R.id.home_selected_volume);
+        selectedVolume.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        Foundation.add(volume.body, selectedVolume, R.dimen.space_small);
+        updateSelectedDay();
+    }
+
+    private void metric(int title, String value, String delta, String unit, int id) {
+        Foundation.add(volume.body, label(R.style.FitLabel, title, false), R.dimen.space_small);
+        TextView metric = label(R.style.FitMetric, 0, false);
+        metric.setId(id);
+        metric.setText(title == R.string.home_active_days ? value : text(R.string.home_metric, value, unit));
+        volume.body.addView(metric);
+        TextView change = label(R.style.FitLabel, 0, false);
+        change.setText(text(R.string.home_comparison, delta, unit));
+        volume.body.addView(change);
+    }
+
+    private String difference(long difference) { return difference(BigDecimal.valueOf(difference)); }
+
+    private String difference(BigDecimal difference) {
+        return (difference.signum() > 0 ? "+" : "") + number.format(difference);
+    }
+
+    private String dayDetails(DashboardHomeData.Day day) {
+        List<String> labels = new ArrayList<>();
+        Map<ExerciseBodyPart, BigDecimal> parts = day.volumes(weekly.catalog());
+        for (ExerciseBodyPart part : DashboardHomeData.PARTS) {
+            if (parts.containsKey(part)) {
+                labels.add(text(R.string.home_part_volume, text(part.labelResource), number.format(parts.get(part))));
+            }
+        }
+        BigDecimal classified = parts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (classified.compareTo(day.volume()) != 0) {
+            labels.add(text(R.string.home_part_volume, text(R.string.home_unclassified),
+                    number.format(day.volume().subtract(classified))));
+        }
+        labels.add(text(R.string.home_day_cardio, number.format(day.cardio())));
+        return String.join(" · ", labels);
+    }
+
+    private void updateSelectedDay() {
+        for (int i = 0; i < weekly.days().size(); i++) {
+            DashboardHomeData.Day day = weekly.days().get(i);
+            boolean selected = day.date().equals(selectedDay == null ? dates.today() : selectedDay);
+            Button button = volumeDays.get(i);
+            button.setSelected(selected);
+            GradientDrawable outline = shape(selected ? R.color.action_secondary : R.color.surface);
+            if (selected) outline.setStroke(dp(2), getContext().getColor(R.color.active));
+            button.setBackground(outline);
+            if (selected) selectedVolume.setText(text(R.string.home_day_button, DATE.format(day.date()), dayDetails(day)));
+        }
+    }
+
+    void showConsistency(DashboardHomeData.Consistency value) {
+        recent = value;
+        consistency.clear();
+        heatColumns.clear();
+        consistency.body.addView(label(R.style.FitLabel, R.string.home_heat_legend, false));
+        LinearLayout legend = new LinearLayout(getContext());
+        for (int i = 0; i < DashboardHomeCharts.HEAT.length; i++) {
+            View swatch = new View(getContext());
+            GradientDrawable color = shape(DashboardHomeCharts.HEAT[i]);
+            if (i == 0) color.setStroke(dp(2), getContext().getColor(R.color.chart_cell_edge));
+            swatch.setBackground(color);
+            swatch.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, dp(12), 1);
+            position.setMarginEnd(dp(4));
+            legend.addView(swatch, position);
+        }
+        Foundation.add(consistency.body, legend, R.dimen.space_small);
+
+        heatScroll = new HorizontalScrollView(getContext());
+        heatScroll.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        heatScroll.setId(R.id.home_heatmap);
+        LinearLayout weeks = new LinearLayout(getContext());
+        heatScroll.addView(weeks);
+        Foundation.add(consistency.body, heatScroll, R.dimen.space_small);
+        for (int i = 0; i < DashboardHomeData.WEEKS; i++) {
+            LocalDate monday = dates.firstMonday().plusWeeks(i);
+            int[] levels = new int[7];
+            int count = 0, today = -1;
+            for (int day = 0; day < levels.length; day++) {
+                LocalDate date = monday.plusDays(day);
+                levels[day] = value.levels().getOrDefault(date, 0);
+                if (levels[day] > 0) count++;
+                if (date.equals(dates.today())) today = day;
+            }
+            DashboardHomeCharts.HeatColumn week = new DashboardHomeCharts.HeatColumn(getContext(), levels, today);
+            week.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+            week.setFocusable(true);
+            week.setContentDescription(text(R.string.home_heat_week, DATE.format(monday), count));
+            week.setTag(monday);
+            week.setOnClickListener(v -> selectWeek(monday));
+            weeks.addView(week, new LinearLayout.LayoutParams(dp(48), dp(168)));
+            heatColumns.add(week);
+        }
+        previous = button(R.string.home_previous_week, () -> selectWeek(activeWeek().minusWeeks(1)), false);
+        previous.setId(R.id.home_previous_week);
+        next = button(R.string.home_next_week, () -> selectWeek(activeWeek().plusWeeks(1)), false);
+        next.setId(R.id.home_next_week);
+        LinearLayout nav = new LinearLayout(getContext());
+        nav.setBaselineAligned(false);
+        nav.addView(previous, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        nav.addView(next, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        Foundation.add(consistency.body, nav, R.dimen.space_small);
+        dateRows = column();
+        dateRows.setId(R.id.home_date_rows);
+        Foundation.add(consistency.body, dateRows, R.dimen.space_small);
+        showWeek();
+    }
+
+    private LocalDate activeWeek() { return selectedWeek == null ? dates.monday() : selectedWeek; }
+
+    private void selectWeek(LocalDate monday) {
+        if (monday.isBefore(dates.firstMonday()) || monday.isAfter(dates.monday())) return;
+        selectedWeek = monday.equals(dates.monday()) ? null : monday;
+        showWeek();
+    }
+
+    private void showWeek() {
+        LocalDate week = activeWeek();
+        int activeIndex = (int) java.time.temporal.ChronoUnit.WEEKS.between(dates.firstMonday(), week);
+        for (int i = 0; i < heatColumns.size(); i++) {
+            View column = heatColumns.get(i);
+            column.setSelected(i == activeIndex);
+            column.invalidate();
+        }
+        HorizontalScrollView scroller = heatScroll;
+        scroller.post(() -> scroller.smoothScrollTo(activeIndex * dp(48) + dp(24) - scroller.getWidth() / 2, 0));
+        previous.setEnabled(week.isAfter(dates.firstMonday()));
+        next.setEnabled(week.isBefore(dates.monday()));
+        dateRows.removeAllViews();
+        for (int i = 0; i < 7; i++) {
+            LocalDate date = week.plusDays(i);
+            DashboardHomeData.Day day = recent.days().get(date);
+            int level = recent.levels().getOrDefault(date, 0);
+            Button row = button(0, () -> showDay.accept(date), false);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setTag(date);
+            List<String> names = new ArrayList<>(day.exercises().keySet());
+            if (day.cardio() > 0) names.add(text(R.string.home_cardio));
+            String summary = names.isEmpty() ? text(R.string.home_no_records) : String.join(", ", names);
+            row.setText(text(R.string.home_date_row, DATE.format(date), summary, day.sets(), day.cardio()));
+            row.setContentDescription(text(R.string.home_date_accessible, row.getText(), level));
+            Foundation.add(dateRows, row, R.dimen.space_small);
+        }
+    }
+
+    void showBalance(List<DashboardHomeData.BalanceWeek> weeks) {
+        balance.clear();
+        TextView summary = label(R.style.FitBody, R.string.home_balance_empty, false);
+        balance.body.addView(summary);
+        for (int i = 0; i < weeks.size(); i++) {
+            DashboardHomeData.BalanceWeek week = weeks.get(i);
+            List<DashboardHomeCharts.Share> segments = new ArrayList<>();
+            long sum = week.sets().values().stream().mapToLong(Long::longValue).sum();
+            for (ExerciseBodyPart part : DashboardHomeData.PARTS) {
+                long sets = week.sets().getOrDefault(part, 0L);
+                if (sets == 0) continue;
+                String share = percent.format(sets / (double) sum);
+                String description = text(R.string.home_share, text(part.labelResource), share);
+                segments.add(new DashboardHomeCharts.Share(part, sets, i == 0 ? description : share, description));
+            }
+            String weekTitle = i == 0 ? text(R.string.home_this_week) : DATE.format(week.monday());
+            TextView title = label(R.style.FitLabel, 0, false);
+            title.setText(weekTitle);
+            List<String> details = new ArrayList<>();
+            for (DashboardHomeCharts.Share segment : segments) details.add(segment.description());
+            title.setContentDescription(text(R.string.home_balance_week, weekTitle,
+                    details.isEmpty() ? text(R.string.home_no_records) : String.join(" · ", details)));
+            Foundation.add(balance.body, title, R.dimen.space_small);
+            balance.body.addView(new ShareRow(segments));
+            if (i == 0 && sum > 0) {
+                summary.setText(text(R.string.home_balance_summary, segments.size(), sum));
+            }
+        }
+        reserve(balance.body, R.id.home_exercise_reports_slot);
+        restoreScroll();
+    }
+
+    private void restoreScroll() {
+        if (initialScroll > 0) {
+            int position = initialScroll;
+            initialScroll = 0;
+            post(() -> scrollTo(0, position));
+        }
+    }
+
+    private final class ShareRow extends LinearLayout {
+        private final DashboardHomeCharts.BalancePlot plot;
+        private final List<DashboardHomeCharts.Share> shares;
+        private final List<TextView> labels = new ArrayList<>();
+
+        ShareRow(List<DashboardHomeCharts.Share> shares) {
+            super(DashboardHomeView.this.getContext());
+            this.shares = shares;
+            setOrientation(VERTICAL);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            plot = new DashboardHomeCharts.BalancePlot(getContext(), shares,
+                    label(R.style.FitLabel, 0, false).getTextSize());
+            addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
+            for (DashboardHomeCharts.Share share : shares) {
+                TextView label = label(R.style.FitLabel, 0, false);
+                label.setText(share.label());
+                label.setTextColor(getContext().getColor(share.part().textColorResource));
+                label.setBackground(shape(share.part().colorResource));
+                Foundation.pad(label, R.dimen.space_small);
+                Foundation.add(this, label, R.dimen.space_small);
+                labels.add(label);
+            }
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            List<DashboardHomeCharts.Share> fallback = plot.fallback(MeasureSpec.getSize(widthSpec));
+            for (int i = 0; i < shares.size(); i++) labels.get(i).setVisibility(fallback.contains(shares.get(i)) ? VISIBLE : GONE);
+            super.onMeasure(widthSpec, heightSpec);
+        }
+    }
+
+    private final class Card {
+        final LinearLayout body;
+
+        Card(int id, int title) {
+            LinearLayout panel = column();
+            panel.setId(id);
+            Foundation.card(panel);
+            panel.addView(label(R.style.FitHeading, title, true));
+            body = column();
+            Foundation.add(panel, body, R.dimen.space_small);
+            Foundation.add(page, panel, R.dimen.space_medium);
+            loading();
+        }
+
+        void clear() { body.removeAllViews(); }
+
+        void loading() {
+            clear();
+            body.addView(label(R.style.FitBody, R.string.home_loading, false));
+        }
+    }
+
+    private void reserve(LinearLayout parent, int id) {
+        FrameLayout slot = new FrameLayout(getContext());
+        slot.setId(id);
+        slot.setVisibility(GONE);
+        parent.addView(slot);
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(getContext());
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private TextView label(int style, int text, boolean heading) {
+        TextView view = Foundation.text(getContext(), style, heading);
+        if (text != 0) view.setText(text);
+        return view;
+    }
+
+    private Button button(int title, Runnable action, boolean primary) {
+        Button button = new Button(getContext());
+        Foundation.repAction(button, primary);
+        button.setTextAppearance(R.style.FitBody);
+        if (primary) button.setTextColor(getContext().getColor(R.color.on_active));
+        else button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
+                new int[]{getContext().getColor(R.color.inactive), getContext().getColor(R.color.ink)}));
+        button.setMinimumWidth(0);
+        button.setMinWidth(0);
+        button.setMinHeight(dp(48));
+        button.setAllCaps(false);
+        if (title != 0) button.setText(title);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private GradientDrawable shape(int token) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(getContext().getColor(token));
+        background.setCornerRadius(dp(8));
+        return background;
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private String text(int id, Object... args) { return getResources().getString(id, args); }
+}

@@ -24,6 +24,13 @@ import android.widget.TextView;
 import java.time.LocalDate;
 
 public final class FeedbackActivity extends Activity {
+    static Intent forDay(Context context, LocalDate day) {
+        return new Intent(context, FeedbackActivity.class)
+                .putExtra("mode", "period")
+                .putExtra("day", day.toString())
+                .putExtra("unit", FeedbackRepository.Unit.DAY.name());
+    }
+
     interface ModelRunner {
         LocalFeedbackModel.Evidence predict(Context context, FeedbackRepository.Result result) throws Exception;
     }

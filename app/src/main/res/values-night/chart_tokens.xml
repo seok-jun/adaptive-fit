@@ -3,6 +3,9 @@
     <color name="chart_lower_soft">#3E8A66</color>
     <color name="chart_chest">#3F7BEA</color>
     <color name="chart_back">#A98BFF</color>
+    <color name="chart_shoulder">#F2B56B</color>
+    <color name="chart_arm">#D9607E</color>
+    <color name="chart_core">#7F8BE8</color>
     <color name="chart_cardio">#FF9150</color>
     <color name="chart_evidence">#FF6FA8</color>
     <color name="chart_evidence_text">#FF8DBB</color>

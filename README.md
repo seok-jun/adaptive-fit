@@ -1,5 +1,7 @@
 # 운동 중 입력을 줄이는 기록과 코칭
 
+앱을 열면 **내 운동** 대시보드에서 이번 주 운동량과 지난주 같은 요일까지의 차이, 12주 꾸준함, 최근 4주의 부위별 세트 비율을 볼 수 있습니다. 요일 막대를 누르면 그날의 운동량이 표시됩니다. 꾸준함에서 주를 고른 뒤 날짜 행을 누르면 그날의 기록 요약이 열립니다. 헤더의 **운동 기록**을 누르면 운동 선택 화면이 열립니다.
+
 ## 첫 사용자 요구
 운동하는 사람은 세트마다 기구·무게·반복 수를 다시 적지 않고 실제 수행을 기록하고 싶다. 처음에는 기구를 촬영하거나 운동을 직접 선택하고 필요한 수치를 입력한다. 이후에는 기존 기록을 활용한 AI 코칭 제안을 보고 그대로 수행하거나 원하는 값으로 조절할 수 있어야 한다. 세트가 끝나면 수행 여부와 실제 반복 횟수(reps)를 최소한의 조작으로 남긴다.
 
@@ -92,11 +94,11 @@ AI 코칭 연결의 통신은 `api.openai.com`, `api.anthropic.com` HTTPS만 사
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
 ```
 
-Android Studio의 Device Manager에서 API 36 에뮬레이터를 시작한 뒤 설치하고 첫 화면의 Adaptive Fit을 확인한다. 여러 기기가 연결돼 있다면 adb에 대상 기기의 -s 옵션을 지정한다.
+Android Studio의 Device Manager에서 API 36 에뮬레이터를 시작한 뒤 설치한다. 아래 명령으로 **내 운동** 대시보드가 열리는지 확인한다. 새 설치에서는 주간 차트에 요일과 기준선이 보인다. 헤더의 **운동 기록**을 한 번 눌러 운동 선택 화면을 확인한다. 여러 기기가 연결돼 있다면 adb에 대상 기기의 -s 옵션을 지정한다.
 
 ```powershell
 .\gradlew.bat :app:installDebug
-& "$env:ANDROID_HOME/platform-tools/adb.exe" shell am start -W -n org.adaptivefit.mobile/.MainActivity
+& "$env:ANDROID_HOME/platform-tools/adb.exe" shell am start -W -n org.adaptivefit.mobile/.DashboardActivity
 ```
 
 debug APK는 app/build/outputs/apk/debug/app-debug.apk, release AAB는 app/build/outputs/bundle/release/app-release.aab에 생성된다. release AAB에는 배포용 서명이 설정되어 있지 않다.
@@ -116,7 +118,9 @@ $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
 & $adb shell am instrument -w -e phase afterRestart org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachConnectionFlowTest
 ```
 
-`DailyCoachFlowTest`도 같은 방식으로 새 설치 → 기본 단계, 새 설치 → `-e phase automatic`, 앱 강제 종료 뒤 `-e phase afterRestart` 순서로 실행한다.
+`DailyCoachFlowTest`는 새 설치에서 기본 단계를 실행하고, 앱을 강제 종료한 뒤 같은 데이터로 `-e phase afterRestart`를 실행한다. `-e phase automatic`은 새 설치 상태를 준비해 별도로 실행한다.
+
+대시보드 계측은 합성 데이터만 사용하는 API 36에서 실행한다. 각 실행 전 테스트 앱 데이터를 초기화하고 기기 테마를 맞춘다. `-e theme light` 또는 `-e theme dark`로 `org.adaptivefit.mobile.test/org.adaptivefit.mobile.DashboardHomeFlowTest`를 실행하면 앱 캐시의 `dashboard-home/`에 화면 이미지가 저장된다. 글꼴 크기를 200%로 설정한 실행에는 `-e font large`를 추가한다.
 
 ### 실제 API 확인 (선택 · 해당 키 계정에 과금)
 
