@@ -435,7 +435,7 @@ public final class ExerciseRecordsActivity extends Activity {
     }
 
     private void openDaySummary(LocalDate day) {
-        // #30 synchronization: pass this day to FeedbackActivity's date-specific entry.
+        startActivity(FeedbackActivity.forDay(this, day));
     }
 
     private void showEvidence(ExerciseRecordsData.Exercise selected) {

@@ -1,5 +1,6 @@
 <resources>
     <string name="records_title">운동별 기록</string>
+    <string name="records_open">운동별 기록 보기</string>
     <string name="records_weight">웨이트</string>
     <string name="records_cardio">유산소</string>
     <string name="records_all">전체</string>

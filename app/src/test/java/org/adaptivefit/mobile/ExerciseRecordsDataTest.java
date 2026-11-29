@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,7 +21,7 @@ public final class ExerciseRecordsDataTest {
     private static final LocalDate TODAY = MONDAY.plusDays(6);
     private static final String BENCH = "벤치 프레스";
 
-    @Test public void categoriesRequireActualsAndBodyPartsFollowEnumOrder() {
+    @Test public void categoriesAndBodyPartChipsRequireActuals() {
         DashboardAggregation.Builder builder = builder();
         builder.goal(MONDAY, cardioGoal(20));
         ExerciseRecordsData empty = data(builder);
@@ -33,11 +33,23 @@ public final class ExerciseRecordsDataTest {
         set(builder, 3, MONDAY, "스쿼트", 1, 8, 0);
         ExerciseRecordsData weights = data(builder);
         assertEquals(List.of(Category.WEIGHT), weights.categories);
-        assertEquals(Arrays.stream(ExerciseBodyPart.values())
-                .filter(part -> part == ExerciseBodyPart.CHEST || part == ExerciseBodyPart.LOWER)
-                .toList(), weights.bodyParts());
+        assertEquals(List.of(ExerciseBodyPart.CHEST, ExerciseBodyPart.LOWER), weights.bodyParts());
         assertEquals(List.of(BENCH), names(weights.visibleExercises(ExerciseBodyPart.CHEST, true)));
         assertEquals(List.of("스쿼트", "분류 없음", BENCH), names(weights.visibleExercises(null, true)));
+    }
+
+    @Test public void allBodyPartChipsFollowIssueDisplayOrder() {
+        List<ExerciseBodyPart> expected = List.of(ExerciseBodyPart.CHEST, ExerciseBodyPart.BACK,
+                ExerciseBodyPart.SHOULDER, ExerciseBodyPart.ARM, ExerciseBodyPart.LOWER, ExerciseBodyPart.CORE);
+        DashboardAggregation.Builder builder = builder();
+        Map<String, ExerciseBodyPart> catalog = new HashMap<>();
+        for (ExerciseBodyPart part : ExerciseBodyPart.values()) {
+            catalog.put(part.name(), part);
+            set(builder, part.ordinal() + 1, MONDAY, part.name(), 1, 8, 0);
+        }
+        ExerciseRecordsData records = new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(), catalog,
+                Map.of());
+        assertEquals(expected, records.bodyParts());
     }
 
     @Test public void previewAndExpandedUseSameNewestFirstOrderAndLatestSession() {

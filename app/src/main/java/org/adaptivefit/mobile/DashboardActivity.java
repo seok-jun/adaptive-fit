@@ -38,7 +38,9 @@ public final class DashboardActivity extends Activity {
         super.onCreate(state);
         home = new DashboardHomeView(this, state,
                 () -> startActivity(MainActivity.forRecording(this)),
-                day -> startActivity(FeedbackActivity.forDay(this, day)), this::refresh);
+                day -> startActivity(FeedbackActivity.forDay(this, day)),
+                () -> startActivity(ExerciseRecordsActivity.intent(this)),
+                part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh);
         setContentView(home);
         Foundation.applySystemBars(getWindow(), home, true);
     }

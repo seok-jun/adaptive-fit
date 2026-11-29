@@ -12,6 +12,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,8 +24,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -33,9 +37,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 public final class ExerciseRecordsScreenTest extends Instrumentation {
     private static final String BENCH = "벤치 프레스";
+    private static final String SQUAT = "스쿼트";
     private static final long CITED = 10;
     private boolean night;
     private volatile ExerciseRecordsActivity current;
@@ -78,12 +84,15 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(before.equals(fingerprint(app, false)), "empty records entry changed the store file tree");
             seed(app);
             Map<String, String> fixture = fingerprint(app, true);
+            verifyDashboardEntries(app);
             verifyListAndRestore(app);
             verifyEvidence(app);
             check(fixture.equals(fingerprint(app, true)), "records views changed workout or coaching files");
+            verifyDaySummary(app);
             verifyContrast(app);
-            result.putString("stream", "PASS: empty, recent five, expanded, body parts, cardio, report, period, "
-                    + "evidence, touch, attached accessibility, recreation, store digests and contrast.\n");
+            result.putString("stream", "PASS dashboard general and body-part entries, chip order, matching DAY summary, "
+                    + "empty, recent five, expanded, cardio, report, period, evidence, touch, attached accessibility, "
+                    + "recreation, store digests and contrast.\nScreenshot: files/" + screenshotName() + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL\n" + Log.getStackTraceString(failure));
@@ -102,6 +111,63 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
+    private void verifyDashboardEntries(Context app) {
+        DashboardActivity dashboard = (DashboardActivity) startActivitySync(new Intent(app, DashboardActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            View reports = awaitView(dashboard, root -> root.findViewById(R.id.home_exercise_reports_slot),
+                    "dashboard records button");
+            verifyDashboardAction(reports, app.getString(R.string.records_open));
+            tapToOpen(ExerciseRecordsActivity.class, reports);
+            await("records_exercise");
+            ui(window -> {
+                check(first(window, "records_part_all").isSelected(), "dashboard general entry selects all");
+                check(tagged(window, "records_exercise").size() == 5, "general entry shows the unfiltered list");
+            });
+            close();
+
+            String share = NumberFormat.getPercentInstance(app.getResources().getConfiguration().getLocales().get(0))
+                    .format(0.25);
+            String lowerName = app.getString(R.string.home_share, app.getString(R.string.chart_lower_label), share);
+            View lower = awaitView(dashboard, root -> root.findViewById(R.id.home_exercise_reports_slot) == reports
+                    ? null : namedAction(root, lowerName), "refreshed current lower-body balance target");
+            verifyDashboardAction(lower, lowerName);
+            tapToOpen(ExerciseRecordsActivity.class, lower);
+            await("records_exercise");
+            ui(window -> {
+                check(first(window, "records_weight").isSelected(), "balance entry opens weights");
+                check(first(window, "records_part_LOWER").isSelected(), "balance entry selects lower body");
+                List<View> rows = tagged(window, "records_exercise");
+                check(rows.size() == 1 && text(rows.get(0)).startsWith(SQUAT), "balance entry filters to squats");
+            });
+            close();
+        } finally {
+            runOnMainSync(dashboard::finish);
+        }
+    }
+
+    private void verifyDashboardAction(View action, String name) {
+        runOnMainSync(() -> {
+            AccessibilityNodeInfo node = action.createAccessibilityNodeInfo();
+            CharSequence label = node.getContentDescription();
+            if (label == null) label = node.getText();
+            check(name.contentEquals(label) && node.isClickable(), "named clickable dashboard action " + name);
+            int minSize = dp(action.getContext(), 48);
+            check(action.getWidth() >= minSize && action.getHeight() >= minSize, "48dp dashboard action " + name);
+        });
+    }
+
+    private static View namedAction(View view, String name) {
+        if (view.isShown() && view.isClickable() && name.equals(view.getContentDescription())) return view;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = namedAction(group.getChildAt(i), name);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
     private void verifyListAndRestore(Context app) {
         open(ExerciseRecordsActivity.intent(app), "records_exercise");
         ui(window -> {
@@ -109,8 +175,11 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(rows.size() == 5, "five recent rows");
             check(text(rows.get(0)).startsWith(BENCH), "newest exercise first");
             check(description(rows.get(0)).contains("60킬로그램 7·8회"), "row spoken summary");
-            check(first(window, "records_part_LOWER") != null, "lower chip");
-            check(first(window, "records_part_BACK") == null, "unrecorded back chip");
+            ViewGroup chips = (ViewGroup) first(window, "records_part_all").getParent();
+            List<Object> order = new ArrayList<>();
+            for (int i = 0; i < chips.getChildCount(); i++) order.add(chips.getChildAt(i).getTag());
+            check(order.equals(List.of("records_part_all", "records_part_CHEST", "records_part_BACK",
+                    "records_part_LOWER")), "only recorded body part chips in display order: " + order);
             verifyTouchTargets(window);
             first(window, "records_more").performClick();
         });
@@ -162,6 +231,34 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(first(window, "records_part_LOWER").isSelected(), "direct body part entry");
             check(tagged(window, "records_exercise").size() == 1, "direct body part filter");
         });
+        close();
+    }
+
+    private void verifyDaySummary(Context app) {
+        open(ExerciseRecordsActivity.bodyPartIntent(app, ExerciseBodyPart.CHEST), "records_exercise");
+        ui(window -> first(window, "records_exercise").performClick());
+        LocalDate sessionDate = today.minusWeeks(3);
+        String dateLabel = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(app.getResources().getConfiguration().getLocales().get(0)).format(sessionDate);
+        View row = awaitView(current, root -> tagged(root, "records_session").stream()
+                .filter(item -> text(item).startsWith(dateLabel + " · ")).findFirst().orElse(null), "past session row");
+        FeedbackActivity feedback = tapToOpen(FeedbackActivity.class, row);
+        try {
+            View displayedDate = awaitView(feedback, root -> first(root, "feedback_date"), "feedback date");
+            runOnMainSync(() -> {
+                Intent intent = feedback.getIntent();
+                check("period".equals(intent.getStringExtra("mode")), "session opens period summary");
+                check("DAY".equals(intent.getStringExtra("unit")), "session opens DAY summary");
+                check(sessionDate.toString().equals(intent.getStringExtra("day")), "session date in intent");
+                check(app.getString(R.string.record_date, sessionDate).equals(text(displayedDate)), "session date shown");
+                check(!feedback.findViewById(android.R.id.content).findViewWithTag("feedback_DAY").isEnabled(),
+                        "DAY selected in summary");
+            });
+        } finally {
+            runOnMainSync(feedback::finish);
+        }
+        await("records_report");
+        ui(window -> check(BENCH.equals(text(first(window, "records_report"))), "return to same report"));
         close();
     }
 
@@ -223,7 +320,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             SQLiteDatabase db = store.getWritableDatabase();
             db.beginTransaction();
             try {
-                String[] exercises = {"스쿼트", "합성 A", "합성 B", "합성 C", "합성 D", "합성 E", BENCH};
+                String[] exercises = {SQUAT, "랫 풀다운", "합성 B", "합성 C", "합성 D", "합성 E", BENCH};
                 for (String name : exercises) {
                     db.execSQL("INSERT INTO exercise(name,weight,goal) VALUES(?, '60', 8)", new Object[]{name});
                 }
@@ -276,17 +373,57 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private void await(String tag) {
+        awaitView(current, root -> first(root, tag), tag);
+    }
+
+    private View awaitView(Activity activity, Function<View, View> lookup, String label) {
         long deadline = SystemClock.uptimeMillis() + 10_000;
         while (SystemClock.uptimeMillis() < deadline) {
             AtomicReference<View> found = new AtomicReference<>();
-            ui(window -> found.set(first(window, tag)));
-            if (found.get() != null && found.get().isLaidOut()) {
+            runOnMainSync(() -> {
+                if (!activity.hasWindowFocus()) return;
+                View view = lookup.apply(activity.findViewById(android.R.id.content));
+                if (view != null && view.isLaidOut() && view.isShown()) found.set(view);
+            });
+            if (found.get() != null) {
                 waitForIdleSync();
-                return;
+                return found.get();
             }
             SystemClock.sleep(30);
         }
-        throw new AssertionError("timed out waiting for " + tag);
+        throw new AssertionError("timed out waiting for " + label);
+    }
+
+    private <T extends Activity> T tapToOpen(Class<T> type, View target) {
+        ActivityMonitor monitor = addMonitor(type.getName(), null, false);
+        try {
+            runOnMainSync(() -> target.requestRectangleOnScreen(
+                    new Rect(0, 0, target.getWidth(), target.getHeight()), true));
+            waitForIdleSync();
+            int[] screen = new int[2];
+            Rect visible = new Rect();
+            runOnMainSync(() -> {
+                target.getLocalVisibleRect(visible);
+                target.getLocationOnScreen(screen);
+            });
+            check(!visible.isEmpty(), "visible tap target for " + type.getSimpleName());
+            long time = SystemClock.uptimeMillis();
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
+                        screen[0] + visible.exactCenterX(), screen[1] + visible.exactCenterY(), 0);
+                try {
+                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                    sendPointerSync(event);
+                } finally {
+                    event.recycle();
+                }
+            }
+            T opened = type.cast(waitForMonitorWithTimeout(monitor, 5000));
+            check(opened != null, "tap opens " + type.getSimpleName());
+            return opened;
+        } finally {
+            removeMonitor(monitor);
+        }
     }
 
     private void close() {
@@ -310,13 +447,15 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     private void capture(Context context) throws IOException {
         Bitmap image = getUiAutomation().takeScreenshot();
         check(image != null, "screenshot");
-        File file = new File(context.getFilesDir(), night ? "exercise-records-dark.png" : "exercise-records-light.png");
+        File file = new File(context.getFilesDir(), screenshotName());
         try (FileOutputStream output = new FileOutputStream(file)) {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "PNG encoding");
         } finally {
             image.recycle();
         }
     }
+
+    private String screenshotName() { return night ? "exercise-records-dark.png" : "exercise-records-light.png"; }
 
     private static boolean hasEvidencePixel(View plot) {
         int width = plot.getWidth();

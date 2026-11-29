@@ -110,7 +110,9 @@ final class ExerciseRecordsData {
     List<ExerciseBodyPart> bodyParts() {
         EnumSet<ExerciseBodyPart> present = EnumSet.noneOf(ExerciseBodyPart.class);
         for (Exercise exercise : exercises) if (exercise.part != null) present.add(exercise.part);
-        return new ArrayList<>(present);
+        List<ExerciseBodyPart> ordered = new ArrayList<>();
+        for (ExerciseBodyPart part : DashboardHomeData.PARTS) if (present.contains(part)) ordered.add(part);
+        return ordered;
     }
 
     List<Exercise> visibleExercises(ExerciseBodyPart part, boolean expanded) {
