@@ -320,6 +320,13 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         select("settings_vendor", 1);
         select("settings_vendor", 0);
         assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("low") + 1);
+        ui(() -> { ((CheckBox) tagged("settings_consent")).setChecked(true); return null; });
+        click("settings_save");
+        select("settings_vendor", 1);
+        ui(() -> { ((CheckBox) tagged("settings_consent")).setChecked(true); return null; });
+        click("settings_save");
+        select("settings_vendor", 0);
+        assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("low") + 1);
         click("settings_saved_keys");
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_HOME);

@@ -313,9 +313,12 @@ public final class CoachSettingsActivity extends Activity {
     private void restoreVendorDraft() {
         List<CoachSettings.SavedKey> keys = keysForVendor();
         CoachSettings.SavedKey preferred = keys.isEmpty() ? null : keys.get(0);
+        CoachSettings.SavedKey remembered = lastSelection.get(vendor());
         for (CoachSettings.SavedKey item : keys) {
             if (item.active()) preferred = item;
-            if (item.equals(lastSelection.get(vendor()))) {
+            // Archiving moves the same snapshot to another slot when a different provider is saved.
+            if (remembered != null && remembered.number() == item.number()
+                    && remembered.snapshot().equals(item.snapshot())) {
                 preferred = item;
                 break;
             }
