@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 
 public final class MainActivity extends Activity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
+    private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
     private WorkoutStore store;
     private LinearLayout page;
     private String exercise;
@@ -43,7 +44,24 @@ public final class MainActivity extends Activity {
         store = new WorkoutStore(this);
         defaultCoach = new DefaultCoach(this, store);
         exercise = getPreferences(MODE_PRIVATE).getString("exercise", null);
-        if (exercise == null) choose(); else openExercise();
+        if (exercise == null) {
+            choose();
+        } else {
+            Bundle draft = state != null && exercise.equals(state.getString(DRAFT_EXERCISE))
+                    ? state.getBundle(SET_DRAFT) : null;
+            openExercise(draft);
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (setInput != null) {
+            Bundle draft = setInput.saveDraft();
+            if (draft != null) {
+                state.putString(DRAFT_EXERCISE, exercise);
+                state.putBundle(SET_DRAFT, draft);
+            }
+        }
     }
 
     @Override protected void onDestroy() {
@@ -65,7 +83,6 @@ public final class MainActivity extends Activity {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         feedbackActions = null;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -76,6 +93,7 @@ public final class MainActivity extends Activity {
         heading.setText(exercise == null ? getString(title) : exercise);
         page.addView(heading);
         setContentView(scroll);
+        Foundation.applySystemBars(getWindow(), scroll, true);
     }
 
     private void button(String text, Runnable action) {
@@ -168,6 +186,10 @@ public final class MainActivity extends Activity {
     }
 
     private void openExercise() {
+        openExercise(null);
+    }
+
+    private void openExercise(Bundle draft) {
         page(R.string.choose_exercise);
         button(getString(R.string.choose_exercise), this::choose);
         coachingButton();
@@ -211,6 +233,7 @@ public final class MainActivity extends Activity {
                         refreshFeedbackActions();
                     });
             Foundation.add(page, setInput, R.dimen.space_medium);
+            if (draft != null) setInput.restoreDraft(draft);
             bindDefault();
         } catch (RuntimeException failure) {
             button(getString(R.string.feedback_retry), this::openExercise);

@@ -68,13 +68,13 @@ public final class DailyCoachActivity extends Activity {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setFocusableInTouchMode(true);
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
         setContentView(scroll);
+        Foundation.applySystemBars(getWindow(), scroll, true);
         label(column, getString(R.string.daily_coach_title), true);
         connection = label(column, "", false);
         connection.setTag("daily_connection");

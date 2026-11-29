@@ -18,4 +18,8 @@
     <instrumentation android:name="org.adaptivefit.mobile.CoachLiveSmokeTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DashboardChartsRenderTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DashboardRepositoryInstrumentationTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.DarkThemeResourcesTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.DarkThemeStateTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.DarkThemeScreenshotTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.SystemBarsScreenshotTest" android:targetPackage="org.adaptivefit.mobile" />
 </manifest>

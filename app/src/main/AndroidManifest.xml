@@ -12,7 +12,7 @@
         android:fullBackupContent="false"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/AdaptiveFitTheme">
         <provider android:name="ai.onnxruntime.TelemetryInitializer" tools:node="remove" />
         <!-- ML Kit's bundled OCR brings Google DataTransport. No feature uploads its telemetry, so its only
              upload backend (CCT) is not registered; text recognition itself runs on the device. -->

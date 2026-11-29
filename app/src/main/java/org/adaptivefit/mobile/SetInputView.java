@@ -2,6 +2,7 @@ package org.adaptivefit.mobile;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -34,9 +35,11 @@ public final class SetInputView extends LinearLayout {
     private final Spinner partialCount;
     private final LinearLayout countRows;
     private final Button edit;
+    private final TextView weightLabel;
     private final TextView metric;
     private final java.util.function.IntConsumer submit;
     private int displayedReps;
+    private int[] displayedCounts;
     private BigDecimal nextWeight;
     private int nextReps;
     private int[] nextCounts;
@@ -51,6 +54,9 @@ public final class SetInputView extends LinearLayout {
         TextView plan = Foundation.text(context, R.style.FitLabel, true);
         plan.setText(R.string.plan);
         addView(plan);
+        nextWeight = suggestedWeight;
+        nextReps = suggestedReps;
+        nextCounts = counts;
         displayedReps = suggestedReps;
         metric = Foundation.text(context, R.style.FitMetric, false);
         metric.setText(Foundation.measurement(context.getString(R.string.result,
@@ -71,12 +77,12 @@ public final class SetInputView extends LinearLayout {
         edit.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
         options.addView(edit);
 
-        TextView label = Foundation.text(context, R.style.FitBody, false);
-        label.setText(R.string.weight);
-        Foundation.add(options, label, R.dimen.space_medium);
+        weightLabel = Foundation.text(context, R.style.FitBody, false);
+        weightLabel.setText(R.string.weight);
+        Foundation.add(options, weightLabel, R.dimen.space_medium);
         weight = new EditText(context);
         weight.setId(View.generateViewId());
-        label.setLabelFor(weight.getId());
+        weightLabel.setLabelFor(weight.getId());
         weight.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         weight.setBackgroundTintList(controlTint(context, android.R.attr.state_focused));
         weight.setSingleLine(true);
@@ -84,7 +90,7 @@ public final class SetInputView extends LinearLayout {
         weight.setSelectAllOnFocus(true);
         weight.setText(suggestedWeight.toPlainString());
         options.addView(weight);
-        label.setVisibility(GONE);
+        weightLabel.setVisibility(GONE);
         weight.setVisibility(GONE);
 
         TextView error = Foundation.text(context, R.style.FitBody, false);
@@ -100,7 +106,7 @@ public final class SetInputView extends LinearLayout {
                 weight.requestFocus();
                 return;
             }
-            label.setVisibility(open ? VISIBLE : GONE);
+            weightLabel.setVisibility(open ? VISIBLE : GONE);
             weight.setVisibility(open ? VISIBLE : GONE);
             edit.setText(open ? context.getString(R.string.editing_weight)
                     : context.getString(R.string.edit_weight, weight.getText().toString()));
@@ -195,7 +201,7 @@ public final class SetInputView extends LinearLayout {
                             if (remaining > 0) postDelayed(SetInputView.this::updateEnabledCounts, remaining);
                             edit.setText(context.getString(R.string.edit_weight, kilograms.toPlainString()));
                             weight.setVisibility(GONE);
-                            label.setVisibility(GONE);
+                            weightLabel.setVisibility(GONE);
                             partial.setChecked(false);
                             editedWeight = false;
                             if (deferredUpdate || dailyTarget) useRecommendation();
@@ -242,6 +248,43 @@ public final class SetInputView extends LinearLayout {
 
     }
 
+    Bundle saveDraft() {
+        if (!editedWeight && weight.getVisibility() != VISIBLE && !partial.isChecked()) return null;
+        Bundle draft = new Bundle();
+        draft.putString("weight", weight.getText().toString());
+        draft.putBoolean("weightOpen", weight.getVisibility() == VISIBLE);
+        draft.putBoolean("editedWeight", editedWeight);
+        draft.putInt("partialReps", selectedPartialCount());
+        draft.putInt("displayedReps", displayedReps);
+        draft.putIntArray("displayedCounts", displayedCounts);
+        draft.putString("recommendedWeight", nextWeight.toPlainString());
+        draft.putBoolean("refreshRecommendation", deferredUpdate || dailyTarget);
+        return draft;
+    }
+
+    void restoreDraft(Bundle draft) {
+        displayedReps = draft.getInt("displayedReps");
+        showCounts(draft.getIntArray("displayedCounts"));
+        String value = draft.getString("weight");
+        weight.setText(value);
+        editedWeight = draft.getBoolean("editedWeight");
+        boolean open = draft.getBoolean("weightOpen");
+        weightLabel.setVisibility(open ? VISIBLE : GONE);
+        weight.setVisibility(open ? VISIBLE : GONE);
+        edit.setText(open ? getContext().getString(R.string.editing_weight)
+                : getContext().getString(R.string.edit_weight, value));
+        int segment = draft.getInt("partialReps");
+        if (segment > 0) {
+            partial.setChecked(true);
+            partialCount.setSelection(segment - 1);
+        }
+        // The draft owns its displayed inputs. The new view already has the current plan.
+        String currentWeight = nextWeight.toPlainString();
+        deferredUpdate = draft.getBoolean("refreshRecommendation") || displayedReps != nextReps
+                || !currentWeight.equals(draft.getString("recommendedWeight", currentWeight));
+        updateEnabledCounts();
+    }
+
     void recommendation(BigDecimal kg, int reps, int[] counts, boolean daily) {
         nextWeight = kg;
         nextReps = reps;
@@ -274,6 +317,7 @@ public final class SetInputView extends LinearLayout {
     }
 
     private void showCounts(int[] counts) {
+        displayedCounts = counts;
         Context context = getContext();
         choices.clear();
         countRows.removeAllViews();

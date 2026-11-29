@@ -1,0 +1,13 @@
+<resources>
+    <color name="canvas">#0F1412</color>
+    <color name="surface">#1A211E</color>
+    <color name="ink">#E8EFEA</color>
+    <color name="muted">#9DB0A6</color>
+    <color name="active">#2FB57A</color>
+    <color name="on_active">#0B1410</color>
+    <color name="inactive">#8A9A92</color>
+    <color name="error">#FF7A7A</color>
+    <color name="control_track">#2C3631</color>
+    <color name="action_secondary">#232B27</color>
+    <color name="disabled_surface">#252C29</color>
+</resources>
