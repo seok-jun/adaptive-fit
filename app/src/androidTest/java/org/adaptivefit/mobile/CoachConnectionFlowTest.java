@@ -305,6 +305,21 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         select("settings_vendor", 0);
         check(ui(() -> context.getString(R.string.coach_key_count, 2)
                 .contentEquals(((TextView) tagged("settings_saved_keys")).getText())), "OpenAI saved count");
+        assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("xhigh") + 1);
+        select("settings_vendor", 1);
+        assertRestoredDraft("claude-opus-5-5", OPUS.indexOf("max") + 1);
+        select("settings_vendor", 0);
+        check(http.opened.isEmpty(), "provider switching requested models");
+        click("settings_saved_keys");
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_HOME);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER);
+        waitForIdleSync();
+        assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("low") + 1);
+        select("settings_vendor", 1);
+        select("settings_vendor", 0);
+        assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("low") + 1);
         click("settings_saved_keys");
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_HOME);
@@ -799,17 +814,15 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         http.script(this::models);
         select("settings_vendor", 1);
         checkExpiryHint(R.string.coach_key_expiry_openai);
-        check(ui(() -> keyText().isEmpty() && ((Spinner) tagged("settings_model")).getCount() == 0),
-                "OpenAI key or models kept for Claude");
-        click("settings_list");
-        check(http.opened.size() == start, "listing sent a key after the provider changed");
+        assertRestoredDraft("claude-opus-5-5", OPUS.indexOf("max") + 1);
+        check(http.opened.size() == start, "provider change sent a key");
 
         stage = "Claude key typed, provider switched to OpenAI: the key is cleared and only the saved OpenAI key is used";
         edit("settings_key", KEY2);
         select("settings_vendor", 0);
         check(ui(() -> keyText().isEmpty()), "Claude key kept for OpenAI");
         click("settings_list");
-        awaitModels();
+        awaitScreen(context.getString(R.string.coach_settings_listed, 1));
         check(http.opened.size() == start + 1 && CoachHttp.OPENAI.equals(http.last().getURL().getHost()), "OpenAI list");
 
         stage = "an OpenAI list landing after the switch to Claude neither fills the picker nor clears the Claude key";
@@ -835,8 +848,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         release.countDown();
         SystemClock.sleep(300);
         waitForIdleSync();
-        check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 0 && keyText().isEmpty()),
-                "late Claude list applied to the OpenAI draft");
+        assertRestoredDraft("gpt-6.2-sol", SIXTH.indexOf("xhigh") + 1);
 
         stage = "list, choose model and effort, consent, save";
         select("settings_vendor", 1);
@@ -895,6 +907,16 @@ public final class CoachConnectionFlowTest extends Instrumentation {
             typeOnCreate = null;
             ((EditText) activity.getWindow().getDecorView().findViewWithTag("settings_key")).setText(typed);
         }
+    }
+
+    private void assertRestoredDraft(String model, int effort) throws Exception {
+        check(ui(() -> {
+            Spinner models = (Spinner) tagged("settings_model");
+            Spinner efforts = (Spinner) tagged("settings_effort");
+            return models.getCount() == 1 && model.equals(models.getSelectedItem())
+                    && efforts.getSelectedItemPosition() == effort && keyText().isEmpty()
+                    && !((CheckBox) tagged("settings_consent")).isChecked();
+        }), "saved model or reasoning level missing for " + model);
     }
 
     private void checkExpiryHint(int expected) throws Exception {

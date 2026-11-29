@@ -21,6 +21,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 
 /**
@@ -37,6 +38,8 @@ public final class CoachSettingsActivity extends Activity {
     private Spinner vendorPicker, modelPicker, effortPicker;
     private EditText key;
     private CoachSettings.SavedKey selectedKey;
+    private final EnumMap<CoachModels.Vendor, CoachSettings.SavedKey> lastSelection =
+            new EnumMap<>(CoachModels.Vendor.class);
     private CheckBox consent, replaceKey;
     private Button savedKeysButton, deleteKey;
     private int vendor = -1, model = -1, effort = -1;
@@ -120,23 +123,16 @@ public final class CoachSettingsActivity extends Activity {
         CoachSettings.Connection saved = CoachSettings.active(this);
         vendor = saved != null && saved.vendor == CoachModels.Vendor.ANTHROPIC ? 1 : 0;
         vendorPicker.setSelection(vendor);
-        selectActiveKey();
-        if (saved != null) {
-            // The saved model and its stored capabilities can be re-chosen without a new list request.
-            models.add(new CoachModels.Choice(saved.model, saved.model, saved.efforts, saved.adaptive));
-            showModels(saved.model, saved.effort);
-        } else {
-            showModels(null, null);
-        }
+        restoreVendorDraft();
         vendorPicker.setOnItemSelectedListener(selected(position -> {
             // The first callback only reports the initial selection; it must not clear a key typed meanwhile.
             if (position == vendor) return;
+            if (selectedKey != null) lastSelection.put(vendor(), selectedKey);
             vendor = position;
             // A key typed for the previous provider is discarded with its draft, not sent to this one.
             key.setText("");
             keyVendor = null;
-            selectActiveKey();
-            invalidate();
+            restoreVendorDraft();
         }));
         modelPicker.setOnItemSelectedListener(selected(position -> {
             if (position == model) return;
@@ -314,11 +310,42 @@ public final class CoachSettingsActivity extends Activity {
         return connection == null ? null : connection.key();
     }
 
-    private void selectActiveKey() {
-        selectedKey = null;
+    private void restoreVendorDraft() {
+        List<CoachSettings.SavedKey> keys = keysForVendor();
+        CoachSettings.SavedKey preferred = keys.isEmpty() ? null : keys.get(0);
+        for (CoachSettings.SavedKey item : keys) {
+            if (item.active()) preferred = item;
+            if (item.equals(lastSelection.get(vendor()))) {
+                preferred = item;
+                break;
+            }
+        }
+        restoreSelection(preferred);
+    }
+
+    private void restoreSelection(CoachSettings.SavedKey item) {
+        selectedKey = item;
+        invalidate();
+        updateKeyHint();
+        if (item == null) return;
+        CoachSettings.Connection connection = item.unlock(this);
+        if (connection == null) {
+            result.setText(R.string.coach_key_unavailable);
+            return;
+        }
+        models.add(new CoachModels.Choice(connection.model, connection.model, connection.efforts, connection.adaptive));
+        showModels(connection.model, connection.effort);
+    }
+
+    private List<CoachSettings.SavedKey> keysForVendor() {
         List<CoachSettings.SavedKey> keys = CoachSettings.savedKeys(this, vendor());
         savedKeysButton.setText(getString(R.string.coach_key_count, keys.size()));
-        for (CoachSettings.SavedKey saved : keys) {
+        return keys;
+    }
+
+    private void selectActiveKey() {
+        selectedKey = null;
+        for (CoachSettings.SavedKey saved : keysForVendor()) {
             if (saved.active()) selectedKey = saved;
         }
         updateKeyHint();
@@ -351,18 +378,8 @@ public final class CoachSettingsActivity extends Activity {
         }
         new android.app.AlertDialog.Builder(this).setTitle(R.string.coach_saved_keys)
                 .setItems(names, (dialog, index) -> {
-                    selectedKey = saved.get(index);
                     key.setText("");
-                    invalidate();
-                    updateKeyHint();
-                    CoachSettings.Connection connection = selectedKey.unlock(this);
-                    if (connection == null) {
-                        result.setText(R.string.coach_key_unavailable);
-                    } else {
-                        models.add(new CoachModels.Choice(connection.model, connection.model,
-                                connection.efforts, connection.adaptive));
-                        showModels(connection.model, connection.effort);
-                    }
+                    restoreSelection(saved.get(index));
                 }).show();
     }
 
