@@ -1,6 +1,10 @@
 package org.adaptivefit.mobile;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -17,9 +21,13 @@ import java.util.concurrent.Executors;
 public final class BodyDetailActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<BodyRecords.Period, Button> buttons = new EnumMap<>(BodyRecords.Period.class);
+    final BroadcastReceiver timeChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { refreshIfDateChanged(); }
+    };
     private ScrollView scroll;
     private LinearLayout panel;
     private BodyRecords records;
+    private LocalDate requestedDay;
     private BodyRecords.Period period = BodyRecords.Period.DAYS_30;
     private boolean expanded;
     private int restoreScroll;
@@ -52,7 +60,7 @@ public final class BodyDetailActivity extends Activity {
             Button button = button(choice.label, () -> {
                 period = choice;
                 updatePeriods();
-                render();
+                if (!refreshIfDateChanged()) render();
             });
             button.setId(switch (choice) {
                 case DAYS_30 -> R.id.body_30_days;
@@ -73,7 +81,16 @@ public final class BodyDetailActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        IntentFilter filter = new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        filter.addAction(Intent.ACTION_TIME_CHANGED);
+        filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        registerReceiver(timeChanged, filter);
         refresh();
+    }
+
+    @Override protected void onPause() {
+        unregisterReceiver(timeChanged);
+        super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -90,9 +107,20 @@ public final class BodyDetailActivity extends Activity {
     }
 
     private void refresh() {
+        refresh(DashboardActivity.clock.get().toLocalDate());
+    }
+
+    private boolean refreshIfDateChanged() {
+        LocalDate today = DashboardActivity.clock.get().toLocalDate();
+        if (today.equals(requestedDay)) return false;
+        refresh(today);
+        return true;
+    }
+
+    private void refresh(LocalDate today) {
         int loading = ++request;
-        LocalDate today = LocalDate.now();
-        if (records == null) showStatus(R.string.body_loading);
+        requestedDay = today;
+        if (records == null || !today.equals(records.today())) showStatus(R.string.body_loading);
         worker.execute(() -> {
             BodyRecords value;
             try {

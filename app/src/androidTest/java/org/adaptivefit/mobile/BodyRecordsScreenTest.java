@@ -16,6 +16,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Spanned;
+import android.text.style.ReplacementSpan;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -34,6 +36,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -43,12 +47,15 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /** Runs with locally generated fixtures after clearing the target app's data. */
 public final class BodyRecordsScreenTest extends Instrumentation
         implements Application.ActivityLifecycleCallbacks {
     private final AtomicInteger requests = new AtomicInteger();
+    private final AtomicReference<ZonedDateTime> now = new AtomicReference<>();
     private Context target;
     private volatile DashboardActivity home;
     private volatile BodyDetailActivity detail;
@@ -70,6 +77,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
         Bundle report = new Bundle();
         int status = Activity.RESULT_CANCELED;
         CoachHttp.Connector connector = CoachHttp.connector;
+        Supplier<ZonedDateTime> clock = DashboardActivity.clock;
         Application app = null;
         try {
             target = getTargetContext();
@@ -80,7 +88,9 @@ public final class BodyRecordsScreenTest extends Instrumentation
                     == "dark".equals(theme), "device theme matches argument");
             check(large ? configuration.fontScale >= 1.99f : Math.abs(configuration.fontScale - 1f) < .01f,
                     "device font scale matches argument");
-            today = LocalDate.now();
+            today = LocalDate.of(2026, 11, 29);
+            now.set(today.atTime(23, 59).atZone(ZoneId.systemDefault()));
+            DashboardActivity.clock = now::get;
             app.registerActivityLifecycleCallbacks(this);
             CoachHttp.connector = url -> {
                 requests.incrementAndGet();
@@ -91,15 +101,18 @@ public final class BodyRecordsScreenTest extends Instrumentation
             verifyCombined();
             check(requests.get() == 0, "body screens sent a provider request");
             report.putString("stream", "PASS fresh and populated store fingerprints, DB precedence and legacy backup, "
-                    + "periods, missing lines and average, optional records, rendered text, accessibility, "
+                    + "periods and day rollover, missing lines and coincident markers, legends, "
+                    + "optional records, visible 30-day changes, accessibility, "
                     + "contrast, tap targets, rotation and zero provider requests\n"
-                    + "Screenshots in cache/body-spec/: " + name("home") + ", " + name("detail") + "\n");
+                    + "Screenshots in cache/body-spec/: " + name("home") + ", " + name("detail")
+                    + ", " + name("home-equal") + ", " + name("detail-equal") + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
         } finally {
             closeScreens();
             if (app != null) app.unregisterActivityLifecycleCallbacks(this);
+            DashboardActivity.clock = clock;
             CoachHttp.connector = connector;
         }
         finish(status, report);
@@ -111,6 +124,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
         BodyCard card = openHome(R.id.body_status, target.getString(R.string.body_empty));
         ui(() -> {
             completeText(card.findViewById(R.id.body_status), target.getString(R.string.body_empty));
+            check(card.findViewById(R.id.body_month_change) == null, "empty card hides 30-day change");
             return null;
         });
         openDetail();
@@ -135,9 +149,13 @@ public final class BodyRecordsScreenTest extends Instrumentation
         BodyCard card = openHome(R.id.body_latest, "74.8 kg");
         ui(() -> {
             completeText(card.findViewById(R.id.body_latest), "74.8 kg");
+            check(card.findViewById(R.id.body_month_change) == null, "one measurement hides 30-day change");
+            TextView button = card.findViewById(R.id.body_open_detail);
+            completeText(button, "신체 상세 보기");
+            check(button.isClickable() && touchSize(button), "visible detail button target");
             return null;
         });
-        openDetail();
+        openDetail(card.findViewById(R.id.body_open_detail));
         await(() -> chartSummary().contains("74.8 kg"), "legacy detail weight");
         tap(detail.findViewById(R.id.body_measurements));
         verifyRow(0, today.minusDays(1), "74.8 kg");
@@ -178,6 +196,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
             fullView(card);
             completeText(card.findViewById(R.id.body_latest), "74.2 kg");
             completeText(card.findViewById(R.id.body_date), date(today));
+            completeText(card.findViewById(R.id.body_month_change), "30일간 1.9kg 감소");
             check(touchSize(card), "home body card target");
             check(card.findViewById(R.id.body_bmi) == null && card.findViewById(R.id.body_height) == null
                     && card.findViewById(R.id.body_goal) == null && card.findViewById(R.id.body_remaining) == null
@@ -196,12 +215,14 @@ public final class BodyRecordsScreenTest extends Instrumentation
             check(detail.findViewById(R.id.body_fat_chart) == null
                     && detail.findViewById(R.id.body_muscle_chart) == null, "default optional charts hidden");
             check(!chartSummary().contains("목표선"), "default target line hidden");
+            verifyLegend(detail, "체중 측정점", "7일 평균");
             assertContrast();
             verifyPlot();
             return null;
         });
         screenshot(panel, "detail");
         verifyPeriodsAndState();
+        verifyDayRollover();
 
         BodyRecords synthetic = BodyRecords.read(target, today, last ->
                 new BodyRecords.Extras(kg("175"), kg("72"),
@@ -212,6 +233,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
             check(detail.findViewById(R.id.body_fat_chart) != null
                     && detail.findViewById(R.id.body_muscle_chart) != null, "supplied optional charts");
             check(chartSummary().contains("목표선 72.0 kg"), "supplied target line legend");
+            verifyLegend(detail, "체중 측정점", "7일 평균", "목표선 72.0 kg");
             return null;
         });
         reveal(plot(detail));
@@ -219,6 +241,15 @@ public final class BodyRecordsScreenTest extends Instrumentation
             check(pixelCount(plot(detail), R.color.ink) > 0, "supplied dashed target line");
             return null;
         });
+        BodyRecords equal = new BodyRecords(today, Map.of(today.minusDays(4), kg("74.2"), today, kg("74.2")),
+                last -> BodyRecords.Extras.EMPTY);
+        ui(() -> {
+            detail.showRecords(equal);
+            return null;
+        });
+        tap(detail.findViewById(R.id.body_measurements));
+        verifyCoincidentMarkers(detail);
+        screenshot(detail.findViewById(R.id.body_chart_panel), "detail-equal");
         finishDetail();
         await(() -> home != null && home.hasWindowFocus() && hasText(home, R.id.body_latest, "74.2 kg"),
                 "home returned and focused");
@@ -248,7 +279,27 @@ public final class BodyRecordsScreenTest extends Instrumentation
         verifyChip(resumedCard, R.id.body_muscle, "골격근량 36.4 kg");
         verifyChip(resumedCard, R.id.body_goal, "목표 체중 72.0 kg");
         verifyChip(resumedCard, R.id.body_remaining, "목표까지 -2.2 kg");
+
+        BodyRecords increase = new BodyRecords(today, Map.of(today.minusDays(4), kg("72.3"), today, kg("74.2")),
+                last -> BodyRecords.Extras.EMPTY);
+        verifyHomeChange(resumedCard, increase, "30일간 1.9kg 증가");
+        verifyHomeChange(resumedCard, equal, "30일간 체중 변화 없음");
+        verifyCoincidentMarkers(home);
+        screenshot(resumedCard, "home-equal");
         check(before.equals(fingerprint()) && requests.get() == 0, "populated screens changed stores or called provider");
+    }
+
+    private void verifyHomeChange(BodyCard card, BodyRecords records, String expected) throws Exception {
+        ui(() -> {
+            card.bind(records);
+            return null;
+        });
+        reveal(card);
+        ui(() -> {
+            completeText(card.findViewById(R.id.body_month_change), expected);
+            assertNode(card, expected, true);
+            return null;
+        });
     }
 
     private void verifyPeriodsAndState() throws Exception {
@@ -320,12 +371,13 @@ public final class BodyRecordsScreenTest extends Instrumentation
     }
 
     private void verifyPlot() {
+        BodyChart chart = detail.findViewById(R.id.body_weight_chart);
         View plot = plot(detail);
         Bitmap pixels = bitmap(plot);
         try {
             int soft = plot.getContext().getColor(R.color.chart_body_soft);
             int mean = plot.getContext().getColor(R.color.chart_body);
-            int inset = Math.round(5 * plot.getResources().getDisplayMetrics().density);
+            int inset = chart.dp(BodyChart.PLOT_INSET_DP);
             int gap = inset + (int) ((29 - 3.5) / 29 * (pixels.getWidth() - 2 * inset));
             int joined = inset + (int) ((29 - 0.5) / 29 * (pixels.getWidth() - 2 * inset));
             check(!columnHas(pixels, gap, soft) && !columnHas(pixels, gap, mean), "missing dates break both lines");
@@ -333,6 +385,87 @@ public final class BodyRecordsScreenTest extends Instrumentation
                     "consecutive observations show measured and moving-average strokes");
         } finally {
             pixels.recycle();
+        }
+    }
+
+    private void verifyDayRollover() throws Exception {
+        BodyDetailActivity opened = detail;
+        tap(opened.findViewById(R.id.body_90_days));
+        await(() -> chartSummary().contains(range(today.minusDays(89), today)), "90-day range before midnight");
+        verifyRow(0, today, "74.2 kg");
+        verifyRow(7, today.minusDays(89), "80.0 kg");
+        check(rowCount() == 8, "before midnight includes original first day only");
+
+        LocalDate tomorrow = today.plusDays(1);
+        runOnMainSync(() -> {
+            now.set(tomorrow.atStartOfDay(now.get().getZone()));
+            // DATE_CHANGED is protected. Deliver it directly to the activity's registered receiver.
+            opened.timeChanged.onReceive(opened, new Intent(Intent.ACTION_DATE_CHANGED));
+        });
+        await(() -> chartSummary().contains(range(today.minusDays(88), tomorrow)), "90-day range after midnight");
+        ui(() -> {
+            check(detail == opened && opened.findViewById(R.id.body_90_days).isSelected(),
+                    "day rollover keeps the existing detail and 90-day selection");
+            check(opened.findViewById(R.id.body_measurement_list) != null, "day rollover keeps the list expanded");
+            return null;
+        });
+        verifyRow(0, tomorrow, "66.0 kg");
+        verifyRow(7, today.minusDays(30), "78.0 kg");
+        check(rowCount() == 8, "after midnight includes new last day and drops original first day");
+
+        now.set(today.atTime(23, 59).atZone(now.get().getZone()));
+        tap(opened.findViewById(R.id.body_30_days));
+        await(() -> chartSummary().contains(range(today.minusDays(29), today)), "period choice rechecks local date");
+        check(detail == opened, "period choice keeps the existing detail");
+        verifyRow(0, today, "74.2 kg");
+        verifyRow(5, today.minusDays(29), "76.1 kg");
+        check(rowCount() == 6, "30-day reload uses both inclusive boundaries");
+    }
+
+    private String range(LocalDate first, LocalDate last) {
+        return target.getString(R.string.body_range, date(first), date(last));
+    }
+
+    private void verifyCoincidentMarkers(Activity screen) throws Exception {
+        BodyChart chart = screen.findViewById(R.id.body_weight_chart);
+        View plot = plot(screen);
+        reveal(plot);
+        ui(() -> {
+            verifyLegend(screen, "체중 측정점", "7일 평균");
+            Bitmap pixels = bitmap(plot);
+            try {
+                Context context = plot.getContext();
+                int measured = context.getColor(R.color.chart_body_soft);
+                int mean = context.getColor(R.color.chart_body);
+                int inset = chart.dp(BodyChart.PLOT_INSET_DP);
+                int last = pixels.getWidth() - inset;
+                int center = pixels.getHeight() / 2;
+                int gap = last - Math.round(2f / 29 * (pixels.getWidth() - 2 * inset));
+                check(!columnHas(pixels, gap, measured) && !columnHas(pixels, gap, mean),
+                        "equal weights on nonconsecutive days do not join");
+                check(pixels.getPixel(last, center) == measured, "last day shows the filled measurement center");
+                int radius = chart.dp(5);
+                check(pixels.getPixel(last, center - radius) == mean
+                                && pixels.getPixel(last, center + radius - 1) == mean,
+                        "last day shows the average ring above and below the measurement");
+            } finally {
+                pixels.recycle();
+            }
+            return null;
+        });
+    }
+
+    private static void verifyLegend(Activity screen, String... labels) {
+        BodyChart chart = screen.findViewById(R.id.body_weight_chart);
+        TextView caption = (TextView) chart.getChildAt(chart.getChildCount() - 1);
+        check(caption.getText() instanceof Spanned, "legend contains inline swatches");
+        Spanned text = (Spanned) caption.getText();
+        ReplacementSpan[] swatches = text.getSpans(0, text.length(), ReplacementSpan.class);
+        check(swatches.length == labels.length, "one swatch for each visible legend entry");
+        for (String label : labels) {
+            int start = text.toString().indexOf(label);
+            check(start > 1 && text.getSpans(start - 2, start - 1, ReplacementSpan.class).length == 1,
+                    "swatch beside " + label);
         }
     }
 
@@ -404,9 +537,13 @@ public final class BodyRecordsScreenTest extends Instrumentation
     }
 
     private void openDetail() throws Exception {
+        openDetail(home.findViewById(R.id.home_body_slot));
+    }
+
+    private void openDetail(View trigger) throws Exception {
         ActivityMonitor monitor = addMonitor(BodyDetailActivity.class.getName(), null, false);
         try {
-            tap(home.findViewById(R.id.home_body_slot));
+            tap(trigger);
             detail = (BodyDetailActivity) waitForMonitorWithTimeout(monitor, 5_000);
             check(detail != null, "body card opens detail");
         } finally {

@@ -43,6 +43,8 @@
     <item type="id" name="body_status"/>
     <item type="id" name="body_latest"/>
     <item type="id" name="body_date"/>
+    <item type="id" name="body_month_change"/>
+    <item type="id" name="body_open_detail"/>
     <item type="id" name="body_remaining"/>
     <item type="id" name="body_height"/>
     <item type="id" name="body_bmi"/>

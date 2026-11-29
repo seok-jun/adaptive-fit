@@ -66,7 +66,9 @@ final class BodyCard extends LinearLayout {
             if (change != null) {
                 int phrase = change.signum() < 0 ? R.string.body_month_down
                         : change.signum() > 0 ? R.string.body_month_up : R.string.body_month_equal;
-                spoken.add(text(phrase, formatNumber(change.abs())));
+                String caption = text(phrase, formatNumber(change.abs()));
+                label(R.id.body_month_change, R.style.FitBody, caption);
+                spoken.add(caption);
             }
             BigDecimal remaining = records.remaining();
             if (remaining != null) {
@@ -91,7 +93,17 @@ final class BodyCard extends LinearLayout {
         chip(R.id.body_fat, R.string.body_fat_value, R.string.body_percent, records.latestFat(), spoken);
         chip(R.id.body_muscle, R.string.body_muscle_value, R.string.body_weight_amount, records.latestMuscle(), spoken);
         chip(R.id.body_goal, R.string.body_goal_value, R.string.body_weight_amount, records.goal(), spoken);
-        label(0, R.style.FitLabel, text(R.string.body_open_detail));
+        Button detail = new Button(getContext());
+        detail.setId(R.id.body_open_detail);
+        Foundation.repAction(detail, false);
+        detail.setTextAppearance(R.style.FitBody);
+        detail.setTextColor(getContext().getColor(R.color.ink));
+        detail.setMinHeight(Foundation.size(getContext(), R.dimen.body_touch));
+        detail.setAllCaps(false);
+        detail.setText(R.string.body_open_detail);
+        detail.setOnClickListener(view -> performClick());
+        detail.setFocusable(false);
+        Foundation.add(body, detail, R.dimen.space_small);
         setContentDescription(String.join(", ", spoken));
     }
 
