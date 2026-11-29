@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -61,6 +62,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     private static final List<String> PERIODS = List.of("records_period_FOUR", "records_period_EIGHT",
             "records_period_TWELVE", "records_period_ALL");
     private boolean night;
+    private String fontScale;
     private volatile ExerciseRecordsActivity current;
     private ExerciseRecordsRepository repository;
     private LocalDate today;
@@ -69,6 +71,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         night = args != null && "true".equals(args.getString("night"));
+        fontScale = args == null ? "1.0" : args.getString("fontScale", "1.0");
         start();
     }
 
@@ -92,11 +95,23 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(actualNight == night, "set device night mode before running");
             Configuration config = app.getResources().getConfiguration();
             check("en".equals(config.getLocales().get(0).getLanguage()), "set device locale to English");
-            check(config.fontScale == 1f, "set device font scale to 1.0");
+            boolean largeText = "2.0".equals(fontScale);
+            check(largeText || "1.0".equals(fontScale), "fontScale must be 1.0 or 2.0");
+            check(config.fontScale == (largeText ? 2f : 1f), "set device font scale to " + fontScale);
             today = LocalDate.now();
             zone = ZoneId.systemDefault();
             repository = new ExerciseRecordsRepository(app);
             Map<String, String> before = fingerprint(app, false);
+            String selectionScreenshots = "files/" + screenshotName("adjacent-selection")
+                    + ", files/" + screenshotName("crowded-selection") + "\n";
+            if (largeText) {
+                verifyPointSelection(app);
+                result.putString("stream", "PASS 200% font: adjacent and crowded point selection, "
+                        + "full crowded guide and selection details, unchanged stores.\nScreenshots: "
+                        + selectionScreenshots);
+                status = Activity.RESULT_OK;
+                return;
+            }
             verifyEmpty(app);
             check(before.equals(fingerprint(app, false)), "empty records entry changed the store file tree");
             verifyLegacySchemas(app);
@@ -114,22 +129,18 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             verifyGoalAvailability(app);
             check(fixture.equals(fingerprint(app, true)), "records views changed workout or coaching files");
             verifyContrast(app);
-            seedPointSelection(app);
-            Map<String, String> pointFixture = fingerprint(app, true);
-            verifyAdjacentDates(app);
-            verifyCrowdedPoints(app);
-            check(pointFixture.equals(fingerprint(app, true)), "point selection changed workout or coaching files");
+            verifyPointSelection(app);
             // Opening the DAY summary can initialize coaching.db on a fresh install.
             verifyDaySummary(app);
             result.putString("stream", "PASS schemas 1–5 and v4 dashboard to detail with unchanged stores; "
                     + "concurrent WAL insert and consistent list/session rows; overlapping point taps and accessibility; "
                     + "four distinct adjacent-date point taps and repeated crowded taps through wraparound; "
+                    + "full crowded guide and selection details; "
                     + "unavailable, zero and positive goal counts; full Korean date summaries in English locale; "
                     + "all four period buttons visible; dashboard entries, DAY summary, empty, recent five, expansion, "
                     + "cardio, evidence, restoration, store digests and contrast.\nScreenshots: files/"
                     + screenshotName("top") + ", files/" + screenshotName("body")
-                    + ", files/" + screenshotName("plot") + ", files/" + screenshotName("adjacent-selection")
-                    + ", files/" + screenshotName("crowded-selection") + "\n");
+                    + ", files/" + screenshotName("plot") + ", " + selectionScreenshots);
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL\n" + Log.getStackTraceString(failure));
@@ -534,6 +545,14 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
+    private void verifyPointSelection(Context app) throws Exception {
+        seedPointSelection(app);
+        Map<String, String> pointFixture = fingerprint(app, true);
+        verifyAdjacentDates(app);
+        verifyCrowdedPoints(app);
+        check(pointFixture.equals(fingerprint(app, true)), "point selection changed workout or coaching files");
+    }
+
     private void verifyAdjacentDates(Context app) throws Exception {
         LocalDate earlier = today.minusDays(1);
         open(ExerciseRecordsActivity.evidenceIntent(app, ADJACENT, today, new long[]{EARLIER_CITED, LATER_CITED}),
@@ -576,7 +595,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         Rect earlierRing = targets.get(0);
         tapPlot(plot, new Point(earlierRing.left, earlierRing.centerY()));
         ui(window -> verifyPoint(window, expected.get(0)));
-        capture(app, "adjacent-selection");
+        captureSelection(app, "adjacent-selection", 1);
         close();
     }
 
@@ -599,7 +618,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             int reps = 1 + i % candidates;
             String label = expectedDate(today) + " · 60 kg × " + reps + "회 · 구간 반복 0회";
             ui(window -> verifyPoint(window, label));
-            if (i == 1) capture(app, "crowded-selection");
+            if (i == 1) captureSelection(app, "crowded-selection", 2);
         }
         close();
     }
@@ -832,6 +851,37 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         scroll.scrollTo(0, card.getTop());
     }
 
+    private void captureSelection(Context app, String section, int minimumGuideLines) throws Exception {
+        TextView details = (TextView) awaitView(current, root -> {
+            View view = first(root, "records_point_details");
+            return view != null && !view.isLayoutRequested() ? view : null;
+        }, "laid-out selection details");
+        ui(window -> {
+            scrollToCard(window, "records_plot");
+            details.requestRectangleOnScreen(new Rect(0, 0, details.getWidth(), details.getHeight()), true);
+        });
+        ui(window -> {
+            fullyVisible(first(window, "records_plot_surface"));
+            verifyVisibleText((TextView) first(window, "records_plot_guide"), minimumGuideLines);
+            verifyVisibleText(details, 1);
+        });
+        capture(app, section);
+    }
+
+    private static void verifyVisibleText(TextView view, int minimumLines) {
+        Layout layout = view.getLayout();
+        check(layout != null && layout.getLineCount() >= minimumLines,
+                view.getTag() + " has at least " + minimumLines + " laid-out lines");
+        int last = layout.getLineCount() - 1;
+        int textHeight = view.getHeight() - view.getTotalPaddingTop() - view.getTotalPaddingBottom();
+        check(layout.getLineEnd(last) == view.length() && layout.getLineBottom(last) <= textHeight,
+                view.getTag() + " last line fits inside the measured view");
+        for (int line = 0; line <= last; line++) {
+            check(layout.getEllipsisCount(line) == 0, view.getTag() + " has no ellipsis on line " + line);
+        }
+        fullyVisible(view);
+    }
+
     private void capture(Context context, String section) throws Exception {
         Activity activity = current;
         View decor = activity.getWindow().getDecorView();
@@ -862,7 +912,8 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private String screenshotName(String section) {
-        return "exercise-records-" + (night ? "dark" : "light") + "-" + section + ".png";
+        return "exercise-records-" + (night ? "dark" : "light")
+                + ("2.0".equals(fontScale) ? "-200" : "") + "-" + section + ".png";
     }
 
     private static boolean hasEvidencePixel(View plot) {

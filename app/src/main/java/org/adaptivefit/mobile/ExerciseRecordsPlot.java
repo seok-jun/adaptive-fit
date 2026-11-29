@@ -102,11 +102,18 @@ final class ExerciseRecordsPlot extends ChartView {
             marks.clear();
             tapAnchor = null;
             bounds.set(dp(43), dp(21), width - dp(24), height - dp(24));
-            if (bounds.width() <= 0 || bounds.height() <= 0) return;
-
             List<SetPoint> points = report.points();
-            crowded = ExerciseRecordsPlotLayout.isCrowded(points.size(), bounds.width(), pointSpacing);
-            guide.setText(crowded ? R.string.records_plot_crowded_guide : R.string.records_plot_date_guide);
+            boolean hasPlotArea = bounds.width() > 0 && bounds.height() > 0;
+            boolean nowCrowded = hasPlotArea
+                    && ExerciseRecordsPlotLayout.isCrowded(points.size(), bounds.width(), pointSpacing);
+            if (crowded != nowCrowded) {
+                crowded = nowCrowded;
+                // The guide has already been measured. Request its new height after this layout pass.
+                guide.post(() -> guide.setText(crowded
+                        ? R.string.records_plot_crowded_guide : R.string.records_plot_date_guide));
+            }
+            if (!hasPlotArea) return;
+
             float[] centers = ExerciseRecordsPlotLayout.centers(points, report.start(), report.end(),
                     bounds.left, bounds.right, pointSpacing);
             double max = maxKg == 0 ? 1 : maxKg;
