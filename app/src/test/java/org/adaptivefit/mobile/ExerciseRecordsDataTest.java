@@ -48,7 +48,7 @@ public final class ExerciseRecordsDataTest {
             set(builder, part.ordinal() + 1, MONDAY, part.name(), 1, 8, 0);
         }
         ExerciseRecordsData records = new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(), catalog,
-                Map.of());
+                Map.of(), true);
         assertEquals(expected, records.bodyParts());
     }
 
@@ -58,7 +58,7 @@ public final class ExerciseRecordsDataTest {
         set(builder, 8, MONDAY.plusDays(3), "운동 6", 6, 8, 0);
         set(builder, 9, MONDAY.plusDays(3), "운동 6", 6, 7, 0);
         ExerciseRecordsData records = new ExerciseRecordsData(TODAY, builder.build(),
-                Map.of(6L, 1L, 8L, 2L, 9L, 2L), Map.of(), Map.of(), Map.of());
+                Map.of(6L, 1L, 8L, 2L, 9L, 2L), Map.of(), Map.of(), Map.of(), true);
         assertEquals(List.of("운동 6", "운동 7", "운동 5", "운동 4", "운동 3"),
                 names(records.visibleExercises(null, false)));
         assertEquals(List.of("운동 6", "운동 7", "운동 5", "운동 4", "운동 3", "운동 2", "운동 1"),
@@ -123,6 +123,32 @@ public final class ExerciseRecordsDataTest {
                 .noneMatch(ExerciseRecordsData.Session::evidence));
     }
 
+    @Test public void evidenceDistinguishesMissingJudgmentFromSuppliedZero() {
+        DashboardAggregation.Builder builder = builder();
+        set(builder, 1, MONDAY, BENCH, 60, 7, 0);
+        set(builder, 2, TODAY, BENCH, 60, 8, 0);
+        ExerciseRecordsData.Exercise unavailable = data(builder).exercise(BENCH);
+        assertNull(unavailable.progress.week());
+        assertNull(unavailable.evidenceMet(unavailable.evidence(Set.of(1L))));
+
+        ExerciseRecordsData.WeekGoal week = new ExerciseRecordsData.WeekGoal(0, 3, 0);
+        ExerciseRecordsData.GoalProgress progress = new ExerciseRecordsData.GoalProgress(week,
+                Map.of(MONDAY, new ExerciseRecordsData.GoalDay(Verdict.BELOW, Set.of())));
+        ExerciseRecordsData.Exercise supplied = new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(),
+                Map.of(), Map.of(BENCH, progress), true).exercise(BENCH);
+        assertEquals(week, supplied.progress.week());
+        assertEquals(Long.valueOf(0), supplied.evidenceMet(supplied.evidence(Set.of(1L))));
+        assertNull(supplied.evidenceMet(supplied.evidence(Set.of(1L, 2L))));
+    }
+
+    @Test public void reportDatesUseKoreanWithYearOnlyOutsideTheCurrentYear() {
+        assertEquals("11월 29일", ExerciseRecordsDates.format(TODAY, TODAY));
+        assertEquals("2025년 11월 29일", ExerciseRecordsDates.format(TODAY.minusYears(1), TODAY));
+        LocalDate start = Period.FOUR.start(MONDAY, MONDAY);
+        assertEquals("11월 2일 – 11월 29일",
+                ExerciseRecordsDates.format(start, TODAY) + " – " + ExerciseRecordsDates.format(TODAY, TODAY));
+    }
+
     @Test public void cardioUsesSessionsNotActiveDaysAndCountsConsecutiveCalendarWeeks() {
         DashboardAggregation.Builder builder = builder();
         for (int weeks : new int[]{0, 1, 2, 4}) builder.cardio(millis(MONDAY.minusWeeks(weeks)), 20);
@@ -131,7 +157,7 @@ public final class ExerciseRecordsDataTest {
         builder.goal(MONDAY, cardioGoal(25));
         ExerciseRecordsData records = new ExerciseRecordsData(TODAY, builder.build(), Map.of(),
                 Map.of(MONDAY, new ExerciseRecordsData.CardioSessions(30, 2),
-                        MONDAY.plusDays(1), new ExerciseRecordsData.CardioSessions(15, 1)), Map.of(), Map.of());
+                        MONDAY.plusDays(1), new ExerciseRecordsData.CardioSessions(15, 1)), Map.of(), Map.of(), true);
         assertEquals(List.of(Category.cardio(null)), records.categories);
         ExerciseRecordsData.Cardio cardio = records.cardio(Category.cardio(null));
         assertEquals(45, cardio.total());
@@ -142,7 +168,7 @@ public final class ExerciseRecordsDataTest {
 
         ExerciseRecordsData differentSnapshots = new ExerciseRecordsData(TODAY, builder.build(), Map.of(),
                 Map.of(MONDAY, new ExerciseRecordsData.CardioSessions(20, 1),
-                        MONDAY.plusDays(1), new ExerciseRecordsData.CardioSessions(15, 1)), Map.of(), Map.of());
+                        MONDAY.plusDays(1), new ExerciseRecordsData.CardioSessions(15, 1)), Map.of(), Map.of(), true);
         assertNull(differentSnapshots.cardio(Category.cardio(null)).average());
         assertEquals(45, differentSnapshots.cardio(Category.cardio(null)).total());
     }
@@ -162,12 +188,13 @@ public final class ExerciseRecordsDataTest {
         ExerciseRecordsData.GoalProgress progress = new ExerciseRecordsData.GoalProgress(
                 new ExerciseRecordsData.WeekGoal(1, 6, 16.7),
                 Map.of(MONDAY, new ExerciseRecordsData.GoalDay(Verdict.PARTIAL, Set.of(5L))));
-        return new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(), Map.of(), Map.of(BENCH, progress));
+        return new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(), Map.of(), Map.of(BENCH, progress),
+                true);
     }
 
     private static ExerciseRecordsData data(DashboardAggregation.Builder builder) {
         return new ExerciseRecordsData(TODAY, builder.build(), Map.of(), Map.of(),
-                Map.of(BENCH, ExerciseBodyPart.CHEST, "스쿼트", ExerciseBodyPart.LOWER), Map.of());
+                Map.of(BENCH, ExerciseBodyPart.CHEST, "스쿼트", ExerciseBodyPart.LOWER), Map.of(), true);
     }
 
     private static DashboardAggregation.Builder builder() {

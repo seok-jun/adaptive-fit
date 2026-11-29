@@ -24,8 +24,6 @@ import java.math.MathContext;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -336,14 +334,21 @@ public final class ExerciseRecordsActivity extends Activity {
         label(core, R.style.FitBody, comparison, null);
 
         LinearLayout dots = card(column, R.string.records_plot);
-        LinearLayout range = controls(dots);
+        boolean equalWidths = getResources().getConfiguration().fontScale <= 1f;
+        LinearLayout range = controls(dots, equalWidths);
         for (Period option : Period.values()) {
             String name = option == Period.ALL ? getString(R.string.records_all)
                     : getString(R.string.records_weeks, option.weeks);
-            choice(range, name, "records_period_" + option.name(), period == option, null, () -> {
+            Button button = choice(range, name, "records_period_" + option.name(), period == option, null, () -> {
                 period = option;
                 renderAt(scroll.getScrollY());
             });
+            if (equalWidths) {
+                button.setPadding(dp(4), button.getPaddingTop(), dp(4), button.getPaddingBottom());
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), -2, 1f);
+                if (option != Period.ALL) params.setMarginEnd(dp(4));
+                button.setLayoutParams(params);
+            }
         }
         ExerciseRecordsPlot plot = new ExerciseRecordsPlot(this, report, evidence, data.monday);
         plot.setTag("records_plot");
@@ -396,7 +401,7 @@ public final class ExerciseRecordsActivity extends Activity {
         LinearLayout sessions = card(column, R.string.records_sessions);
         if (report.sessions().isEmpty()) label(sessions, R.style.FitBody, getString(R.string.records_empty_period), null);
         for (ExerciseRecordsData.Session row : report.sessions()) {
-            int status = row.verdict() == null && !report.exercise().hasPlan(row.date())
+            int status = row.verdict() == null && data.dailyPlansAvailable && !report.exercise().hasPlan(row.date())
                     ? R.string.records_no_goal : verdict(row.verdict());
             String title = date(row.date()) + " · " + getString(status);
             if (!row.sets().isEmpty()) title += "\n" + setSummary(row.sets(), false);
@@ -508,15 +513,20 @@ public final class ExerciseRecordsActivity extends Activity {
     }
 
     private LinearLayout controls(LinearLayout parent) {
+        return controls(parent, false);
+    }
+
+    private LinearLayout controls(LinearLayout parent, boolean fillViewport) {
         HorizontalScrollView choices = new HorizontalScrollView(this);
+        choices.setFillViewport(fillViewport);
         LinearLayout row = new LinearLayout(this);
         choices.addView(row);
         Foundation.add(parent, choices, R.dimen.space_small);
         return row;
     }
 
-    private void choice(LinearLayout parent, String title, String tag, boolean selected,
-                        ExerciseBodyPart part, Runnable action) {
+    private Button choice(LinearLayout parent, String title, String tag, boolean selected,
+                          ExerciseBodyPart part, Runnable action) {
         Button button = button(title, tag, action);
         button.setSelected(selected);
         if (part != null) {
@@ -532,6 +542,7 @@ public final class ExerciseRecordsActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.setMarginEnd(dp(8));
         parent.addView(button, params);
+        return button;
     }
 
     private void action(LinearLayout parent, int title, String tag, Runnable run) {
@@ -551,7 +562,7 @@ public final class ExerciseRecordsActivity extends Activity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private Locale locale() { return getResources().getConfiguration().getLocales().get(0); }
-    private String date(LocalDate value) { return DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale()).format(value); }
+    private String date(LocalDate value) { return ExerciseRecordsDates.format(value, data.today); }
 
     private String number(Number value) {
         NumberFormat format = NumberFormat.getNumberInstance(locale());

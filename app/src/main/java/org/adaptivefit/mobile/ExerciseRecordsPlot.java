@@ -6,15 +6,19 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.adaptivefit.mobile.DashboardAggregation.SetPoint;
@@ -23,6 +27,10 @@ import static org.adaptivefit.mobile.DashboardAggregation.SetPoint;
 @SuppressLint("ViewConstructor")
 final class ExerciseRecordsPlot extends ChartView {
     private record Mark(SetPoint point, float x, float y, float radius) {}
+
+    private record Location(LocalDate date, BigDecimal kg) {
+        Location(SetPoint point) { this(point.date(), point.kg().stripTrailingZeros()); }
+    }
 
     private final List<Mark> marks = new ArrayList<>();
     private final ExerciseRecordsData.Report report;
@@ -57,7 +65,7 @@ final class ExerciseRecordsPlot extends ChartView {
             maxKg = Math.max(maxKg, point.kg().doubleValue());
             if (point.hasPartialReps()) partial++;
         }
-        String range = text(R.string.records_range, date(report.start()), date(report.end()));
+        String range = text(R.string.records_range, dateLabel(report.start()), dateLabel(report.end()));
         if (points.isEmpty()) {
             summarize(pair(range, text(R.string.records_empty_period)));
             plot.setFocusable(false);
@@ -87,18 +95,22 @@ final class ExerciseRecordsPlot extends ChartView {
             if (bounds.width() <= 0 || bounds.height() <= 0) return;
             double max = maxKg == 0 ? 1 : maxKg;
             long start = report.start().toEpochDay(), end = report.end().toEpochDay();
-            SetPoint previous = null;
-            int overlap = 0;
+            Map<Location, Integer> counts = new HashMap<>();
+            for (SetPoint point : report.points()) counts.merge(new Location(point), 1, Integer::sum);
+            Map<Location, Integer> slots = new HashMap<>();
             for (SetPoint point : report.points()) {
+                Location location = new Location(point);
                 float x = position(point.date().toEpochDay(), start, end, bounds.left, bounds.right);
                 float y = position(point.kg().doubleValue(), 0, max, bounds.bottom, bounds.top);
-                if (previous != null && previous.date().equals(point.date())
-                        && previous.kg().compareTo(point.kg()) == 0) overlap++;
-                else overlap = 0;
-                int offset = (overlap + 1) / 2 * (overlap % 2 == 0 ? -1 : 1);
+                int count = counts.get(location);
+                if (count > 1) {
+                    float span = Math.min(bounds.width(), Math.min(dp(56), dp(28) * (count - 1f)));
+                    float first = Math.max(bounds.left, Math.min(x - span / 2, bounds.right - span));
+                    int slot = slots.merge(location, 1, Integer::sum) - 1;
+                    x = first + span * slot / (count - 1);
+                }
                 float radius = dp(3) + dp(6) * (float) Math.sqrt((point.totalReps() - 1) / 99f);
-                marks.add(new Mark(point, x + Math.max(-dp(18), Math.min(dp(18), offset * dp(5))), y, radius));
-                previous = point;
+                marks.add(new Mark(point, x, y, radius));
             }
         }
 
@@ -139,6 +151,28 @@ final class ExerciseRecordsPlot extends ChartView {
             showPoint(selected < 0 ? report.points().size() - 1 : selected);
             return true;
         }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            int count = report.points().size();
+            if (count < 2) return;
+            info.setScrollable(true);
+            if (selected < count - 1) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+            if (selected != 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        }
+
+        @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
+            int count = report.points().size();
+            if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && selected < count - 1) {
+                showPoint(selected + 1);
+                return true;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && count > 0 && selected != 0) {
+                showPoint(selected < 0 ? count - 1 : selected - 1);
+                return true;
+            }
+            return super.performAccessibilityAction(action, arguments);
+        }
     }
 
     private void drawAxis(Canvas canvas, RectF bounds) {
@@ -176,25 +210,39 @@ final class ExerciseRecordsPlot extends ChartView {
 
     private int nearest(float x, float y) {
         float distance = dp(24);
+        float ringDistance = dp(2);
+        int citedOutline = -1;
         int nearest = -1;
         for (int index = 0; index < marks.size(); index++) {
             Mark mark = marks.get(index);
             float candidate = (float) Math.hypot(x - mark.x(), y - mark.y());
+            if (evidence.contains(mark.point().id())) {
+                float offset = Math.abs(candidate - (mark.radius() + dp(4)));
+                if (offset <= ringDistance) {
+                    ringDistance = offset;
+                    citedOutline = index;
+                }
+            }
             if (candidate <= distance) {
                 distance = candidate;
                 nearest = index;
             }
         }
-        return nearest;
+        return citedOutline >= 0 ? citedOutline : nearest;
     }
 
     private void showPoint(int index) {
+        selected = index;
         SetPoint point = report.points().get(index);
-        details.setText(text(R.string.records_point_details, date(point.date()), number(point.kg().doubleValue()),
-                point.totalReps(), point.partialReps()));
+        String label = text(R.string.records_point_details, dateLabel(point.date()),
+                number(point.kg().doubleValue()), point.totalReps(), point.partialReps());
+        details.setText(label);
+        plot.setContentDescription(label);
         details.setVisibility(VISIBLE);
         details.post(() -> details.requestRectangleOnScreen(new Rect(0, 0, details.getWidth(), details.getHeight())));
     }
+
+    private String dateLabel(LocalDate date) { return ExerciseRecordsDates.format(date, report.end()); }
 
     // The week series and comparison period are supplied when constructing the chart.
     @SuppressLint("ViewConstructor")
@@ -215,7 +263,8 @@ final class ExerciseRecordsPlot extends ChartView {
             final double scale = max;
             StringBuilder summary = new StringBuilder(title);
             for (ExerciseRecordsData.Weekly week : report.weeks()) {
-                String actual = text(R.string.records_week_value, date(week.monday()), number(week.actual().doubleValue()));
+                String actual = text(R.string.records_week_value, ExerciseRecordsDates.format(week.monday(), report.end()),
+                        number(week.actual().doubleValue()));
                 BigDecimal planned = week.planned();
                 if (planned != null) actual = pair(actual, text(R.string.records_week_plan, number(planned.doubleValue())));
                 TextView row = label();

@@ -9,7 +9,7 @@ import android.os.Build;
 import android.os.Looper;
 
 import java.io.File;
-import java.time.Instant;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Collections;
@@ -21,19 +21,28 @@ final class ExerciseRecordsRepository {
         Map<String, ExerciseRecordsData.GoalProgress> read(DashboardAggregation.Snapshot snapshot, LocalDate today);
     }
 
+    private record WorkoutSnapshot(DashboardAggregation.Snapshot aggregation, boolean hasDailyPlans) {}
+
     // #32 supplies the published fulfillment results here when its read contract is available.
     private static final Goals NO_GOAL_RESULTS = (snapshot, today) -> Collections.emptyMap();
 
     private final Context context;
     private final Goals goals;
+    private final Runnable afterRangeRead;
 
     ExerciseRecordsRepository(Context context) {
         this(context, NO_GOAL_RESULTS);
     }
 
     ExerciseRecordsRepository(Context context, Goals goals) {
+        this(context, goals, null);
+    }
+
+    // Instrumentation can commit a concurrent workout after the first SELECT.
+    ExerciseRecordsRepository(Context context, Goals goals, Runnable afterRangeRead) {
         this.context = context.getApplicationContext();
         this.goals = goals;
+        this.afterRangeRead = afterRangeRead;
     }
 
     ExerciseRecordsData read(LocalDate today, ZoneId zone) {
@@ -41,70 +50,106 @@ final class ExerciseRecordsRepository {
             throw new IllegalStateException("Exercise records reads require a worker thread");
         }
         DashboardDateRange week = DashboardDateRange.week(today, zone);
-        Metadata metadata = new Metadata(week.start().minusWeeks(11));
-        File path = new File(new File(context.getDataDir(), "databases"), "workouts.db");
-        if (path.exists()) {
-            try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
-                    damaged -> { throw new SQLiteDatabaseCorruptException("Cannot access exercise records"); })) {
-                readMetadata(db, week, metadata);
-            }
-        }
-        DashboardAggregation.Snapshot snapshot = new DashboardRepository(context)
-                .read(new DashboardDateRange(metadata.first, week.end(), zone));
-        return new ExerciseRecordsData(today, snapshot, metadata.sessionIds, metadata.cardioSessions,
-                ExerciseBodyPart.forCatalog(context.getResources()), goals.read(snapshot, today));
+        Map<Long, Long> sessionIds = new HashMap<>();
+        Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions = new HashMap<>();
+        WorkoutSnapshot workouts = readWorkouts(week, sessionIds, cardioSessions);
+        DashboardAggregation.Snapshot snapshot = workouts.aggregation();
+        return new ExerciseRecordsData(today, snapshot, sessionIds, cardioSessions,
+                ExerciseBodyPart.forCatalog(context.getResources()), goals.read(snapshot, today),
+                workouts.hasDailyPlans());
     }
 
-    private static void readMetadata(SQLiteDatabase db, DashboardDateRange week, Metadata result) {
-        if (Build.VERSION.SDK_INT >= 35) {
-            db.beginTransactionReadOnly();
-            try {
-                query(db, week, result);
-                db.setTransactionSuccessful();
-            } finally {
-                db.endTransaction();
-            }
-        } else {
-            // Same private read-only, one-connection snapshot as DashboardRepository.
-            db.disableWriteAheadLogging();
-            db.execSQL("SAVEPOINT records_metadata");
-            query(db, week, result);
-            db.execSQL("RELEASE SAVEPOINT records_metadata");
-        }
-    }
-
-    private static void query(SQLiteDatabase db, DashboardDateRange week, Metadata result) {
-        if (db.getVersion() != 5) throw new SQLiteException("Exercise records database schema is not ready");
-        String until = Long.toString(week.until());
-        String sql = "SELECT 0, id, recorded_at, session_id, NULL FROM actual WHERE recorded_at < ? "
-                + "UNION ALL SELECT 1, id, ended_at, cardio_minutes, NULL FROM workout_session "
-                + "WHERE kind='cardio' AND ended_at < ? "
-                + "UNION ALL SELECT 2, 0, 0, NULL, MIN(day) FROM daily_goal";
-        try (Cursor rows = db.rawQuery(sql, new String[]{until, until})) {
-            while (rows.moveToNext()) {
-                int kind = rows.getInt(0);
-                if (kind == 2) {
-                    if (!rows.isNull(4)) result.include(LocalDate.parse(rows.getString(4)));
-                    continue;
+    private WorkoutSnapshot readWorkouts(DashboardDateRange week, Map<Long, Long> sessionIds,
+            Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions) {
+        DashboardDateRange fallback = new DashboardDateRange(week.start().minusWeeks(11), week.end(), week.zone());
+        File path = new File(context.getDataDir(), "databases/workouts.db");
+        if (!path.exists()) return new WorkoutSnapshot(new DashboardAggregation.Builder(fallback).build(), false);
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
+                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot access exercise records"); })) {
+            if (Build.VERSION.SDK_INT >= 35) {
+                db.beginTransactionReadOnly();
+                try {
+                    WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions);
+                    db.setTransactionSuccessful();
+                    return snapshot;
+                } finally {
+                    db.endTransaction();
                 }
-                LocalDate date = Instant.ofEpochMilli(rows.getLong(2)).atZone(week.zone()).toLocalDate();
-                result.include(date);
-                if (kind == 0 && !rows.isNull(3)) result.sessionIds.put(rows.getLong(1), rows.getLong(3));
-                if (kind == 1) {
-                    result.cardioSessions.merge(date, new ExerciseRecordsData.CardioSessions(rows.getLong(3), 1),
+            }
+            // Keep all cursors and window refills on the private read-only connection.
+            db.disableWriteAheadLogging();
+            db.execSQL("SAVEPOINT records_read");
+            WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions);
+            db.execSQL("RELEASE SAVEPOINT records_read");
+            return snapshot;
+        }
+    }
+
+    private WorkoutSnapshot query(SQLiteDatabase db, DashboardDateRange fallback,
+            Map<Long, Long> sessionIds, Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions) {
+        int version = db.getVersion();
+        if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
+        boolean hasSessions = version >= 2;
+        boolean hasPlans = version >= 3;
+        DashboardDateRange range = historyRange(db, fallback, hasSessions, hasPlans);
+        if (afterRangeRead != null) afterRangeRead.run();
+        DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
+        String[] times = {Long.toString(range.from()), Long.toString(range.until())};
+        String sessionColumn = hasSessions ? "session_id" : "NULL";
+        try (Cursor sets = db.rawQuery("SELECT id,recorded_at,exercise,weight,reps,partial," + sessionColumn
+                + " FROM actual WHERE recorded_at>=? AND recorded_at<? ORDER BY recorded_at,id", times)) {
+            while (sets.moveToNext()) {
+                long id = sets.getLong(0);
+                result.set(id, sets.getLong(1), sets.getString(2), new BigDecimal(sets.getString(3)),
+                        sets.getInt(4), sets.getInt(5));
+                if (!sets.isNull(6)) sessionIds.put(id, sets.getLong(6));
+            }
+        }
+        if (hasSessions) {
+            try (Cursor cardio = db.rawQuery("SELECT ended_at,cardio_minutes FROM workout_session"
+                    + " WHERE kind='cardio' AND ended_at>=? AND ended_at<?", times)) {
+                while (cardio.moveToNext()) {
+                    long endedAt = cardio.getLong(0), minutes = cardio.getLong(1);
+                    result.cardio(endedAt, minutes);
+                    cardioSessions.merge(range.date(endedAt), new ExerciseRecordsData.CardioSessions(minutes, 1),
                             (first, next) -> new ExerciseRecordsData.CardioSessions(
                                     first.minutes() + next.minutes(), first.count() + next.count()));
                 }
             }
         }
+        if (hasPlans) readPlans(db, range, result);
+        return new WorkoutSnapshot(result.build(), hasPlans);
     }
 
-    private static final class Metadata {
-        LocalDate first;
-        final Map<Long, Long> sessionIds = new HashMap<>();
-        final Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions = new HashMap<>();
+    private static DashboardDateRange historyRange(SQLiteDatabase db, DashboardDateRange fallback,
+                                                   boolean hasSessions, boolean hasPlans) {
+        String cardioMin = hasSessions ? "(SELECT MIN(ended_at) FROM workout_session WHERE kind='cardio')" : "NULL";
+        String planMin = hasPlans ? "(SELECT MIN(day) FROM daily_goal)" : "NULL";
+        LocalDate first = fallback.start();
+        try (Cursor row = db.rawQuery("SELECT (SELECT MIN(recorded_at) FROM actual)," + cardioMin + "," + planMin,
+                null)) {
+            if (row.moveToFirst()) {
+                if (!row.isNull(0)) first = earlier(first, fallback.date(row.getLong(0)));
+                if (!row.isNull(1)) first = earlier(first, fallback.date(row.getLong(1)));
+                if (!row.isNull(2)) first = earlier(first, LocalDate.parse(row.getString(2)));
+            }
+        }
+        return new DashboardDateRange(first, fallback.end(), fallback.zone());
+    }
 
-        Metadata(LocalDate first) { this.first = first; }
-        void include(LocalDate date) { if (date.isBefore(first)) first = date; }
+    private static LocalDate earlier(LocalDate first, LocalDate candidate) {
+        return candidate.isBefore(first) ? candidate : first;
+    }
+
+    private static void readPlans(SQLiteDatabase db, DashboardDateRange range, DashboardAggregation.Builder result) {
+        String[] dates = {range.start().toString(), range.end().toString()};
+        try (Cursor goals = db.rawQuery("SELECT day,kind,exercise,weight,reps,sets,minutes FROM daily_goal"
+                + " WHERE day>=? AND day<? ORDER BY day,kind,exercise", dates)) {
+            while (goals.moveToNext()) {
+                BigDecimal kg = goals.isNull(3) ? null : new BigDecimal(goals.getString(3));
+                result.goal(LocalDate.parse(goals.getString(0)), new DashboardAggregation.DailyGoal(
+                        goals.getString(1), goals.getString(2), kg, goals.getInt(4), goals.getInt(5), goals.getInt(6)));
+            }
+        }
     }
 }

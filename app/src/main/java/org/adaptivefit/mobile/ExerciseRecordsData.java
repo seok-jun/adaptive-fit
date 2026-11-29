@@ -66,14 +66,16 @@ final class ExerciseRecordsData {
     private static final Category UNTYPED_CARDIO = Category.cardio(null);
     final LocalDate today;
     final LocalDate monday;
+    final boolean dailyPlansAvailable;
     final List<Exercise> exercises;
     final List<Category> categories;
     private final Map<Category, Cardio> cardioReports;
 
     ExerciseRecordsData(LocalDate today, DashboardAggregation.Snapshot snapshot, Map<Long, Long> sessions,
                         Map<LocalDate, CardioSessions> cardioSessions, Map<String, ExerciseBodyPart> parts,
-                        Map<String, GoalProgress> goals) {
+                        Map<String, GoalProgress> goals, boolean dailyPlansAvailable) {
         this.today = today;
+        this.dailyPlansAvailable = dailyPlansAvailable;
         monday = DashboardDateRange.week(today, snapshot.range().zone()).start();
         Map<String, List<SetPoint>> sets = new TreeMap<>();
         Map<String, Integer> latest = new HashMap<>();
@@ -246,11 +248,8 @@ final class ExerciseRecordsData {
             long count = 0;
             for (SetPoint point : citations) {
                 GoalDay day = progress.days().get(point.date());
-                if (day == null) {
-                    if (hasPlan(point.date())) return null;
-                } else if (day.matchingSetIds().contains(point.id())) {
-                    count++;
-                }
+                if (day == null) return null;
+                if (day.matchingSetIds().contains(point.id())) count++;
             }
             return count;
         }

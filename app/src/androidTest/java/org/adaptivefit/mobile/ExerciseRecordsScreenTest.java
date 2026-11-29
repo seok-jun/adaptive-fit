@@ -8,6 +8,7 @@ import android.content.res.Configuration;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -17,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -27,14 +29,14 @@ import java.security.MessageDigest;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -42,7 +44,11 @@ import java.util.function.Function;
 public final class ExerciseRecordsScreenTest extends Instrumentation {
     private static final String BENCH = "벤치 프레스";
     private static final String SQUAT = "스쿼트";
+    private static final String OVERLAP = "합성 B";
     private static final long CITED = 10;
+    private static final long OVERLAP_CITED = 11;
+    private static final List<String> PERIODS = List.of("records_period_FOUR", "records_period_EIGHT",
+            "records_period_TWELVE", "records_period_ALL");
     private boolean night;
     private volatile ExerciseRecordsActivity current;
     private ExerciseRecordsRepository repository;
@@ -73,26 +79,37 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             boolean actualNight = (app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
             check(actualNight == night, "set device night mode before running");
+            Configuration config = app.getResources().getConfiguration();
+            check("en".equals(config.getLocales().get(0).getLanguage()), "set device locale to English");
+            check(config.fontScale == 1f, "set device font scale to 1.0");
             today = LocalDate.now();
             zone = ZoneId.systemDefault();
+            repository = new ExerciseRecordsRepository(app);
+            Map<String, String> before = fingerprint(app, false);
+            verifyEmpty(app);
+            check(before.equals(fingerprint(app, false)), "empty records entry changed the store file tree");
+            verifyLegacySchemas(app);
+            verifyConcurrentSession(app);
             repository = new ExerciseRecordsRepository(app, (snapshot, date) -> Map.of(BENCH,
                     new ExerciseRecordsData.GoalProgress(new ExerciseRecordsData.WeekGoal(1, 3, 33.3),
                             Map.of(date, new ExerciseRecordsData.GoalDay(
                                     ExerciseRecordsData.Verdict.PARTIAL, Set.of(CITED))))));
-            Map<String, String> before = fingerprint(app, false);
-            verifyEmpty(app);
-            check(before.equals(fingerprint(app, false)), "empty records entry changed the store file tree");
             seed(app);
             Map<String, String> fixture = fingerprint(app, true);
             verifyDashboardEntries(app);
             verifyListAndRestore(app);
             verifyEvidence(app);
+            verifyOverlappingPoints(app);
+            verifyGoalAvailability(app);
             check(fixture.equals(fingerprint(app, true)), "records views changed workout or coaching files");
             verifyDaySummary(app);
             verifyContrast(app);
-            result.putString("stream", "PASS dashboard general and body-part entries, chip order, matching DAY summary, "
-                    + "empty, recent five, expanded, cardio, report, period, evidence, touch, attached accessibility, "
-                    + "recreation, store digests and contrast.\nScreenshot: files/" + screenshotName() + "\n");
+            result.putString("stream", "PASS schemas 1–5 and v4 dashboard to detail with unchanged stores; "
+                    + "concurrent WAL insert and consistent list/session rows; overlapping point taps and accessibility; "
+                    + "unavailable, zero and positive goal counts; full Korean date summaries in English locale; "
+                    + "all four period buttons visible; dashboard entries, DAY summary, empty, recent five, expansion, "
+                    + "cardio, evidence, restoration, store digests and contrast.\nScreenshots: files/"
+                    + screenshotName("top") + ", files/" + screenshotName("body") + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL\n" + Log.getStackTraceString(failure));
@@ -109,6 +126,142 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(first(window, "records_cardio") == null, "empty cardio tab");
         });
         close();
+    }
+
+    private void verifyLegacySchemas(Context app) throws Exception {
+        File path = app.getDatabasePath("workouts.db");
+        for (int version = 1; version <= 4; version++) {
+            try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(path, null)) {
+                seedLegacy(db, version);
+            }
+            Map<String, String> before = fingerprint(app, true);
+            ExerciseRecordsData data = repository.read(today, zone);
+            ExerciseRecordsData.Exercise bench = data.exercise(BENCH);
+            check(bench.latestSession.size() == 3, "schema " + version + " groups legacy sets by date");
+            check(bench.report(ExerciseRecordsData.Period.ALL, Set.of()).sessions().size() == 1,
+                    "schema " + version + " uses a single date row");
+            check(data.dailyPlansAvailable == (version >= 3), "schema " + version + " daily plan table availability");
+            check(bench.hasPlan(today) == (version >= 3), "schema " + version + " plan availability");
+            ExerciseRecordsData.Cardio cardio = data.cardio(ExerciseRecordsData.Category.cardio(null));
+            if (version == 1) {
+                check(cardio == null, "schema 1 has no cardio table");
+            } else {
+                check(cardio != null && cardio.total() == 12 && Double.valueOf(12).equals(cardio.average()),
+                        "schema " + version + " cardio totals and session mean");
+                Integer target = cardio.days().stream().filter(day -> day.date().equals(today))
+                        .findFirst().orElseThrow().target();
+                check(Objects.equals(target, version >= 3 ? 20 : null),
+                        "schema " + version + " cardio goal availability");
+            }
+            if (version == 1) {
+                open(ExerciseRecordsActivity.intent(app), "records_exercise");
+                ui(window -> first(window, "records_exercise").performClick());
+                await("records_report");
+                ui(window -> check(text(first(window, "records_session")).contains("목표 판정 미제공"),
+                        "missing daily plan table is unavailable in the session row"));
+                close();
+            }
+            if (version == 4) verifyLegacyDashboardEntry(app);
+            check(before.equals(fingerprint(app, true)), "schema " + version + " DB tree or contents changed");
+            try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY)) {
+                check(db.getVersion() == version, "schema " + version + " was migrated");
+            }
+            check(app.deleteDatabase("workouts.db"), "remove disposable schema " + version);
+        }
+    }
+
+    private void seedLegacy(SQLiteDatabase db, int version) {
+        db.execSQL("CREATE TABLE actual (id INTEGER PRIMARY KEY, exercise TEXT NOT NULL, weight TEXT NOT NULL,"
+                + " reps INTEGER NOT NULL, partial INTEGER NOT NULL, recorded_at INTEGER NOT NULL)");
+        long day = millis(today);
+        for (int i = 0; i < 3; i++) {
+            db.execSQL("INSERT INTO actual VALUES(?,?,'60',?,0,?)",
+                    new Object[]{i + 1, BENCH, i == 2 ? 7 : 8, day + i});
+        }
+        if (version >= 2) {
+            db.execSQL("CREATE TABLE workout_session (id INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
+                    + " request_key TEXT NOT NULL UNIQUE, ended_at INTEGER, cardio_minutes INTEGER)");
+            db.execSQL("ALTER TABLE actual ADD COLUMN session_id INTEGER REFERENCES workout_session(id)");
+            db.execSQL("INSERT INTO workout_session VALUES(1,'cardio','c',?,12)", new Object[]{day + 4});
+        }
+        if (version >= 3) {
+            db.execSQL("CREATE TABLE daily_goal (day TEXT NOT NULL, kind TEXT NOT NULL, exercise TEXT NOT NULL,"
+                    + " weight TEXT, reps INTEGER NOT NULL, sets INTEGER NOT NULL, minutes INTEGER NOT NULL,"
+                    + " PRIMARY KEY(day,kind,exercise))");
+            db.execSQL("INSERT INTO daily_goal VALUES(?,'weight',?,'60',8,3,0)", new Object[]{today.toString(), BENCH});
+            db.execSQL("INSERT INTO daily_goal VALUES(?,'cardio','',NULL,0,0,20)", new Object[]{today.toString()});
+        }
+        if (version >= 4) {
+            db.execSQL("ALTER TABLE daily_goal ADD COLUMN feedback TEXT");
+            db.execSQL("ALTER TABLE daily_goal ADD COLUMN citations TEXT");
+        }
+        db.setVersion(version);
+    }
+
+    private void verifyLegacyDashboardEntry(Context app) {
+        DashboardActivity dashboard = (DashboardActivity) startActivitySync(new Intent(app, DashboardActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            View reports = awaitView(dashboard, root -> root.findViewById(R.id.home_exercise_reports_slot),
+                    "v4 dashboard records button");
+            tapToOpen(ExerciseRecordsActivity.class, reports);
+            await("records_exercise");
+            ui(window -> {
+                View row = first(window, "records_exercise");
+                check(description(row).equals(BENCH + ", 마지막 " + expectedDate(today) + ", 60킬로그램 8·8·7회"),
+                        "full v4 list announcement in English locale: " + description(row));
+                row.performClick();
+            });
+            await("records_report");
+            ui(window -> {
+                check(text(first(window, "records_best")).equals("최고 무게 60 kg"), "v4 detail best");
+                verifySessionRow(window, "60 kg × 8·8·7회");
+                check(text(first(window, "records_week_volume")).contains("계획 1,440"), "v4 planned volume");
+            });
+            close();
+        } finally {
+            runOnMainSync(dashboard::finish);
+            waitForIdleSync();
+        }
+    }
+
+    private void verifyConcurrentSession(Context app) {
+        try (WorkoutStore store = new WorkoutStore(app)) {
+            store.setWriteAheadLoggingEnabled(true);
+            SQLiteDatabase writer = store.getWritableDatabase();
+            writer.execSQL("INSERT INTO exercise(name,weight,goal) VALUES(?,'60',8)", new Object[]{BENCH});
+            writer.execSQL("INSERT INTO workout_session(id,kind,request_key) VALUES(1,'weight','race')");
+            long time = millis(today);
+            set(writer, 1, BENCH, 60, 8, 0, time, 1L);
+            AtomicBoolean inserted = new AtomicBoolean();
+            repository = new ExerciseRecordsRepository(app, (snapshot, date) -> Map.of(), () -> {
+                if (inserted.compareAndSet(false, true)) set(writer, 2, BENCH, 60, 7, 0, time + 1, 1L);
+            });
+            verifySnapshotScreen(app, "8");
+            check(inserted.get(), "committed second set between range and workout row reads");
+            repository = new ExerciseRecordsRepository(app);
+            verifySnapshotScreen(app, "8·7");
+        }
+        check(app.deleteDatabase("workouts.db"), "remove disposable WAL fixture");
+    }
+
+    private void verifySnapshotScreen(Context app, String repetitions) {
+        open(ExerciseRecordsActivity.intent(app), "records_exercise");
+        ui(window -> {
+            View row = first(window, "records_exercise");
+            check(description(row).equals(BENCH + ", 마지막 " + expectedDate(today)
+                    + ", 60킬로그램 " + repetitions + "회"), "atomic list summary: " + description(row));
+            row.performClick();
+        });
+        await("records_report");
+        ui(window -> verifySessionRow(window, "60 kg × " + repetitions + "회"));
+        close();
+    }
+
+    private void verifySessionRow(View window, String sets) {
+        List<View> rows = tagged(window, "records_session");
+        check(rows.size() == 1 && text(rows.get(0)).startsWith(expectedDate(today) + " · ")
+                && text(rows.get(0)).endsWith("\n" + sets), "one session row with " + sets);
     }
 
     private void verifyDashboardEntries(Context app) {
@@ -168,21 +321,26 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         return null;
     }
 
-    private void verifyListAndRestore(Context app) {
+    private void verifyListAndRestore(Context app) throws IOException {
         open(ExerciseRecordsActivity.intent(app), "records_exercise");
         ui(window -> {
             List<View> rows = tagged(window, "records_exercise");
             check(rows.size() == 5, "five recent rows");
             check(text(rows.get(0)).startsWith(BENCH), "newest exercise first");
-            check(description(rows.get(0)).contains("60킬로그램 7·8회"), "row spoken summary");
+            check(description(rows.get(0)).equals(BENCH + ", 마지막 " + expectedDate(today) + ", 60킬로그램 7·8회"),
+                    "full list announcement in English locale: " + description(rows.get(0)));
+            fullyVisible(first(window, "records_weight"));
+            fullyVisible(first(window, "records_cardio"));
+            fullyVisible(rows.get(0));
             ViewGroup chips = (ViewGroup) first(window, "records_part_all").getParent();
             List<Object> order = new ArrayList<>();
             for (int i = 0; i < chips.getChildCount(); i++) order.add(chips.getChildAt(i).getTag());
             check(order.equals(List.of("records_part_all", "records_part_CHEST", "records_part_BACK",
                     "records_part_LOWER")), "only recorded body part chips in display order: " + order);
             verifyTouchTargets(window);
-            first(window, "records_more").performClick();
         });
+        capture(app, "top");
+        ui(window -> first(window, "records_more").performClick());
         ui(window -> {
             check(tagged(window, "records_exercise").size() == 7, "expanded list contains all seven");
             first(window, "records_part_CHEST").performClick();
@@ -197,6 +355,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(text(first(window, "records_cardio_total")).contains("30"), "weekly minutes");
             check(text(first(window, "records_cardio_average")).contains("15"), "session mean");
             check(chartSummary(first(window, "records_cardio_chart")).contains("25"), "daily target");
+            check(chartSummary(first(window, "records_cardio_chart")).contains(expectedDate(today)), "cardio chart date");
             check(first(window, "records_cardio").isSelected(), "cardio selected");
         });
         recreate("records_cardio_chart");
@@ -214,13 +373,21 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(text(first(window, "records_week_volume")).contains("kg×회"), "weekly actual volume above chart");
             check(tagged(window, "records_session").stream().anyMatch(row -> text(row).contains("미수행")),
                     "goal with no completed sets");
-            check(chartSummary(first(window, "records_plot")).contains("최고 85 kg, 최근 60 kg"), "plot metrics");
+            verifyBenchChart(window, 8);
+            check(text(first(window, "records_first_best")).equals("처음 달성 " + expectedDate(today.minusWeeks(3))),
+                    "first personal best date");
             verifyTouchTargets(window);
             first(window, "records_period_FOUR").performClick();
         });
         recreate("records_period_FOUR");
         ui(window -> {
             check(first(window, "records_period_FOUR").isSelected(), "period restored");
+            verifyBenchChart(window, 4);
+            first(window, "records_period_TWELVE").performClick();
+        });
+        ui(window -> {
+            check(first(window, "records_period_TWELVE").isSelected(), "12-week period selected");
+            verifyBenchChart(window, 12);
             first(window, "records_back").performClick();
         });
         ui(window -> check(first(window, "records_part_CHEST").isSelected(), "list state after back"));
@@ -234,12 +401,20 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
+    private void verifyBenchChart(View window, int weeks) {
+        LocalDate start = today.minusDays(today.getDayOfWeek().getValue() - 1L).minusWeeks(weeks - 1L);
+        String expected = expectedDate(start) + " – " + expectedDate(today)
+                + ". 세트 3개. 최고 85 kg, 최근 60 kg. 구간 반복 세트 1개.";
+        String summary = chartSummary(first(window, "records_plot"));
+        check(summary.equals(expected), "full chart announcement in English locale: " + summary);
+        check(chartSummary(first(window, "records_volume_chart")).contains(expectedDate(start)), "weekly chart date");
+    }
+
     private void verifyDaySummary(Context app) {
         open(ExerciseRecordsActivity.bodyPartIntent(app, ExerciseBodyPart.CHEST), "records_exercise");
         ui(window -> first(window, "records_exercise").performClick());
         LocalDate sessionDate = today.minusWeeks(3);
-        String dateLabel = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-                .withLocale(app.getResources().getConfiguration().getLocales().get(0)).format(sessionDate);
+        String dateLabel = expectedDate(sessionDate);
         View row = awaitView(current, root -> tagged(root, "records_session").stream()
                 .filter(item -> text(item).startsWith(dateLabel + " · ")).findFirst().orElse(null), "past session row");
         FeedbackActivity feedback = tapToOpen(FeedbackActivity.class, row);
@@ -268,12 +443,14 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         ui(window -> {
             View banner = first(window, "records_evidence_banner");
             check(allText(banner).contains("인용 중 목표 충족 1세트"), "known citation uses supplied fulfillment");
+            check(allText(banner).contains("코칭 날짜 " + expectedDate(today)), "coaching date in Korean");
             check(tagged(window, "records_evidence_session").size() == 1, "only cited session shows a badge");
             check(first(window, "records_period_EIGHT").isSelected(), "default evidence period");
             check(first(window, "records_clear").getHeight() >= dp(app, 48), "clear touch size");
             first(window, "records_period_ALL").performClick();
         });
         await("records_plot_surface");
+        captureReportBody(app);
         ui(window -> {
             View plot = first(window, "records_plot_surface");
             check(hasEvidencePixel(plot), "cited dot has pink outline");
@@ -293,12 +470,9 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         waitForIdleSync();
         ui(window -> {
             View details = first(window, "records_point_details");
-            check(details.isShown() && text(details).contains("구간 반복 2회"), "dot detail includes partial reps");
-            View plot = first(window, "records_plot_surface");
-            plot.requestRectangleOnScreen(new Rect(0, 0, plot.getWidth(), plot.getHeight()), true);
+            check(details.isShown() && text(details).equals(expectedDate(today) + " · 60 kg × 8회 · 구간 반복 2회"),
+                    "dot detail includes date and partial reps");
         });
-        waitForIdleSync();
-        capture(app);
         ui(window -> first(window, "records_clear").performClick());
         await("records_plot_surface");
         ui(window -> {
@@ -315,12 +489,85 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
+    private void verifyOverlappingPoints(Context app) {
+        LocalDate date = today.minusWeeks(2);
+        open(ExerciseRecordsActivity.evidenceIntent(app, OVERLAP, today, new long[]{OVERLAP_CITED}),
+                "records_evidence_banner");
+        View plot = awaitView(current, root -> first(root, "records_plot_surface"), "overlap plot");
+        AtomicReference<Rect> outline = new AtomicReference<>();
+        runOnMainSync(() -> {
+            int bottom = plot.getHeight() - dp(app, 24);
+            int y = Math.round(bottom - (bottom - dp(app, 21)) * 60f / 65f);
+            outline.set(evidencePixels(plot, y));
+        });
+        Rect ring = outline.get();
+        check(!ring.isEmpty(), "first 60 kg set has a rendered citation outline");
+        String cited = expectedDate(date) + " · 60 kg × 8회 · 구간 반복 2회";
+        String last = expectedDate(date) + " · 60 kg × 5회 · 구간 반복 0회";
+        tapPlot(plot, new Point(ring.right - 1, ring.top));
+        ui(window -> verifyPoint(window, cited));
+        tapPlot(plot, new Point(ring.centerX() + dp(app, 28), ring.top));
+        ui(window -> {
+            verifyPoint(window, last);
+            check(plot.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null),
+                    "accessibility selects preceding point");
+            verifyPoint(window, expectedDate(date) + " · 65 kg × 6회 · 구간 반복 0회");
+            check(plot.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null),
+                    "accessibility selects cited point");
+            verifyPoint(window, cited);
+        });
+        close();
+    }
+
+    private void tapPlot(View plot, Point point) {
+        int[] screen = new int[2];
+        runOnMainSync(() -> plot.requestRectangleOnScreen(new Rect(0, 0, plot.getWidth(), plot.getHeight()), true));
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            Rect visible = new Rect();
+            check(plot.getLocalVisibleRect(visible) && visible.contains(point.x, point.y), "plot point visible");
+            plot.getLocationOnScreen(screen);
+        });
+        tapScreen(screen[0] + point.x, screen[1] + point.y);
+    }
+
+    private static void verifyPoint(View window, String expected) {
+        View details = first(window, "records_point_details");
+        check(details.isShown() && text(details).equals(expected), "selected point detail: " + text(details));
+        check(description(first(window, "records_plot_surface")).equals(expected), "same point in accessibility node");
+    }
+
+    private void verifyGoalAvailability(Context app) {
+        LocalDate noPlan = today.minusWeeks(3);
+        Intent citation = ExerciseRecordsActivity.evidenceIntent(app, BENCH, today, new long[]{8});
+        repository = new ExerciseRecordsRepository(app);
+        open(citation, "records_evidence_banner");
+        ui(window -> {
+            check(allText(first(window, "records_evidence_banner")).contains("인용 세트의 목표 충족 수 미제공"),
+                    "default repository leaves cited-day fulfillment unavailable");
+            check(text(first(window, "records_week_goal")).equals("목표 충족 세트 및 비율 미제공"),
+                    "default repository leaves weekly fulfillment unavailable");
+        });
+        close();
+        repository = new ExerciseRecordsRepository(app, (snapshot, date) -> Map.of(BENCH,
+                new ExerciseRecordsData.GoalProgress(new ExerciseRecordsData.WeekGoal(0, 3, 0),
+                        Map.of(noPlan, new ExerciseRecordsData.GoalDay(ExerciseRecordsData.Verdict.BELOW, Set.of())))));
+        open(citation, "records_evidence_banner");
+        ui(window -> {
+            check(allText(first(window, "records_evidence_banner")).contains("인용 중 목표 충족 0세트"),
+                    "supplied citation result shows zero");
+            check(text(first(window, "records_week_goal")).equals("목표 충족 0/3세트 · 0%"),
+                    "supplied weekly result shows zero");
+        });
+        close();
+    }
+
     private void seed(Context app) {
         try (WorkoutStore store = new WorkoutStore(app)) {
             SQLiteDatabase db = store.getWritableDatabase();
             db.beginTransaction();
             try {
-                String[] exercises = {SQUAT, "랫 풀다운", "합성 B", "합성 C", "합성 D", "합성 E", BENCH};
+                String[] exercises = {SQUAT, "랫 풀다운", OVERLAP, "합성 C", "합성 D", "합성 E", BENCH};
                 for (String name : exercises) {
                     db.execSQL("INSERT INTO exercise(name,weight,goal) VALUES(?, '60', 8)", new Object[]{name});
                 }
@@ -333,6 +580,10 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 set(db, 8, BENCH, 85, 5, 0, millis(today.minusWeeks(3)), null);
                 set(db, 9, BENCH, 60, 7, 0, day + 8, 1L);
                 set(db, CITED, BENCH, 60, 8, 2, day + 9, 1L);
+                long overlapDay = millis(today.minusWeeks(2));
+                set(db, OVERLAP_CITED, OVERLAP, 60, 8, 2, overlapDay, null);
+                set(db, 12, OVERLAP, 65, 6, 0, overlapDay + 1, null);
+                set(db, 13, OVERLAP, 60, 5, 0, overlapDay + 2, null);
                 for (int i = 0; i < 2; i++) {
                     db.execSQL("INSERT INTO workout_session(kind,request_key,ended_at,cardio_minutes) "
                                     + "VALUES('cardio',?,?,?)", new Object[]{"c" + i, day + 30 + i, 10 + 10 * i});
@@ -407,22 +658,25 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 target.getLocationOnScreen(screen);
             });
             check(!visible.isEmpty(), "visible tap target for " + type.getSimpleName());
-            long time = SystemClock.uptimeMillis();
-            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-                MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
-                        screen[0] + visible.exactCenterX(), screen[1] + visible.exactCenterY(), 0);
-                try {
-                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-                    sendPointerSync(event);
-                } finally {
-                    event.recycle();
-                }
-            }
+            tapScreen(screen[0] + visible.exactCenterX(), screen[1] + visible.exactCenterY());
             T opened = type.cast(waitForMonitorWithTimeout(monitor, 5000));
             check(opened != null, "tap opens " + type.getSimpleName());
             return opened;
         } finally {
             removeMonitor(monitor);
+        }
+    }
+
+    private void tapScreen(float x, float y) {
+        long time = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y, 0);
+            try {
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                sendPointerSync(event);
+            } finally {
+                event.recycle();
+            }
         }
     }
 
@@ -444,10 +698,25 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
-    private void capture(Context context) throws IOException {
+    private void captureReportBody(Context app) throws IOException {
+        ui(window -> {
+            ScrollView scroll = (ScrollView) ((ViewGroup) window).getChildAt(0);
+            View best = first(window, "records_best");
+            scroll.scrollTo(0, ((View) best.getParent()).getTop());
+        });
+        ui(window -> {
+            fullyVisible(first(window, "records_best"));
+            fullyVisible(first(window, "records_plot_surface"));
+            for (String tag : PERIODS) fullyVisible(first(window, tag));
+            verifyTouchTargets(window);
+        });
+        capture(app, "body");
+    }
+
+    private void capture(Context context, String section) throws IOException {
         Bitmap image = getUiAutomation().takeScreenshot();
         check(image != null, "screenshot");
-        File file = new File(context.getFilesDir(), screenshotName());
+        File file = new File(context.getFilesDir(), screenshotName(section));
         try (FileOutputStream output = new FileOutputStream(file)) {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "PNG encoding");
         } finally {
@@ -455,22 +724,43 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         }
     }
 
-    private String screenshotName() { return night ? "exercise-records-dark.png" : "exercise-records-light.png"; }
+    private String screenshotName(String section) {
+        return "exercise-records-" + (night ? "dark" : "light") + "-" + section + ".png";
+    }
 
     private static boolean hasEvidencePixel(View plot) {
+        return !evidencePixels(plot, -1).isEmpty();
+    }
+
+    private static Rect evidencePixels(View plot, int row) {
         int width = plot.getWidth();
-        int height = plot.getHeight();
+        int height = row < 0 ? plot.getHeight() : 1;
         Bitmap rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Rect hit = new Rect();
         try {
-            plot.draw(new Canvas(rendered));
+            Canvas canvas = new Canvas(rendered);
+            int y = Math.max(0, row);
+            canvas.translate(0, -y);
+            plot.draw(canvas);
             int[] pixels = new int[width * height];
             rendered.getPixels(pixels, 0, width, 0, 0, width, height);
             int expected = plot.getContext().getColor(R.color.chart_evidence);
-            for (int pixel : pixels) if (pixel == expected) return true;
-            return false;
+            for (int index = 0; index < pixels.length; index++) {
+                if (pixels[index] == expected) {
+                    int x = index % width, pixelY = y + index / width;
+                    hit.union(x, pixelY, x + 1, pixelY + 1);
+                }
+            }
+            return hit;
         } finally {
             rendered.recycle();
         }
+    }
+
+    private static void fullyVisible(View view) {
+        Rect visible = new Rect();
+        check(view.getGlobalVisibleRect(visible) && visible.width() == view.getWidth()
+                && visible.height() == view.getHeight(), "fully visible " + view.getTag() + ": " + visible);
     }
 
     private static void verifyTouchTargets(View root) {
@@ -577,6 +867,12 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private static String text(View view) { return ((TextView) view).getText().toString(); }
+
+    private String expectedDate(LocalDate date) {
+        String day = date.getMonthValue() + "월 " + date.getDayOfMonth() + "일";
+        return date.getYear() == today.getYear() ? day : date.getYear() + "년 " + day;
+    }
+
     private static int dp(Context context, int value) { return Math.round(context.getResources().getDisplayMetrics().density * value); }
     private static void check(boolean condition, String label) { if (!condition) throw new AssertionError(label); }
 }
