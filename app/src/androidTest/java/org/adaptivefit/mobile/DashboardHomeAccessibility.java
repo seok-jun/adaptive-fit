@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.io.File;
@@ -30,11 +31,10 @@ final class DashboardHomeAccessibility {
         AccessibilityServiceInfo service = automation.getServiceInfo();
         int originalFlags = service.flags;
         service.flags &= ~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        service.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         automation.setServiceInfo(service);
         try {
-            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
-            require(root != null && context.getPackageName().contentEquals(root.getPackageName()),
-                    "active window belongs to the dashboard app");
+            AccessibilityNodeInfo root = awaitDashboardRoot(automation, context);
             Map<AccessibilityNodeInfo, Entry> tree = new LinkedHashMap<>();
             collect(root, tree);
             List<Stop> spoken = new ArrayList<>();
@@ -65,6 +65,25 @@ final class DashboardHomeAccessibility {
             service.flags = originalFlags;
             automation.setServiceInfo(service);
         }
+    }
+
+    private static AccessibilityNodeInfo awaitDashboardRoot(UiAutomation automation, Context context) {
+        String expectedPackage = context.getPackageName();
+        String recordButtonId = context.getResources().getResourceName(R.id.home_record);
+        long deadline = SystemClock.uptimeMillis() + 8000;
+        CharSequence activePackage;
+        do {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            activePackage = root == null ? null : root.getPackageName();
+            if (activePackage != null && expectedPackage.contentEquals(activePackage)
+                    && !root.findAccessibilityNodeInfosByViewId(recordButtonId).isEmpty()) {
+                return root;
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("dashboard accessibility root with " + recordButtonId
+                + " did not become ready; expected package=" + expectedPackage + ", active package="
+                + (activePackage == null ? "<unavailable>" : activePackage));
     }
 
     private static Entry collect(AccessibilityNodeInfo node, Map<AccessibilityNodeInfo, Entry> tree) {

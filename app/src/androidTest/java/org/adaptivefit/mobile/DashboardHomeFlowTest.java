@@ -401,17 +401,26 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 SetInputView input = findType(root, SetInputView.class);
                 check(input != null, "selected exercise must have set input");
                 click(findText(input, target.getString(R.string.edit_weight, "100")));
-                findType(input, EditText.class).setText("92.5");
-                click(findType(input, Switch.class));
-                findType(input, Spinner.class).setSelection(2);
+                EditText weight = findType(input, EditText.class);
+                check(weight != null && weight.isShown() && weight.isEnabled(), "weight editor unavailable");
+                weight.setText("92.5");
+                Switch partial = findType(input, Switch.class);
+                check(partial != null && partial.isShown() && partial.isEnabled() && !partial.isChecked(),
+                        "partial reps switch must be available and off");
+                partial.setChecked(true);
+                Spinner partialCount = findType(input, Spinner.class);
+                check(partialCount != null && partialCount.isShown() && partialCount.isEnabled(),
+                        "partial reps selection unavailable");
+                partialCount.setSelection(2);
                 return null;
             });
+            verifySetDraft(recording, "before cardio");
             String newKey = verifyCardioBackTo(recording, "feedback_new_cardio", recording);
-            verifySetDraft(recording);
+            verifySetDraft(recording, "after cardio start and back");
             check(savedSetCount() == setCount, "cardio start and back saved a set");
             check(newKey.equals(verifyCardioBackTo(recording, "feedback_resume_cardio", recording)),
                     "resume did not reopen the cardio draft");
-            verifySetDraft(recording);
+            verifySetDraft(recording, "after cardio resume and back");
             check(savedSetCount() == setCount, "cardio resume and back saved a set");
         } finally {
             runOnMainSync(recording::finish);
@@ -440,15 +449,24 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         return key;
     }
 
-    private void verifySetDraft(MainActivity recording) throws Exception {
+    private void verifySetDraft(MainActivity recording, String stage) throws Exception {
+        String partialValue = target.getString(R.string.partial_value, 3);
+        await(() -> {
+            SetInputView input = findType(recording.getWindow().getDecorView(), SetInputView.class);
+            Spinner partialCount = findType(input, Spinner.class);
+            return partialCount != null && partialCount.getContentDescription() != null
+                    && partialValue.contentEquals(partialCount.getContentDescription());
+        }, "partial reps selection must display three reps " + stage);
         ui(() -> {
             SetInputView input = findType(recording.getWindow().getDecorView(), SetInputView.class);
-            check(input != null, "set input missing after cardio back");
+            check(input != null, "set input missing " + stage);
             EditText weight = findType(input, EditText.class);
-            Spinner partial = findType(input, Spinner.class);
-            check(weight.isShown() && "92.5".contentEquals(weight.getText()), "edited set weight retained");
-            check(findType(input, Switch.class).isChecked() && partial.isShown()
-                    && partial.getSelectedItemPosition() == 2, "three partial reps retained");
+            Switch partial = findType(input, Switch.class);
+            Spinner partialCount = findType(input, Spinner.class);
+            check(weight != null && weight.isShown() && "92.5".contentEquals(weight.getText()),
+                    "expected edited weight of 92.5 " + stage);
+            check(partial != null && partial.isChecked() && partialCount != null && partialCount.isShown()
+                    && partialCount.getSelectedItemPosition() == 2, "expected three partial reps " + stage);
             return null;
         });
     }
@@ -523,7 +541,6 @@ public final class DashboardHomeFlowTest extends Instrumentation {
     private String a11yOrderName() { return "a11y-order-" + theme + (large ? "-200" : "") + ".txt"; }
 
     private void verifyA11yOrder() throws Exception {
-        await(dashboard::hasWindowFocus, "dashboard accessibility window");
         DateTimeFormatter date = DateTimeFormatter.ofPattern("M/d EEE", Locale.KOREAN);
         List<Stop> visualOrder = new ArrayList<>(List.of(
                 new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
