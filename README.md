@@ -48,6 +48,7 @@
 
 1. 공급자(OpenAI 또는 Anthropic Claude)를 고르고 개인 API 키를 붙여 넣습니다. 키는 Android Keystore의 AES-GCM 키로 암호화해 앱 전용·백업 제외 저장소에 보관하고, 다시 표시하지 않습니다. 키 입력란은 자동완성·화면 복원에서 제외되고 설정 화면은 캡처를 막습니다.
 2. **이 키로 모델 목록 불러오기**는 인증 정보만 선택한 공급자에 보냅니다. 설정 화면을 여는 것만으로는 아무것도 보내지 않습니다.
+   저장된 연결 아래에는 키 만료일을 확인할 공급자 화면이 표시됩니다. 앱이 사용하는 개인 키로 만료일을 조회하는 공식 경로는 확인되지 않았습니다. 두 공급자의 키 관리 API는 별도의 관리 권한을 사용합니다. [OpenAI 프로젝트 키 조회](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/projects/subresources/api_keys/methods/retrieve) · [Anthropic 키 조회](https://platform.claude.com/docs/en/api/organization/api_keys/retrieve)
    - OpenAI: 계정의 `GET /v1/models` 결과 중 공식 문서로 확인한 코칭용 텍스트 모델만 보여 줍니다. 이미지·오디오·실시간·음성·임베딩·검색·codex·pro 변형은 보이지 않습니다. 목록에는 추론 정보가 없으므로 알려진 모델은 공식 모델 페이지(`https://developers.openai.com/api/docs/models/<모델 ID>`) 기준으로 모델별 추론 수준을 매핑하고(GPT-6.2 Sol·Astra, GPT-6.1 Sol, GPT-6 Astra는 low·medium·high·xhigh·max, GPT-6.1 Terra, GPT-6 Luna·Sol, GPT-5.6과 GPT-5.6 Sol·Terra·Luna는 none·low·medium·high·xhigh·max, GPT-5.5, GPT-5.4·5.4 mini·5.4 nano는 none·low·medium·high·xhigh), 날짜가 붙은 스냅샷도 같은 수준을 씁니다. 같은 계열의 처음 보는 모델은 공급자 기본값만 허용합니다. 목록 항목의 선택 필드 `shutdown_date`가 지났으면 보이지 않습니다.
    - Anthropic: `GET /v1/models` 페이지를 끝까지 따라가고 모델마다 보고된 `capabilities.effort`와 각 수준의 `supported`, adaptive thinking 지원 여부로 선택지를 만듭니다. 정보가 없는 모델은 기본값만 허용합니다. 수명 주기가 retired인 모델은 보이지 않고, deprecated 모델은 호출할 수 있는 동안 계속 보입니다.
    - 목록에 있다고 호출을 보장하지는 않습니다. 실제 호출에서 공급자가 모델을 거부하면 설정에서 다시 고르라고 안내합니다.

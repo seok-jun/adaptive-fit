@@ -709,6 +709,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         stage = "a key typed before the provider picker reports its initial selection is kept";
         // callActivityOnCreate types the key right after onCreate, before the first layout delivers the
         // picker's initial selection callback.
+        int beforeExpiryHint = http.opened.size();
         typeOnCreate = KEY;
         page = launch(new Intent(context, CoachSettingsActivity.class));
         check(typeOnCreate == null, "fixture did not type the key");
@@ -717,8 +718,10 @@ public final class CoachConnectionFlowTest extends Instrumentation {
 
         stage = "OpenAI key typed, provider switched to Claude: the key is cleared and nothing goes to Anthropic";
         int start = http.opened.size();
+        check(start == beforeExpiryHint, "opening settings fetched expiry");
         http.script(this::models);
         select("settings_vendor", 1);
+        checkExpiryHint(R.string.coach_key_expiry_openai);
         check(ui(() -> keyText().isEmpty() && ((Spinner) tagged("settings_model")).getCount() == 0),
                 "OpenAI key or models kept for Claude");
         click("settings_list");
@@ -783,6 +786,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         String raw = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE).getString("active", "");
         check(!raw.contains(KEY2) && !raw.contains(KEY) && raw.contains("\"iv\""), "key stored without encryption");
 
+        checkExpiryHint(R.string.coach_key_expiry_anthropic);
         stage = "every credential-bearing model list carried only its own provider's key";
         List<FakeHttp.Exchange> lists;
         synchronized (http.opened) {
@@ -814,6 +818,13 @@ public final class CoachConnectionFlowTest extends Instrumentation {
             typeOnCreate = null;
             ((EditText) activity.getWindow().getDecorView().findViewWithTag("settings_key")).setText(typed);
         }
+    }
+
+    private void checkExpiryHint(int expected) throws Exception {
+        check(ui(() -> {
+            TextView hint = (TextView) tagged("settings_key_expiry");
+            return hint.getVisibility() == View.VISIBLE && context.getString(expected).contentEquals(hint.getText());
+        }), "expiry hint does not match saved connection");
     }
 
     private String keyText() {
@@ -926,6 +937,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         }
         click("settings_delete");
         awaitScreen(context.getString(R.string.coach_settings_deleted));
+        check(ui(() -> tagged("settings_key_expiry").getVisibility() == View.GONE), "deleted key expiry visible");
         close();
         String xml = new String(Files.readAllBytes(new File(dir, "coach_connection.xml").toPath()), "UTF-8");
         KeyStore keystore = KeyStore.getInstance("AndroidKeyStore");

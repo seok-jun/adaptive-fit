@@ -33,7 +33,7 @@ public final class CoachSettingsActivity extends Activity {
     private final List<CoachModels.Choice> models = new ArrayList<>();
     private final List<String> efforts = new ArrayList<>();
     private LinearLayout column;
-    private TextView status, listStatus, consentText, result;
+    private TextView status, keyExpiry, listStatus, consentText, result;
     private Spinner vendorPicker, modelPicker, effortPicker;
     private EditText key;
     private CheckBox consent;
@@ -67,6 +67,8 @@ public final class CoachSettingsActivity extends Activity {
         label(getString(R.string.coach_settings_title), true);
         status = label("", false);
         status.setTag("settings_status");
+        keyExpiry = label("", false);
+        keyExpiry.setTag("settings_key_expiry");
         label(getString(R.string.coach_settings_byok), false);
 
         label(getString(R.string.coach_settings_vendor), false);
@@ -275,6 +277,13 @@ public final class CoachSettingsActivity extends Activity {
 
     private void showStatus() {
         CoachSettings.Connection saved = CoachSettings.active(this);
+        keyExpiry.setVisibility(saved == null ? View.GONE : View.VISIBLE);
+        if (saved != null) {
+            keyExpiry.setText(switch (saved.vendor) {
+                case OPENAI -> R.string.coach_key_expiry_openai;
+                case ANTHROPIC -> R.string.coach_key_expiry_anthropic;
+            });
+        }
         status.setText(saved == null ? getString(R.string.coach_settings_none)
                 : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(saved))
                 : getString(R.string.coach_settings_revoked, CoachLink.label(saved)));
