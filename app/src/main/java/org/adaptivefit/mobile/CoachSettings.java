@@ -5,6 +5,10 @@ import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Xml;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -16,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -23,6 +28,8 @@ import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 
 /**
  * The single active AI connection, stored as one atomic snapshot in app-private, non-backed-up
@@ -96,6 +103,72 @@ final class CoachSettings {
             }
             return cached;
         }
+    }
+
+    enum CardStatus { DISCONNECTED, REVOKED, KEY_UNREADABLE, CONNECTED }
+
+    record CardConnection(CardStatus status, CoachModels.Vendor vendor, String model, String effort,
+                          List<String> efforts) {}
+
+    /** Local connection metadata for the dashboard. The key never leaves this class through this path. */
+    static CardConnection cardConnection(Context context) {
+        synchronized (LOCK) {
+            if (loaded && cached != null) return cardConnection(cached);
+            File directory = new File(context.getApplicationContext().getDataDir(), "shared_prefs");
+            try {
+                String stored = cardPreference(directory, PREFS, ACTIVE, true);
+                if (stored == null) return cardConnection(CardStatus.DISCONNECTED);
+
+                JSONObject json = new JSONObject(stored);
+                if (json.getInt("version") != 1) return cardConnection(CardStatus.KEY_UNREADABLE);
+                String generation = json.getString("generation");
+                boolean revoked = !json.getBoolean("consented") || blocked.contains(generation)
+                        || cardPreference(directory, TOMBSTONES, generation, false) != null;
+                Connection connection = loaded ? null : read(stored, ignored -> revoked);
+                if (connection != null) return cardConnection(connection);
+                // Consent can be withdrawn even when Keystore cannot open the saved key.
+                if (revoked) {
+                    CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
+                    return new CardConnection(CardStatus.REVOKED, vendor, json.getString("model"),
+                            null, Collections.emptyList());
+                }
+            } catch (IOException | XmlPullParserException | JSONException | IllegalArgumentException invalid) {
+                // Invalid metadata is shown as a connection that needs attention.
+            }
+            return cardConnection(CardStatus.KEY_UNREADABLE);
+        }
+    }
+
+    private static CardConnection cardConnection(Connection connection) {
+        return new CardConnection(connection.consented ? CardStatus.CONNECTED : CardStatus.REVOKED,
+                connection.vendor, connection.model, connection.effort, connection.efforts);
+    }
+
+    // SharedPreferences can create its directory or restore a .bak file on an initial read.
+    private static String cardPreference(File directory, String store, String name, boolean valueNeeded)
+            throws IOException, XmlPullParserException {
+        File file = new File(directory, store + ".xml.bak");
+        if (!file.isFile()) file = new File(directory, store + ".xml");
+        if (!file.isFile()) return null;
+        try (FileInputStream stream = new FileInputStream(file)) {
+            XmlPullParser xml = Xml.newPullParser();
+            xml.setInput(stream, null);
+            xml.nextTag();
+            xml.require(XmlPullParser.START_TAG, null, "map");
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.getEventType() == XmlPullParser.START_TAG && xml.getDepth() == 2
+                        && name.equals(xml.getAttributeValue(null, "name"))) {
+                    if (!valueNeeded) return name;
+                    xml.require(XmlPullParser.START_TAG, null, "string");
+                    return xml.nextText();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static CardConnection cardConnection(CardStatus status) {
+        return new CardConnection(status, null, null, null, Collections.emptyList());
     }
 
     /** The generation of a consented connection, or null when nothing may be sent. */
@@ -386,6 +459,10 @@ final class CoachSettings {
     }
 
     private static Connection read(Context context, String stored) {
+        return read(stored, generation -> revokedOnDisk(context, generation));
+    }
+
+    private static Connection read(String stored, Predicate<String> revoked) {
         if (stored == null) return null;
         try {
             JSONObject json = new JSONObject(stored);
@@ -398,7 +475,7 @@ final class CoachSettings {
             if (!CoachModels.selectable(efforts, effort)) return null;
             String generation = json.getString("generation");
             // A revoked generation stays revoked even if its consented snapshot is what the disk kept.
-            boolean consented = json.getBoolean("consented") && !revokedOnDisk(context, generation);
+            boolean consented = json.getBoolean("consented") && !revoked.test(generation);
             KeyStore store = KeyStore.getInstance(KEYSTORE);
             store.load(null);
             if (!store.containsAlias(ALIAS)) return null;

@@ -41,7 +41,10 @@ public final class DashboardActivity extends Activity {
                 day -> startActivity(FeedbackActivity.forDay(this, day)),
                 () -> startActivity(ExerciseRecordsActivity.intent(this)),
                 part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh,
-                () -> startActivity(new Intent(this, BodyDetailActivity.class)));
+                () -> startActivity(new Intent(this, BodyDetailActivity.class)),
+                () -> startActivity(new Intent(this, CoachSettingsActivity.class)),
+                coaching -> startActivity(ExerciseRecordsActivity.evidenceIntent(this, coaching.exercise(),
+                        coaching.date(), coaching.ids().stream().mapToLong(Long::longValue).toArray())));
         setContentView(home);
         Foundation.applySystemBars(getWindow(), home, true);
     }
@@ -95,6 +98,8 @@ public final class DashboardActivity extends Activity {
             } catch (RuntimeException failure) {
                 publish(loading, home::showBodyError);
             }
+            CoachCardData coach = CoachCardData.read(getApplicationContext(), dates.today(), dates.zone());
+            publish(loading, () -> home.showCoach(coach, dates.today()));
             DashboardAggregation.Snapshot snapshot;
             try {
                 snapshot = DashboardHomeWorkouts.read(getApplicationContext(), dates.range());

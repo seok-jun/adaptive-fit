@@ -563,6 +563,8 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         for (int i = 1; i < 4; i++) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " · ", false));
         visualOrder.add(new Stop(target.getString(R.string.records_open), true));
         visualOrder.add(new Stop(target.getString(R.string.body_title), true));
+        visualOrder.add(new Stop("AI 코치 OpenAI dashboard-fixture, 추론 수준 기본값, 연결됨, 아직 코칭 기록이 없어요", false));
+        visualOrder.add(new Stop(target.getString(R.string.coach_card_settings), true));
         DashboardHomeAccessibility.verify(getUiAutomation(), target, visualOrder, a11yOrderName());
     }
 
