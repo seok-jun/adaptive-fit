@@ -263,7 +263,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         refresh();
         awaitText(home, "coach_card_latest", "최근 코칭 " + ExerciseRecordsDates.format(today, today) + " · " + BENCH);
         awaitText(home, "coach_card_evidence", "근거 기록 1건");
-        verifyAccessibleSummary();
+        verifyAccessibleSummary(1);
         verifyCardLayout();
         capture(home, awaitView(home, R.id.home_coach_slot), "dashboard");
 
@@ -319,7 +319,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         refresh();
         awaitText(home, "coach_card_latest", "최근 코칭 " + ExerciseRecordsDates.format(today, today) + " · 유산소");
         awaitText(home, "coach_card_evidence", "근거 기록 3건");
-        verifyAccessibleSummary();
+        verifyAccessibleSummary(3);
 
         ExerciseRecordsActivity report = open(home, awaitTag(home, "coach_card_evidence"), ExerciseRecordsActivity.class);
         check(Arrays.equals(report.getIntent().getLongArrayExtra("citations"), new long[]{11, 22, 24}),
@@ -415,14 +415,15 @@ public final class CoachCardFlowTest extends Instrumentation {
         });
     }
 
-    private void verifyAccessibleSummary() throws Exception {
+    private void verifyAccessibleSummary(int expectedEvidenceCount) throws Exception {
         ui(() -> {
             View summary = tag(home, "coach_card_summary");
             AccessibilityNodeInfo node = summary.createAccessibilityNodeInfo();
             String content = String.valueOf(node.getContentDescription());
             check(node.isScreenReaderFocusable() && content.startsWith(
-                    "AI 코치 OpenAI gpt-6.2-sol, 추론 수준 medium, 연결됨, 최근 코칭 근거 3건, "),
-                    "wrong card spoken order or evidence count");
+                    "AI 코치 OpenAI gpt-6.2-sol, 추론 수준 medium, 연결됨, 최근 코칭 근거 "
+                            + expectedEvidenceCount + "건, "),
+                    "wrong card spoken order or evidence count (expected " + expectedEvidenceCount + ")");
             checkNoKeys(home.findViewById(R.id.home_coach_slot));
             return null;
         });
