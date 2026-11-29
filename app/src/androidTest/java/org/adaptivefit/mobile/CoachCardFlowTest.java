@@ -9,6 +9,7 @@ import android.content.res.Configuration;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,7 +18,9 @@ import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -112,16 +115,16 @@ public final class CoachCardFlowTest extends Instrumentation {
         home = (DashboardActivity) startActivitySync(new Intent(context, DashboardActivity.class)
                 .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        awaitDashboard(null, null);
         awaitText(home, "coach_card_status", "미연결");
         awaitText(home, "coach_card_settings", "AI 코칭 연결");
-        awaitView(home, R.id.home_exercise_reports_slot);
         check(before.equals(storage()), "dashboard created a data file");
 
         stage = "settings return and OpenAI";
         CoachSettingsActivity settings = open(home, awaitTag(home, "coach_card_settings"), CoachSettingsActivity.class);
         CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", "medium", OPENAI_LEVELS, false, OPENAI_KEY);
         Map<String, String> connectedFiles = storage();
-        close(settings);
+        returnToDashboard(settings);
         awaitText(home, "coach_card_provider", "OpenAI");
         awaitText(home, "coach_card_model", "gpt-6.2-sol");
         awaitText(home, "coach_card_effort", "추론 수준 medium");
@@ -132,7 +135,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         stage = "Anthropic default, supported levels, revoked and unreadable states";
         settings = open(home, awaitTag(home, "coach_card_settings"), CoachSettingsActivity.class);
         CoachSettings.save(context, CoachModels.Vendor.ANTHROPIC, CLAUDE, null, ANTHROPIC_LEVELS, true, ANTHROPIC_KEY);
-        close(settings);
+        returnToDashboard(settings);
         awaitText(home, "coach_card_provider", "Anthropic Claude");
         awaitText(home, "coach_card_model", CLAUDE);
         awaitText(home, "coach_card_effort", "추론 수준 기본값");
@@ -241,7 +244,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         check(ui(() -> text(tag(report, "records_report")).equals(BENCH)
                 && tag(report, "records_period_TWELVE").isSelected()
                 && taggedCount(report, "records_evidence_session") == 0), "weight clear changed period or exercise");
-        close(report);
+        returnToDashboard(report);
 
         stage = "ordinary weight entry";
         ExerciseRecordsActivity normal = open(home, awaitView(home, R.id.home_exercise_reports_slot), ExerciseRecordsActivity.class);
@@ -249,7 +252,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         awaitText(normal, "records_report", BENCH);
         check(ui(() -> tag(normal, "records_evidence_banner") == null
                 && taggedCount(normal, "records_evidence_session") == 0), "ordinary entry inherited weight evidence");
-        close(normal);
+        returnToDashboard(normal);
         check(before.equals(storage()), "read-only weight route changed storage");
     }
 
@@ -289,19 +292,20 @@ public final class CoachCardFlowTest extends Instrumentation {
         awaitTag(report, "records_cardio_chart");
         List<String> periods = ui(() -> taggedTexts(report, "records_cardio_period"));
         check(periods.size() == 2, "cited weeks missing");
-        verifyCardioHighlights(report, past);
-        capture(report, awaitTag(report, "records_cardio_evidence_bar"), "cardio");
+        List<View> highlights = verifyCardioHighlights(report, past);
+        capture(report, highlights.get(0), "cardio");
+        expose(highlights.get(1));
 
         stage = "cardio recreation and clear";
         ExerciseRecordsActivity resumed = recreate(report);
         awaitTag(resumed, "records_cardio_chart");
-        verifyCardioHighlights(resumed, past);
+        for (View bar : verifyCardioHighlights(resumed, past)) expose(bar);
         tap(awaitTag(resumed, "records_clear"));
         awaitMissing(resumed, "records_evidence_banner");
         check(ui(() -> taggedCount(resumed, "records_cardio_evidence_bar") == 0
                 && periods.equals(taggedTexts(resumed, "records_cardio_period"))
                 && tag(resumed, "records_cardio").isSelected()), "cardio clear changed category or periods");
-        close(resumed);
+        returnToDashboard(resumed);
         check(before.equals(storage()), "read-only cardio route changed storage");
 
         stage = "zero remaining references";
@@ -319,21 +323,22 @@ public final class CoachCardFlowTest extends Instrumentation {
         check(ui(() -> taggedCount(normal, "records_cardio_evidence_bar") == 0
                 && taggedCount(normal, "records_cardio_period") == 0
                 && tag(normal, "records_evidence_banner") == null), "ordinary entry inherited cardio evidence");
-        close(normal);
+        returnToDashboard(normal);
     }
 
-    private void verifyCardioHighlights(ExerciseRecordsActivity report, LocalDate past) throws Exception {
-        ui(() -> {
+    private List<View> verifyCardioHighlights(ExerciseRecordsActivity report, LocalDate past) throws Exception {
+        return ui(() -> {
             List<View> charts = tagged(report, "records_cardio_chart");
             check(charts.size() == 2, "wrong number of cited weeks");
-            check(taggedCount(report, "records_cardio_evidence_bar") == 2, "one highlight per cited date");
+            List<View> bars = tagged(report, "records_cardio_evidence_bar");
+            check(bars.size() == 2, "one highlight per cited date");
             String recent = ((TargetBarChart) charts.get(0)).summary().toString();
             String historical = ((TargetBarChart) charts.get(1)).summary().toString();
             check(recent.contains(ExerciseRecordsDates.format(today, today) + " · 근거 기록"), "current cited date missing");
             check(historical.contains(ExerciseRecordsDates.format(past, today) + " · 근거 기록"), "historical date missing");
             check(!historical.contains(ExerciseRecordsDates.format(past.plusDays(1), today) + " · 근거 기록"),
                     "uncited date highlighted");
-            return null;
+            return bars;
         });
     }
 
@@ -428,12 +433,24 @@ public final class CoachCardFlowTest extends Instrumentation {
     }
 
     private void refresh() throws Exception {
+        awaitDashboardReload(home::refresh);
+    }
+
+    private void awaitDashboardReload(Runnable reload) throws Exception {
         View previous = ui(() -> tag(home, "coach_card_summary"));
         View previousReports = ui(() -> home.findViewById(R.id.home_exercise_reports_slot));
-        runOnMainSync(home::refresh);
-        await(() -> tag(home, "coach_card_summary") != null && tag(home, "coach_card_summary") != previous
-                && home.findViewById(R.id.home_exercise_reports_slot) != null
-                && home.findViewById(R.id.home_exercise_reports_slot) != previousReports, "dashboard refresh");
+        runOnMainSync(reload);
+        awaitDashboard(previous, previousReports);
+    }
+
+    private void awaitDashboard(View previousSummary, View previousReports) throws Exception {
+        // The balance card is published last and replaces the reports button on each refresh.
+        await(() -> {
+            View summary = tag(home, "coach_card_summary");
+            View reports = home.findViewById(R.id.home_exercise_reports_slot);
+            return summary != null && summary != previousSummary && reports != null
+                    && reports != previousReports && layoutReady(reports);
+        }, "dashboard cards published and laid out");
     }
 
     private void awaitText(Activity page, String id, String expected) throws Exception {
@@ -490,7 +507,7 @@ public final class CoachCardFlowTest extends Instrumentation {
             tap(action);
             T opened = type.cast(waitForMonitorWithTimeout(monitor, 5000));
             check(opened != null, "did not open " + type.getSimpleName());
-            waitForIdleSync();
+            await(() -> opened.getWindow().getDecorView().hasWindowFocus(), "focused " + type.getSimpleName());
             return opened;
         } finally {
             removeMonitor(monitor);
@@ -520,19 +537,47 @@ public final class CoachCardFlowTest extends Instrumentation {
         }
     }
 
-    private void close(Activity page) {
-        runOnMainSync(page::finish);
-        waitForIdleSync();
+    private void returnToDashboard(Activity page) throws Exception {
+        awaitDashboardReload(page::finish);
     }
 
-    private void expose(View view) throws Exception {
-        await(() -> view.getWidth() > 0 && view.getHeight() > 0, "laid-out view");
-        runOnMainSync(() -> view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true));
+    private static boolean layoutReady(View view) {
+        return view.isAttachedToWindow() && view.hasWindowFocus() && view.isShown() && view.isLaidOut()
+                && view.getWidth() > 0 && view.getHeight() > 0
+                && !view.isLayoutRequested() && !view.getRootView().isLayoutRequested();
+    }
+
+    private Rect expose(View view) throws Exception {
+        CompletableFuture<Void> frame = new CompletableFuture<>();
         await(() -> {
-            Rect visible = new Rect();
-            return view.getGlobalVisibleRect(visible) && visible.height() == view.getHeight()
-                    && visible.width() == view.getWidth();
-        }, "view fully in window: " + view.getTag());
+            if (!layoutReady(view)) return false;
+            scrollIntoViewport(view);
+            View root = view.getRootView();
+            if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated()) {
+                root.getViewTreeObserver().registerFrameCommitCallback(() -> frame.complete(null));
+            } else {
+                root.postOnAnimation(() -> root.postOnAnimation(() -> frame.complete(null)));
+            }
+            root.invalidate();
+            return true;
+        }, "layout ready for " + view);
+        frame.get(10, TimeUnit.SECONDS);
+        return ui(() -> bounds(view));
+    }
+
+    private static void scrollIntoViewport(View view) {
+        int[] location = new int[2];
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView scroll)) continue;
+            // The rectangle request uses the full height, including the system-bar padding.
+            scroll.getLocationOnScreen(location);
+            int top = location[1] + scroll.getPaddingTop();
+            int bottom = location[1] + scroll.getHeight() - scroll.getPaddingBottom();
+            int lastVisibleTop = Math.max(top, bottom - view.getHeight());
+            view.getLocationOnScreen(location);
+            int targetTop = Math.max(top, Math.min(location[1], lastVisibleTop));
+            scroll.scrollBy(0, location[1] - targetTop);
+        }
     }
 
     private static Rect bounds(View view) {
@@ -545,8 +590,7 @@ public final class CoachCardFlowTest extends Instrumentation {
     }
 
     private void tap(View action) throws Exception {
-        expose(action);
-        Rect bounds = ui(() -> bounds(action));
+        Rect bounds = expose(action);
         long time = SystemClock.uptimeMillis();
         event(time, MotionEvent.ACTION_DOWN, bounds);
         event(time, MotionEvent.ACTION_UP, bounds);
@@ -565,16 +609,6 @@ public final class CoachCardFlowTest extends Instrumentation {
     private void capture(Activity page, View subject, String screen) throws Exception {
         expose(subject);
         View decor = page.getWindow().getDecorView();
-        CompletableFuture<Void> frame = new CompletableFuture<>();
-        runOnMainSync(() -> {
-            if (decor.isHardwareAccelerated()) {
-                decor.getViewTreeObserver().registerFrameCommitCallback(() -> frame.complete(null));
-                decor.invalidate();
-            } else {
-                decor.postOnAnimation(() -> decor.postOnAnimation(() -> frame.complete(null)));
-            }
-        });
-        frame.get(10, TimeUnit.SECONDS);
         Bitmap image = ui(() -> Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888));
         try {
             CompletableFuture<Integer> copied = new CompletableFuture<>();
