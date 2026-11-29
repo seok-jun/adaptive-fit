@@ -28,7 +28,8 @@
         <activity android:name=".DailyCoachActivity" android:exported="false" />
         <activity android:name=".CoachingActivity" android:exported="false" />
         <activity android:name=".CoachSettingsActivity" android:exported="false" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="false" />
+        <activity android:name=".DashboardActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

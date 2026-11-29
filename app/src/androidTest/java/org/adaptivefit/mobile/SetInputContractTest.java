@@ -2,7 +2,6 @@ package org.adaptivefit.mobile;
 
 import android.app.Activity;
 import android.app.Instrumentation;
-import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,9 +28,7 @@ public final class SetInputContractTest extends Instrumentation {
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
-            Intent intent = new Intent(getTargetContext(), MainActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity = startActivitySync(intent);
+            activity = DashboardHomeFlowTest.launchRecording(this);
             onUi(() -> {
                 input = new SetInputView(activity, new BigDecimal("100"), 8, new int[]{7, 8},
                         (kg, total, segment, result) -> {

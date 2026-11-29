@@ -21,6 +21,9 @@ import java.util.LinkedHashSet;
 public final class MainActivity extends Activity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
     private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
+    private static final String RECORDING_ENTRY = "recordingEntry";
+    private static final String ACTIVE_EXERCISE = "activeExercise";
+    private static final String CAMERA_PENDING = "cameraPending";
     private WorkoutStore store;
     private LinearLayout page;
     private String exercise;
@@ -39,11 +42,20 @@ public final class MainActivity extends Activity {
         @Override public void onReceive(Context context, Intent intent) { bindDefault(); }
     };
 
+    static Intent forRecording(Context context) {
+        return new Intent(context, MainActivity.class).putExtra(RECORDING_ENTRY, true);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = new WorkoutStore(this);
         defaultCoach = new DefaultCoach(this, store);
-        exercise = getPreferences(MODE_PRIVATE).getString("exercise", null);
+        if (state != null) {
+            exercise = state.getString(ACTIVE_EXERCISE);
+            awaitingCameraSelection = state.getBoolean(CAMERA_PENDING);
+        } else if (!getIntent().getBooleanExtra(RECORDING_ENTRY, false)) {
+            exercise = getPreferences(MODE_PRIVATE).getString("exercise", null);
+        }
         if (exercise == null) {
             choose();
         } else {
@@ -55,6 +67,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putString(ACTIVE_EXERCISE, exercise);
+        state.putBoolean(CAMERA_PENDING, awaitingCameraSelection);
         if (setInput != null) {
             Bundle draft = setInput.saveDraft();
             if (draft != null) {
@@ -316,7 +330,7 @@ public final class MainActivity extends Activity {
         action("feedback_new_cardio", R.string.feedback_new_cardio, () -> {
             try {
                 String key = store.newCardio();
-                startActivity(feedback("cardio").putExtra("key", key));
+                openCardio(key);
             } catch (RuntimeException failure) {
                 Toast.makeText(this, R.string.coaching_save_failed, Toast.LENGTH_LONG).show();
             }
@@ -329,7 +343,7 @@ public final class MainActivity extends Activity {
                 if (draft.moveToFirst() && draft.isNull(2)) {
                     String key = draft.getString(0);
                     action("feedback_resume_cardio", R.string.feedback_resume_cardio,
-                            () -> startActivity(feedback("cardio").putExtra("key", key)));
+                            () -> openCardio(key));
                 }
             }
             latestReceipt("weight", R.string.feedback_latest_weight);
@@ -346,6 +360,11 @@ public final class MainActivity extends Activity {
         long id = store.latestReceipt(kind);
         if (id != 0) action("feedback_latest_" + kind, title,
                 () -> startActivity(feedback("receipt").putExtra("id", id)));
+    }
+
+    private void openCardio(String key) {
+        startActivity(feedback("cardio").putExtra("key", key));
+        if (getIntent().getBooleanExtra(RECORDING_ENTRY, false)) finish();
     }
 
     private static int[] choices(int goal) {

@@ -219,7 +219,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "unconnected automatic coaching leaves set input usable";
         coaching.saveGoal(CoachingStore.GROWTH);
         provide(null);
-        main = (MainActivity) launch(MainActivity.class);
+        main = DashboardHomeFlowTest.launchRecording(this);
         page = main;
         choose(EXERCISE, false);
         check(ui(() -> tagged(8).isEnabled()), "set input blocked without provider");
@@ -440,7 +440,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         coaching.saveGoal(CoachingStore.GROWTH);
         // Exercise manual first setup on a screen that has no automatic provider yet.
         provide(null);
-        main = (MainActivity) launch(MainActivity.class);
+        main = DashboardHomeFlowTest.launchRecording(this);
         page = main;
         ui(() -> {
             View selector = findText(main.getWindow().getDecorView(), EXERCISE);

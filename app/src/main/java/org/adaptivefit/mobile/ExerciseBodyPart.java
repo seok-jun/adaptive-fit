@@ -8,7 +8,10 @@ import java.util.Map;
 public enum ExerciseBodyPart {
     LOWER(R.string.chart_lower_label, R.color.chart_lower, R.color.chart_on_lower),
     CHEST(R.string.chart_chest_label, R.color.chart_chest, R.color.chart_on_chest),
-    BACK(R.string.chart_back_label, R.color.chart_back, R.color.chart_on_back);
+    BACK(R.string.chart_back_label, R.color.chart_back, R.color.chart_on_back),
+    SHOULDER(R.string.chart_shoulder_label, R.color.chart_shoulder, R.color.chart_on_lower),
+    ARM(R.string.chart_arm_label, R.color.chart_arm, R.color.chart_on_chest),
+    CORE(R.string.chart_core_label, R.color.chart_core, R.color.chart_on_lower);
 
     public final int labelResource;
     public final int colorResource;

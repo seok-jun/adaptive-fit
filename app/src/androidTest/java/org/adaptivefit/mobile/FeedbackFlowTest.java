@@ -252,6 +252,11 @@ public final class FeedbackFlowTest extends Instrumentation {
 
     private FeedbackActivity launch(String mode, long id, String unit, String day) {
         closePage();
+        if ("period".equals(mode) && "DAY".equals(unit)) {
+            page = (FeedbackActivity) startActivitySync(FeedbackActivity.forDay(getTargetContext(), LocalDate.parse(day))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return page;
+        }
         Intent intent = new Intent(getTargetContext(), FeedbackActivity.class)
                 .putExtra("mode", mode).putExtra("id", id).putExtra("unit", unit).putExtra("day", day)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

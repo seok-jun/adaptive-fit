@@ -1,0 +1,504 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/** API 36 dashboard flow. Run on a freshly cleared sandbox with synthetic data only. */
+public final class DashboardHomeFlowTest extends Instrumentation {
+    private static final LocalDate MONDAY = LocalDate.of(2024, 6, 3);
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private final AtomicReference<ZonedDateTime> now = new AtomicReference<>(MONDAY.plusDays(2).atTime(12, 0).atZone(SEOUL));
+    private final AtomicInteger requests = new AtomicInteger();
+    private Context target;
+    private DashboardActivity dashboard;
+    private Activity child;
+    private String theme;
+    private boolean large;
+    private String leg;
+    private String chest;
+    private String back;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        theme = args.getString("theme", "light");
+        large = "large".equals(args.getString("font"));
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle report = new Bundle();
+        int status = Activity.RESULT_CANCELED;
+        Supplier<ZonedDateTime> clock = DashboardActivity.clock;
+        DashboardActivity.CardCheck cardCheck = DashboardActivity.cardCheck;
+        CoachHttp.Connector http = CoachHttp.connector;
+        try {
+            target = getTargetContext();
+            check("light".equals(theme) || "dark".equals(theme), "theme must be light or dark");
+            int mode = target.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            check((mode == Configuration.UI_MODE_NIGHT_YES) == "dark".equals(theme), "set device night mode first");
+            if (large) check(target.getResources().getConfiguration().fontScale >= 1.99f, "set font scale to 2 first");
+            String[] catalog = target.getResources().getStringArray(R.array.exercises);
+            leg = catalog[0];
+            chest = catalog[1];
+            back = catalog[2];
+            Path data = target.getDataDir().toPath();
+            check(Files.notExists(data.resolve("databases")) && Files.notExists(data.resolve("shared_prefs")),
+                    "requires a freshly cleared test app");
+            DashboardActivity.clock = now::get;
+            CoachHttp.connector = url -> {
+                requests.incrementAndGet();
+                return new FakeHttp.Exchange(url, exchange -> FakeHttp.Answer.status(503, "{}"), null);
+            };
+            verifyEmpty();
+            long session = seed();
+            verifyLegacy();
+            verifyDashboard();
+            verifyRecord(session);
+            report.putString("stream", "PASS empty and populated dashboard, canonical weekly aggregates, heatmap "
+                    + "navigation, dated feedback, legacy reads, clock refresh, isolated retry, accessibility, zero read-side writes "
+                    + "and provider requests, and record return\n"
+                    + "Screenshot: cache/dashboard-home/" + screenshotName() + "\n");
+            status = Activity.RESULT_OK;
+        } catch (Throwable failure) {
+            report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
+        } finally {
+            if (child != null) runOnMainSync(child::finish);
+            if (dashboard != null) runOnMainSync(dashboard::finish);
+            DashboardActivity.clock = clock;
+            DashboardActivity.cardCheck = cardCheck;
+            CoachHttp.connector = http;
+        }
+        finish(status, report);
+    }
+
+    private void verifyEmpty() throws Exception {
+        Map<String, String> before = storage();
+        dashboard = launch(this);
+        awaitLoaded();
+        ui(() -> {
+            check(hasText(dashboard.findViewById(R.id.home_volume), target.getString(R.string.home_volume_empty)),
+                    "empty state copy");
+            ViewGroup bars = dashboard.findViewById(R.id.home_volume_chart);
+            check(bars.getChildCount() == 7, "seven weekday labels");
+            for (int i = 0; i < 7; i++) {
+                ViewGroup cell = (ViewGroup) bars.getChildAt(i);
+                check(cell.getChildCount() == 2, "empty chart has no cardio value label");
+                check(samples(cell.getChildAt(0), R.color.chart_cell_edge) > 0, "empty plot baseline");
+                for (ExerciseBodyPart part : DashboardHomeData.PARTS) {
+                    check(samples(cell.getChildAt(0), part.colorResource) == 0, "empty plot has a category fill");
+                }
+            }
+            ViewGroup heat = heatWeeks();
+            check(heat.getChildCount() == 12, "twelve weeks");
+            View week = heat.getChildAt(0);
+            check(samples(week, R.color.chart_cell_edge) > 0, "empty cell outline");
+            for (int i = 1; i <= 4; i++) check(samples(week, DashboardHomeCharts.HEAT[i]) == 0, "empty heat fill");
+            check(text(R.id.home_goal).equals(target.getString(R.string.home_goal_unset)), "unset goal");
+            verifyA11y();
+            return null;
+        });
+        check(before.equals(storage()) && requests.get() == 0, "empty launch changed storage or sent a request");
+        runOnMainSync(dashboard::finish);
+        waitForIdleSync();
+        dashboard = null;
+    }
+
+    private long seed() throws Exception {
+        File dir = new File(target.getDataDir(), "databases");
+        check(dir.mkdir(), "create synthetic DB directory");
+        try (CoachingStore coaching = new CoachingStore(target); WorkoutStore workouts = new WorkoutStore(target)) {
+            coaching.saveGoal(CoachingStore.GROWTH);
+            for (String exercise : Arrays.asList(leg, chest, back)) {
+                workouts.configure(exercise, BigDecimal.valueOf(100), 8);
+            }
+            long session = 0;
+            SQLiteDatabase db = workouts.getWritableDatabase();
+            for (int week = 11; week >= 2; week--) {
+                session = record(workouts, leg, 50, 8, MONDAY.minusWeeks(week).atTime(12, 0).atZone(SEOUL));
+            }
+            record(workouts, back, 60, 10, MONDAY.minusWeeks(1).atTime(12, 0).atZone(SEOUL));
+            record(workouts, leg, 100, 8, MONDAY.atTime(12, 0).atZone(SEOUL));
+            record(workouts, chest, 50, 10, MONDAY.atTime(12, 0).atZone(SEOUL));
+            record(workouts, leg, 100, 8, ZonedDateTime.now().minusDays(1).withHour(12));
+            cardio(db, MONDAY.minusWeeks(1).plusDays(2), 20);
+            cardio(db, MONDAY.minusWeeks(1).plusDays(3), 70);
+            cardio(db, MONDAY.plusDays(1), 30);
+            CoachSettings.save(target, CoachModels.Vendor.OPENAI, "dashboard-fixture", null,
+                    Collections.emptyList(), false, "synthetic-dashboard-credential");
+            check(session == workouts.openWeight(), "seed uses one open session");
+            return session;
+        }
+    }
+
+    private static long record(WorkoutStore workouts, String exercise, int kg, int reps, ZonedDateTime when) {
+        workouts.record(exercise, BigDecimal.valueOf(kg), reps, 0);
+        workouts.getWritableDatabase().execSQL(
+                "UPDATE actual SET recorded_at=? WHERE id=(SELECT MAX(id) FROM actual)", new Object[]{when.toInstant().toEpochMilli()});
+        return workouts.openWeight();
+    }
+
+    private static void cardio(SQLiteDatabase db, LocalDate day, int minutes) {
+        db.execSQL("INSERT INTO workout_session(kind,request_key,ended_at,cardio_minutes) VALUES('cardio',?,?,?)",
+                new Object[]{"synthetic-" + day, day.atTime(12, 0).atZone(SEOUL).toInstant().toEpochMilli(), minutes});
+    }
+
+    private void verifyLegacy() throws Exception {
+        setWorkoutVersion(4);
+        try {
+            Map<String, String> before = storage();
+            dashboard = launch(this);
+            awaitLoaded();
+            check(ui(() -> text(R.id.home_volume_metric).contains(number(1300))
+                    && text(R.id.home_cardio_metric).contains("30")), "legacy workout totals");
+            check(before.equals(storage()) && requests.get() == 0, "legacy reads changed storage or sent a request");
+        } finally {
+            if (dashboard != null) {
+                runOnMainSync(dashboard::finish);
+                waitForIdleSync();
+                dashboard = null;
+            }
+            setWorkoutVersion(5);
+        }
+    }
+
+    private void setWorkoutVersion(int version) {
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(
+                new File(target.getDataDir(), "databases/workouts.db").getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.setVersion(version);
+        }
+    }
+
+    private void verifyDashboard() throws Exception {
+        Map<String, String> before = storage();
+        DashboardHomeData.Dates dates = new DashboardHomeData.Dates(now.get().toLocalDate(), now.get().getZone());
+        DashboardAggregation.Snapshot canonical = new DashboardRepository(target).read(dates.range());
+        check(canonical.days().get(MONDAY).exercises().get(leg).volume().intValueExact() == 800
+                && canonical.days().get(MONDAY).exercises().get(chest).volume().intValueExact() == 500
+                && canonical.days().get(MONDAY.plusDays(1)).cardioMinutes() == 30, "canonical per-day source");
+        dashboard = launch(this);
+        awaitLoaded();
+        ui(() -> {
+            check(text(R.id.home_goal).equals(target.getString(R.string.home_goal_value,
+                    target.getString(R.string.goal_growth))), "goal badge");
+            check(text(R.id.home_days_metric).equals("2/7"), "two workout days");
+            check(text(R.id.home_volume_metric).contains(number(1300)), "weekly volume");
+            check(text(R.id.home_cardio_metric).contains("30"), "weekly cardio minutes");
+            View volume = dashboard.findViewById(R.id.home_volume);
+            check(hasText(volume, target.getString(R.string.home_comparison, "0", "일")), "active day delta");
+            check(hasText(volume, target.getString(R.string.home_comparison, "+700", "kg×회")), "same-day volume delta");
+            check(hasText(volume, target.getString(R.string.home_comparison, "+10", "분")), "same-day cardio delta");
+            View monday = dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY);
+            View plot = ((ViewGroup) monday.getParent()).getChildAt(0);
+            check(samples(plot, R.color.chart_lower) > 0 && samples(plot, R.color.chart_chest) > 0,
+                    "stacked Monday colors");
+            check(plot.performClick(), "weekday bar click");
+            String details = text(R.id.home_selected_volume);
+            check(details.contains("하체 800") && details.contains("가슴 500") && details.contains("유산소 0분"),
+                    "selected Monday parts");
+            click(dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY.plusDays(1)));
+            check(text(R.id.home_selected_volume).contains("유산소 30분"), "selected Tuesday cardio");
+            check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0, "high heatmap activity");
+            check(rows().getChildAt(2).getTag().equals(MONDAY.plusDays(2)), "default current week");
+            check(!dashboard.findViewById(R.id.home_next_week).isEnabled(), "next week at upper bound");
+            String balance = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
+            check(findDescription(dashboard.findViewById(R.id.home_balance), balance), "current shares");
+            check(findDescription(dashboard.findViewById(R.id.home_balance), "5/27 월 · 등 100%"), "previous shares");
+            verifyA11y();
+            saveScreenshot();
+            return null;
+        });
+        check(before.equals(storage()) && requests.get() == 0, "populated launch changed storage or sent a request");
+
+        ui(() -> {
+            click(heatWeeks().findViewWithTag(MONDAY.minusWeeks(2)));
+            check(rows().getChildAt(0).getTag().equals(MONDAY.minusWeeks(2)), "heat column selected");
+            click(dashboard.findViewById(R.id.home_next_week));
+            check(rows().getChildAt(0).getTag().equals(MONDAY.minusWeeks(1)), "next week rows");
+            click(dashboard.findViewById(R.id.home_previous_week));
+            check(rows().getChildAt(0).getTag().equals(MONDAY.minusWeeks(2)), "previous week rows");
+            return null;
+        });
+        LocalDate date = MONDAY.minusWeeks(2);
+        child = open(this, FeedbackActivity.class, () -> click(rows().findViewWithTag(date)));
+        check(ui(() -> hasText(child.getWindow().getDecorView(), target.getString(R.string.record_date, date))),
+                "feedback opens selected day");
+        check("DAY".equals(child.getIntent().getStringExtra("unit")), "DAY period extra");
+        before = storage();
+        View old = ui(this::rows);
+        runOnMainSync(child::finish);
+        child = null;
+        await(() -> rows() != old && rows() != null, "refreshed rows after feedback");
+        check(before.equals(storage()) && requests.get() == 0, "dashboard resume caused write or request");
+
+        DashboardActivity.cardCheck = card -> {
+            if (card == R.id.home_balance) throw new IllegalStateException("synthetic balance error");
+        };
+        runOnMainSync(dashboard::refresh);
+        await(() -> hasText(dashboard.findViewById(R.id.home_balance), target.getString(R.string.home_card_error)),
+                "balance failure");
+        ui(() -> {
+            check(dashboard.findViewById(R.id.home_volume_chart) != null, "volume survives balance failure");
+            click(dashboard.findViewById(R.id.home_next_week));
+            check(dashboard.findViewById(R.id.home_record).isEnabled(), "record survives balance failure");
+            return null;
+        });
+        DashboardActivity.cardCheck = card -> {};
+        ui(() -> {
+            click(findText(dashboard.findViewById(R.id.home_balance), target.getString(R.string.home_retry)));
+            return null;
+        });
+        awaitLoaded();
+
+        ui(() -> {
+            click(heatWeeks().findViewWithTag(MONDAY));
+            return null;
+        });
+        now.set(MONDAY.plusWeeks(1).atStartOfDay(SEOUL).plusSeconds(1));
+        runOnMainSync(dashboard::refresh);
+        await(() -> rows() != null && rows().getChildAt(0).getTag().equals(MONDAY.plusWeeks(1)), "midnight next week");
+        now.set(now.get().withZoneSameInstant(ZoneOffset.UTC));
+        runOnMainSync(dashboard::refresh);
+        await(() -> rows() != null && rows().getChildAt(0).getTag().equals(MONDAY), "time zone previous week");
+    }
+
+    private void verifyRecord(long session) throws Exception {
+        now.set(ZonedDateTime.now());
+        child = openRecord(this, dashboard);
+        check(requests.get() == 0, "opening chooser sent a request");
+        ui(() -> {
+            click(findText(child.getWindow().getDecorView(), leg));
+            return null;
+        });
+        long limit = SystemClock.uptimeMillis() + 7000;
+        while (requests.get() == 0 && SystemClock.uptimeMillis() < limit) SystemClock.sleep(40);
+        check(requests.get() == 1, "input triggers exactly one automatic request");
+        ui(() -> {
+            click(child.getWindow().getDecorView().findViewWithTag(8));
+            return null;
+        });
+        try (WorkoutStore workouts = new WorkoutStore(target)) {
+            check(workouts.openWeight() == session, "recording changed open weight session");
+        }
+        View old = ui(this::rows);
+        runOnMainSync(child::finish);
+        child = null;
+        await(() -> rows() != null && rows() != old && text(R.id.home_selected_volume).contains("하체 800"),
+                "today updates after saving and returning");
+        check(requests.get() == 1, "dashboard return sent a provider request");
+    }
+
+    private static DashboardActivity launch(Instrumentation test) {
+        return (DashboardActivity) test.startActivitySync(new Intent(test.getTargetContext(), DashboardActivity.class)
+                .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static MainActivity launchRecording(Instrumentation test) {
+        DashboardActivity home = launch(test);
+        try {
+            return openRecord(test, home);
+        } finally {
+            test.runOnMainSync(home::finish);
+        }
+    }
+
+    private static MainActivity openRecord(Instrumentation test, DashboardActivity home) {
+        return open(test, MainActivity.class, () -> click(home.findViewById(R.id.home_record)));
+    }
+
+    private static <T extends Activity> T open(Instrumentation test, Class<T> type, Runnable action) {
+        ActivityMonitor monitor = test.addMonitor(type.getName(), null, false);
+        try {
+            test.runOnMainSync(action);
+            T activity = type.cast(test.waitForMonitorWithTimeout(monitor, 5000));
+            check(activity != null, "did not open " + type.getSimpleName());
+            test.waitForIdleSync();
+            return activity;
+        } finally {
+            test.removeMonitor(monitor);
+        }
+    }
+
+    private void verifyA11y() {
+        int touch = Foundation.size(dashboard, R.dimen.touch);
+        View record = dashboard.findViewById(R.id.home_record);
+        check(record.isAttachedToWindow() && record.getHeight() >= touch, "record button 48dp");
+        for (int id : new int[]{R.id.home_previous_week, R.id.home_next_week}) {
+            check(dashboard.findViewById(id).getHeight() >= touch, "week nav button 48dp");
+        }
+        View week = heatWeeks().getChildAt(11);
+        AccessibilityNodeInfo node = week.createAccessibilityNodeInfo();
+        check(node.getContentDescription() != null && node.isClickable() && week.getWidth() >= touch,
+                "attached heat week node is named, clickable and 48dp");
+        View row = rows().getChildAt(0);
+        node = row.createAccessibilityNodeInfo();
+        check(node.getContentDescription() != null && node.isClickable() && row.getHeight() >= touch,
+                "attached date row is named, clickable and 48dp");
+        View volume = dashboard.findViewById(R.id.home_volume);
+        View consistency = dashboard.findViewById(R.id.home_consistency);
+        View balance = dashboard.findViewById(R.id.home_balance);
+        check(record.getBottom() <= volume.getTop() && volume.getBottom() <= consistency.getTop()
+                && consistency.getBottom() <= balance.getTop(), "layout follows dashboard reading order");
+        for (int id : new int[]{R.id.home_days_metric, R.id.home_volume_metric, R.id.home_cardio_metric}) {
+            TextView label = dashboard.findViewById(id);
+            check(label.getLayout().getEllipsisCount(label.getLineCount() - 1) == 0
+                    && label.getHeight() >= label.getLayout().getHeight(), "metric label fits on screen");
+        }
+    }
+
+    private String screenshotName() { return "dashboard-" + theme + (large ? "-200" : "") + ".png"; }
+
+    private void saveScreenshot() throws IOException {
+        ViewGroup scroll = (ViewGroup) dashboard.findViewById(android.R.id.content);
+        View page = ((ViewGroup) scroll.getChildAt(0)).getChildAt(0);
+        Bitmap capture = Bitmap.createBitmap(page.getWidth(), page.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(capture);
+            canvas.drawColor(dashboard.getColor(R.color.canvas));
+            page.draw(canvas);
+            File folder = new File(target.getCacheDir(), "dashboard-home");
+            check(folder.isDirectory() || folder.mkdir(), "screenshot directory");
+            try (FileOutputStream file = new FileOutputStream(new File(folder, screenshotName()))) {
+                check(capture.compress(Bitmap.CompressFormat.PNG, 100, file), "save dashboard screenshot");
+            }
+        } finally {
+            capture.recycle();
+        }
+    }
+
+    private int samples(View view, int color) {
+        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            view.draw(new Canvas(bitmap));
+            int count = 0, expected = dashboard.getColor(color);
+            for (int y = 0; y < bitmap.getHeight(); y++) {
+                for (int x = 0; x < bitmap.getWidth(); x++) if (bitmap.getPixel(x, y) == expected) count++;
+            }
+            return count;
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private Map<String, String> storage() throws Exception {
+        Map<String, String> values = new TreeMap<>();
+        Path data = target.getDataDir().toPath();
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        for (String name : Arrays.asList("databases", "shared_prefs", "no_backup")) {
+            Path dir = data.resolve(name);
+            if (Files.notExists(dir)) continue;
+            try (Stream<Path> paths = Files.walk(dir)) {
+                for (Path path : paths.toArray(Path[]::new)) {
+                    String fingerprint = Files.isDirectory(path) ? "dir"
+                            : Arrays.toString(sha.digest(Files.readAllBytes(path)));
+                    values.put(data.relativize(path).toString(), fingerprint);
+                }
+            }
+        }
+        return values;
+    }
+
+    private void awaitLoaded() throws Exception {
+        await(() -> dashboard.findViewById(R.id.home_exercise_reports_slot) != null
+                && rows() != null && rows().getChildCount() == 7 && rows().getHeight() > 0
+                && dashboard.findViewById(R.id.home_volume_chart).getHeight() > 0,
+                "all cards loaded");
+    }
+
+    private void await(BooleanSupplier condition, String message) throws Exception {
+        long limit = SystemClock.uptimeMillis() + 8000;
+        do {
+            waitForIdleSync();
+            if (ui(condition::getAsBoolean)) return;
+            SystemClock.sleep(30);
+        } while (SystemClock.uptimeMillis() < limit);
+        throw new AssertionError(message);
+    }
+
+    private <T> T ui(Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        runOnMainSync(task);
+        return task.get(10, TimeUnit.SECONDS);
+    }
+
+    private ViewGroup heatWeeks() {
+        return (ViewGroup) ((ViewGroup) dashboard.findViewById(R.id.home_heatmap)).getChildAt(0);
+    }
+
+    private ViewGroup rows() { return dashboard.findViewById(R.id.home_date_rows); }
+
+    private String text(int id) { return ((TextView) dashboard.findViewById(id)).getText().toString(); }
+
+    private String number(long number) {
+        return NumberFormat.getNumberInstance(target.getResources().getConfiguration().getLocales().get(0)).format(number);
+    }
+
+    private static boolean findDescription(View view, String description) {
+        if (description.contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) return true;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (findDescription(group.getChildAt(i), description)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static View findText(View view, String text) {
+        if (view instanceof TextView label && text.contentEquals(label.getText())) return view;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findText(group.getChildAt(i), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasText(View view, String text) { return findText(view, text) != null; }
+
+    private static void click(View view) {
+        check(view != null && view.isEnabled() && view.performClick(), "required action unavailable");
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}
