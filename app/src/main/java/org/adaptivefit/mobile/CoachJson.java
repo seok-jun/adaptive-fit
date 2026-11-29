@@ -21,8 +21,8 @@ final class CoachJson {
             "{\"requestId\": 입력 requestId 그대로, \"feedback\": 한국어 코칭 문장,"
                     + " \"refs\": 답변 근거로 쓴 evidence ref 문자열 배열(1개 이상, 입력에 있는 값만),"
                     + " \"proposal\": null 또는 오늘 목표}",
-            "kind가 weight이면 proposal은 {\"kg\": 0 이상 숫자(소수 둘째 자리까지), \"reps\": 1~100 정수, \"sets\": 1~20 정수}.",
-            "kind가 cardio이면 proposal은 {\"minutes\": 1~600 정수}. 다른 단위나 키를 섞지 마세요.");
+            "kind가 weight이면 proposal은 {\"kg\": 0 이상 숫자, \"reps\": 1~100 정수, \"sets\": 1 이상 정수}.",
+            "kind가 cardio이면 proposal은 {\"minutes\": 1 이상 정수}. 다른 단위나 키를 섞지 마세요.");
     private static final List<String> KEYS = Arrays.asList("requestId", "feedback", "refs", "proposal");
     private static final int MAX_FEEDBACK = 4000;
 
@@ -93,26 +93,31 @@ final class CoachJson {
         if (!(value instanceof JSONObject json)) throw invalid();
         List<String> keys = new ArrayList<>();
         for (Iterator<String> names = json.keys(); names.hasNext(); ) keys.add(names.next());
+        // DailyCoach.Target.valid owns the ranges; parsing only refuses values the app cannot represent.
+        DailyCoach.Target target;
         if (cardio) {
             if (!keys.equals(Collections.singletonList("minutes"))) throw invalid();
-            return new DailyCoach.Target(null, 0, 0, integer(json.opt("minutes"), 1, 600));
+            target = new DailyCoach.Target(null, 0, 0, integer(json.opt("minutes")));
+        } else {
+            if (keys.size() != 3 || !keys.containsAll(Arrays.asList("kg", "reps", "sets"))) throw invalid();
+            Object kg = json.opt("kg");
+            // org.json yields Integer, Long or Double, so the digits of a weight stay bounded by a double.
+            if (!(kg instanceof Integer || kg instanceof Long || kg instanceof Double real && Double.isFinite(real))) {
+                throw invalid();
+            }
+            BigDecimal weight = new BigDecimal(kg.toString()).stripTrailingZeros();
+            if (weight.scale() < 0) weight = weight.setScale(0);
+            target = new DailyCoach.Target(weight, integer(json.opt("reps")), integer(json.opt("sets")), 0);
         }
-        if (keys.size() != 3 || !keys.containsAll(Arrays.asList("kg", "reps", "sets"))) throw invalid();
-        Object kg = json.opt("kg");
-        if (!(kg instanceof Number) || kg instanceof Float || kg instanceof Double && !Double.isFinite((Double) kg)) {
-            throw invalid();
-        }
-        BigDecimal weight = new BigDecimal(kg.toString()).stripTrailingZeros();
-        if (weight.signum() < 0 || weight.compareTo(new BigDecimal("1000")) > 0 || weight.scale() > 2) throw invalid();
-        if (weight.scale() < 0) weight = weight.setScale(0);
-        return new DailyCoach.Target(weight, integer(json.opt("reps"), 1, 100), integer(json.opt("sets"), 1, 20), 0);
+        if (!target.valid(cardio)) throw invalid();
+        return target;
     }
 
-    private static int integer(Object value, int min, int max) throws DailyCoach.Failure {
+    private static int integer(Object value) throws DailyCoach.Failure {
         // org.json keeps 8 as Integer/Long and 8.0 as Double, so a decimal count is rejected here.
         if (!(value instanceof Integer || value instanceof Long)) throw invalid();
         long number = ((Number) value).longValue();
-        if (number < min || number > max) throw invalid();
+        if (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE) throw invalid();
         return (int) number;
     }
 

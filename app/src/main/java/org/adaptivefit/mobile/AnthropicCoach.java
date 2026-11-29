@@ -69,6 +69,10 @@ final class AnthropicCoach implements DailyCoach.Provider {
     }
 
     private static CoachModels.Choice choice(JSONObject item, String id) {
+        // Lifecycle is optional, as a status string or an object with a status. Only retired is dropped.
+        Object lifecycle = item.opt("lifecycle");
+        if (lifecycle instanceof JSONObject fields) lifecycle = fields.opt("status");
+        if (lifecycle instanceof String status && CoachModels.retired(status)) return null;
         JSONObject capabilities = item.optJSONObject("capabilities");
         Map<String, Boolean> levels = new LinkedHashMap<>();
         boolean effort = false, adaptive = false;

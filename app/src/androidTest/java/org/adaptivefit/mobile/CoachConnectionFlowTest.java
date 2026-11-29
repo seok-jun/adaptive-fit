@@ -38,6 +38,7 @@ import org.json.JSONObject;
  */
 public final class CoachConnectionFlowTest extends Instrumentation {
     private static final String BENCH = "벤치 프레스", SQUAT = "스쿼트", LEG = "레그 프레스", PULL = "랫 풀다운";
+    private static final String CURL = "덤벨 컬";
     private static final String KEY = "synthetic-openai-key-0000", KEY2 = "synthetic-claude-key-1111";
     private static final List<String> SIXTH = Arrays.asList("low", "medium", "high", "xhigh", "max");
     private static final List<String> OPUS = Arrays.asList("low", "medium", "high", "max");
@@ -83,10 +84,12 @@ public final class CoachConnectionFlowTest extends Instrumentation {
                 checkConsentGating();
                 checkAutomaticOpenAi();
                 checkDailyCapAfterFailure();
+                checkAutomaticBeyondFormerCeilings();
                 checkDeliveryWithoutObservers();
                 checkRevokeBeforeCompletion();
                 checkGoalChangeBeforeCompletion();
                 checkUnsentAfterRevoke();
+                checkHandoffFences();
                 checkManualFences();
                 checkSettingsScreen();
                 checkUnreadableSettings();
@@ -122,7 +125,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
     private void seed() {
         stage = "synthetic history: yesterday cardio goal 30 minutes, actual 20 minutes";
         long before = yesterday.atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli();
-        for (String name : new String[]{BENCH, SQUAT, LEG, PULL}) {
+        for (String name : new String[]{BENCH, SQUAT, LEG, PULL, CURL}) {
             workouts.configure(name, new BigDecimal("40"), 8);
             workouts.getWritableDatabase().execSQL("INSERT INTO actual(exercise,weight,reps,partial,recorded_at)"
                     + " VALUES(?, '40', 8, 0, ?)", new Object[]{name, before});
@@ -146,6 +149,11 @@ public final class CoachConnectionFlowTest extends Instrumentation {
 
     /** A provider reply in the vendor's own envelope that cites yesterday's total of the requested kind. */
     private FakeHttp.Answer answer(FakeHttp.Exchange exchange) throws IOException {
+        return answer(exchange, "{\"kg\":42.5,\"reps\":8,\"sets\":3}", "{\"minutes\":15}");
+    }
+
+    /** The same reply with the given weight or cardio proposal as JSON text. */
+    private FakeHttp.Answer answer(FakeHttp.Exchange exchange, String weight, String minutes) throws IOException {
         try {
             JSONObject input = input(exchange);
             boolean cardio = "cardio".equals(input.getString("kind"));
@@ -153,8 +161,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
             String ref = DailyGoals.totalRef(exercise, LocalDate.parse(input.getString("date")).minusDays(1));
             JSONObject reply = new JSONObject().put("requestId", input.getString("requestId")).put("feedback", FEEDBACK)
                     .put("refs", new JSONArray().put(ref))
-                    .put("proposal", cardio ? new JSONObject().put("minutes", 15)
-                            : new JSONObject().put("kg", 42.5).put("reps", 8).put("sets", 3));
+                    .put("proposal", new JSONObject(cardio ? minutes : weight));
             String text = reply.toString();
             if (CoachHttp.OPENAI.equals(exchange.getURL().getHost())) {
                 return FakeHttp.Answer.ok(new JSONObject().put("status", "completed").put("output", new JSONArray()
@@ -305,6 +312,19 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         close();
     }
 
+    private void checkAutomaticBeyondFormerCeilings() throws Exception {
+        stage = "automatic proposal valid for a daily goal is saved without app-invented weight or set ceilings";
+        int before = http.opened.size();
+        http.script(exchange -> answer(exchange, "{\"kg\":1200.125,\"reps\":100,\"sets\":25}", "{\"minutes\":700}"));
+        Watch screen = bind(CURL);
+        DefaultCoach.State state = await(screen, DefaultCoach.Status.READY);
+        DailyCoach.Target target = goals.target(CURL, today);
+        check(target != null && target.kg().compareTo(new BigDecimal("1200.125")) == 0 && target.reps() == 100
+                && target.sets() == 25 && state.target().equals(target), "valid proposal rejected or changed " + target);
+        check(http.opened.size() == before + 1, "one automatic call");
+        unbind(screen);
+    }
+
     private void checkDeliveryWithoutObservers() throws Exception {
         stage = "reply saved once after every screen left, then reused on re-entry (Claude)";
         connectClaude();
@@ -388,6 +408,91 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         worker.start();
         worker.join(5000);
         check(kind.get() == DailyCoach.Failure.Kind.CHANGED && http.opened.size() == before, "revoked link sent");
+        connectOpenAi();
+    }
+
+    /** One CoachLink.send on its own worker, like the screens. The outcome is the response or the throwable. */
+    private Thread sending(CoachLink.Link link, AtomicReference<Object> outcome) {
+        DailyCoach.Request request = goals.request(BENCH, "질문", CoachingStore.GROWTH, today, zone);
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.set(CoachLink.send(context, link, request));
+            } catch (Throwable failure) {
+                outcome.set(failure);
+            }
+        }, "handoff-check");
+        worker.start();
+        return worker;
+    }
+
+    private static DailyCoach.Failure.Kind kindOf(Object outcome) {
+        return outcome instanceof Throwable failure ? DailyCoach.Failure.of(failure) : null;
+    }
+
+    /** Revokes from this thread and fails if the revoke had to wait for the worker's exchange. */
+    private void revokePromptly() throws Exception {
+        long start = SystemClock.elapsedRealtime();
+        CoachSettings.revoke(context);
+        check(SystemClock.elapsedRealtime() - start < 2000, "revoke waited on the network call");
+    }
+
+    private void checkHandoffFences() throws Exception {
+        stage = "consent revoked after the provider was chosen and before transmission: no body is written";
+        connectOpenAi();
+        CoachLink.Link link = CoachLink.connect(context);
+        check(link != null, "link");
+        int before = http.opened.size();
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        http.script(this::answer);
+        http.hold(new FakeHttp.Hold(entered, release));
+        Thread worker;
+        try {
+            worker = sending(link, outcome);
+            entered(entered);
+            revokePromptly();
+        } finally {
+            http.hold(null);
+            release.countDown();
+        }
+        worker.join(5000);
+        FakeHttp.Exchange held = http.last();
+        check(!worker.isAlive() && http.opened.size() == before + 1, "held exchange did not finish");
+        check(held.sent.size() == 0 && !held.getDoOutput() && held.disconnected, "revoked call wrote a body " + held.redacted());
+        check(kindOf(outcome.get()) == DailyCoach.Failure.Kind.CHANGED, "handoff outcome " + outcome.get());
+
+        stage = "consent revoked while an admitted call waits: the outdated exchange is closed";
+        connectOpenAi();
+        CoachLink.Link waiting = CoachLink.connect(context);
+        CountDownLatch replying = new CountDownLatch(1), never = new CountDownLatch(1);
+        outcome.set(null);
+        http.script(FakeHttp.held(replying, never, this::answer));
+        try {
+            worker = sending(waiting, outcome);
+            entered(replying);
+            FakeHttp.Exchange inFlight = http.last();
+            check(inFlight.sent.size() > 0 && !inFlight.disconnected, "admitted call");
+            revokePromptly();
+            check(inFlight.disconnected, "revoke left the outdated exchange open");
+            worker.join(5000);
+            check(!worker.isAlive() && kindOf(outcome.get()) == DailyCoach.Failure.Kind.CHANGED,
+                    "cancelled call outcome " + outcome.get());
+        } finally {
+            never.countDown();
+        }
+
+        stage = "consent revoked as the reply arrives: the reply is not returned";
+        connectOpenAi();
+        CoachLink.Link late = CoachLink.connect(context);
+        outcome.set(null);
+        http.script(exchange -> {
+            CoachSettings.revoke(context);
+            return answer(exchange);
+        });
+        worker = sending(late, outcome);
+        worker.join(5000);
+        check(kindOf(outcome.get()) == DailyCoach.Failure.Kind.CHANGED, "reply after revoke " + outcome.get());
+        http.script(exchange -> FakeHttp.Answer.fail(new IOException("unexpected request")));
         connectOpenAi();
     }
 

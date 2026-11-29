@@ -246,9 +246,29 @@ public final class CoachProviderTest extends Instrumentation {
         install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
                 "{\"minutes\":20}"), "end_turn")));
         check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "cardio unit on weight");
+        // DailyCoach.Target.valid is the contract: no weight, precision, set or minute ceiling of the app's own.
         install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
-                "{\"kg\":40.125,\"reps\":8,\"sets\":3}"), "end_turn")));
-        check(failure(coach, weight()) == DailyCoach.Failure.Kind.INVALID, "weight precision");
+                "{\"kg\":1200.125,\"reps\":100,\"sets\":25}"), "end_turn")));
+        DailyCoach.Target heavy = coach.answer(weight()).proposal();
+        check(heavy.kg().compareTo(new BigDecimal("1200.125")) == 0 && heavy.reps() == 100 && heavy.sets() == 25,
+                "valid weight proposal rejected " + heavy);
+        install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-cardio-1", "[\"" + CARDIO_REF + "\"]",
+                "{\"minutes\":700}"), "end_turn")));
+        check(coach.answer(cardio()).proposal().minutes() == 700, "valid cardio proposal rejected");
+        Object[][] unrepresentable = {
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":101,\"sets\":3}", "reps above the goal contract"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8,\"sets\":0}", "zero sets"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":1e400,\"reps\":8,\"sets\":3}", "infinite weight"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8,\"sets\":3000000000}", "sets beyond int"},
+                {"req-cardio-1", CARDIO_REF, "{\"minutes\":3000000000}", "minutes beyond int"},
+                {"req-cardio-1", CARDIO_REF, "{\"minutes\":0}", "zero minutes"},
+        };
+        for (Object[] item : unrepresentable) {
+            install(exchange -> FakeHttp.Answer.ok(anthropic(reply((String) item[0], "[\"" + item[1] + "\"]",
+                    (String) item[2]), "end_turn")));
+            check(failure(coach, "req-cardio-1".equals(item[0]) ? cardio() : weight())
+                    == DailyCoach.Failure.Kind.INVALID, "accepted " + item[3]);
+        }
     }
 
     private void checkTransportFailures() throws Exception {
@@ -296,6 +316,19 @@ public final class CoachProviderTest extends Instrumentation {
             data.put(new JSONObject().put("id", ids[i]).put("object", "model").put("created", 1000 + i)
                     .put("owned_by", "system"));
         }
+        // Named 5.6 models and snapshots are offered; a passed optional shutdown_date removes a model,
+        // a future one keeps it callable. Modality variants of known families stay excluded.
+        long past = 1_600_000_000L, future = 4_102_444_800L;
+        data.put(new JSONObject().put("id", "gpt-5.6-sol").put("object", "model").put("created", 2000))
+                .put(new JSONObject().put("id", "gpt-5.6-sol-2026-09-01").put("object", "model").put("created", 2001))
+                .put(new JSONObject().put("id", "gpt-5.4-nano").put("object", "model").put("created", 2002))
+                .put(new JSONObject().put("id", "gpt-6-luna").put("object", "model").put("created", 2003)
+                        .put("shutdown_date", past))
+                .put(new JSONObject().put("id", "gpt-5.2").put("object", "model").put("created", 2004)
+                        .put("shutdown_date", "2020-01-01"))
+                .put(new JSONObject().put("id", "gpt-5.5").put("object", "model").put("created", 2005)
+                        .put("shutdown_date", future))
+                .put(new JSONObject().put("id", "gpt-5.6-sol-realtime").put("object", "model").put("created", 2006));
         install(exchange -> FakeHttp.Answer.ok(new JSONObject().put("object", "list").put("data", data).toString()));
         List<CoachModels.Choice> openAi = OpenAiCoach.models(KEY);
         FakeHttp.Exchange list = http.last();
@@ -304,10 +337,18 @@ public final class CoachProviderTest extends Instrumentation {
         check(list.headers.keySet().equals(new HashSet<>(Arrays.asList("Authorization", "Accept"))),
                 "list must send authentication only " + list.redacted());
         List<String> offered = new ArrayList<>();
-        for (CoachModels.Choice choice : openAi) offered.add(choice.id());
-        check(offered.equals(Arrays.asList("gpt-5-mini", "gpt-6.3-sol", "gpt-6.2-astra", "gpt-6.2-sol")),
-                "OpenAI offered " + offered);
-        check(openAi.get(3).efforts().contains("max") && openAi.get(1).efforts().isEmpty(), "OpenAI efforts");
+        java.util.Map<String, List<String>> efforts = new java.util.HashMap<>();
+        for (CoachModels.Choice choice : openAi) {
+            offered.add(choice.id());
+            efforts.put(choice.id(), choice.efforts());
+        }
+        check(offered.equals(Arrays.asList("gpt-5.5", "gpt-5.4-nano", "gpt-5.6-sol-2026-09-01", "gpt-5.6-sol",
+                "gpt-5-mini", "gpt-6.3-sol", "gpt-6.2-astra", "gpt-6.2-sol")), "OpenAI offered " + offered);
+        List<String> full = Arrays.asList("none", "low", "medium", "high", "xhigh", "max");
+        check(efforts.get("gpt-6.2-sol").contains("max") && efforts.get("gpt-6.3-sol").isEmpty()
+                && efforts.get("gpt-5.6-sol").equals(full) && efforts.get("gpt-5.6-sol-2026-09-01").equals(full)
+                && efforts.get("gpt-5.4-nano").equals(full.subList(0, 5)) && efforts.get("gpt-5.5").equals(full.subList(0, 5)),
+                "OpenAI efforts " + efforts);
 
         AtomicReference<String> secondUrl = new AtomicReference<>();
         install(exchange -> {
@@ -333,14 +374,28 @@ public final class CoachProviderTest extends Instrumentation {
             secondUrl.set(url);
             return FakeHttp.Answer.ok(new JSONObject().put("data", new JSONArray()
                     .put(new JSONObject().put("type", "model").put("id", "claude-haiku-5-5")
-                            .put("display_name", "Claude Haiku 5.5")))
-                    .put("has_more", false).put("last_id", "claude-haiku-5-5").toString());
+                            .put("display_name", "Claude Haiku 5.5"))
+                    .put(new JSONObject().put("type", "model").put("id", "claude-sonnet-4-5")
+                            .put("lifecycle", new JSONObject().put("status", "deprecated")))
+                    .put(new JSONObject().put("type", "model").put("id", "claude-opus-4-1")
+                            .put("lifecycle", new JSONObject().put("status", "retired")))
+                    .put(new JSONObject().put("type", "model").put("id", "claude-3-haiku").put("lifecycle", "retired")))
+                    .put("has_more", false).put("last_id", "claude-3-haiku").toString());
         });
         List<CoachModels.Choice> claude = AnthropicCoach.models(KEY);
         check(http.opened.size() == 2 && secondUrl.get().endsWith("after_id=claude-opus-5-5"), "pagination");
-        check(claude.size() == 2 && claude.get(0).efforts().equals(Arrays.asList("low", "medium", "high", "max"))
+        check(claude.size() == 3 && claude.get(0).efforts().equals(Arrays.asList("low", "medium", "high", "max"))
                 && claude.get(0).adaptive(), "Opus capabilities " + claude.get(0));
         check(claude.get(1).efforts().isEmpty() && !claude.get(1).adaptive(), "missing capabilities default only");
+        check("claude-sonnet-4-5".equals(claude.get(2).id()), "deprecated but callable model dropped or retired kept");
+
+        // Listing is not proof of callability: a model the provider no longer serves fails as MODEL at call time.
+        install(exchange -> FakeHttp.Answer.status(404, "{\"type\":\"error\",\"error\":{\"type\":\"not_found_error\"}}"));
+        check(failure(new AnthropicCoach(KEY, "claude-sonnet-4-5", null, false), weight()) == DailyCoach.Failure.Kind.MODEL,
+                "deprecated model refused at call time");
+        install(exchange -> FakeHttp.Answer.status(404, "{\"error\":{\"code\":\"model_not_found\"}}"));
+        check(failure(new OpenAiCoach(KEY, "gpt-5.5", "xhigh"), cardio()) == DailyCoach.Failure.Kind.MODEL,
+                "listed OpenAI model refused at call time");
 
         install(exchange -> FakeHttp.Answer.status(401, "{}"));
         try {

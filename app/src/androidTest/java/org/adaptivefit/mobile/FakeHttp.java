@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.ProtocolException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -19,8 +20,32 @@ import java.util.concurrent.TimeUnit;
 
 /** An injected connection that records what production code configured and sent. No sockets. */
 final class FakeHttp implements CoachHttp.Connector {
+    /** May throw fixture JSON or check failures; only an IOException models the network. */
     interface Script {
-        Answer answer(Exchange exchange) throws IOException;
+        Answer answer(Exchange exchange) throws Exception;
+    }
+
+    /**
+     * Blocks production code in setRequestMethod: after the exchange is opened, before anything is written.
+     * It ignores interrupts like a transport step that does not notice them, so only the send check stops the body.
+     */
+    record Hold(CountDownLatch entered, CountDownLatch release) {
+        void await() {
+            entered.countDown();
+            boolean interrupted = false;
+            try {
+                while (true) {
+                    try {
+                        if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("fixture release timed out");
+                        return;
+                    } catch (InterruptedException ignored) {
+                        interrupted = true;
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
     }
 
     record Answer(int status, String body, IOException failure) {
@@ -36,13 +61,20 @@ final class FakeHttp implements CoachHttp.Connector {
         final boolean onMain = Looper.myLooper() == Looper.getMainLooper();
         final Thread thread = Thread.currentThread();
         private final Script script;
+        private final Hold hold;
         private Answer answer;
         int connectTimeoutSet, readTimeoutSet;
-        boolean disconnected;
+        volatile boolean disconnected;
 
-        Exchange(URL url, Script script) {
+        Exchange(URL url, Script script, Hold hold) {
             super(url);
             this.script = script;
+            this.hold = hold;
+        }
+
+        @Override public void setRequestMethod(String method) throws ProtocolException {
+            if (hold != null) hold.await();
+            super.setRequestMethod(method);
         }
 
         @Override public void setRequestProperty(String key, String value) {
@@ -72,7 +104,16 @@ final class FakeHttp implements CoachHttp.Connector {
         }
 
         private Answer answer() throws IOException {
-            if (answer == null) answer = script.answer(this);
+            if (answer == null) {
+                try {
+                    answer = script.answer(this);
+                } catch (IOException network) {
+                    throw network;
+                } catch (Exception fixture) {
+                    // A broken fixture is a test failure, never a provider error the code under test may absorb.
+                    throw new AssertionError("fixture script failed", fixture);
+                }
+            }
             if (answer.failure() != null) throw answer.failure();
             return answer;
         }
@@ -103,6 +144,7 @@ final class FakeHttp implements CoachHttp.Connector {
 
     final List<Exchange> opened = Collections.synchronizedList(new ArrayList<>());
     private volatile Script script;
+    private volatile Hold hold;
 
     FakeHttp(Script script) {
         this.script = script;
@@ -112,8 +154,13 @@ final class FakeHttp implements CoachHttp.Connector {
         script = next;
     }
 
+    /** Exchanges opened from now on wait in the hold; null stops holding. */
+    void hold(Hold next) {
+        hold = next;
+    }
+
     @Override public HttpURLConnection open(URL url) {
-        Exchange exchange = new Exchange(url, script);
+        Exchange exchange = new Exchange(url, script, hold);
         opened.add(exchange);
         return exchange;
     }

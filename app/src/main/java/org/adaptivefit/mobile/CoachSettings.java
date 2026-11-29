@@ -94,18 +94,27 @@ final class CoachSettings {
                 || !CoachModels.selectable(efforts, effort)) {
             throw new IllegalArgumentException("Incomplete connection");
         }
-        synchronized (LOCK) {
-            write(context, new Connection(UUID.randomUUID().toString(), vendor, model, effort, efforts, adaptive,
-                    true, key));
+        try {
+            synchronized (LOCK) {
+                write(context, new Connection(UUID.randomUUID().toString(), vendor, model, effort, efforts, adaptive,
+                        true, key));
+            }
+        } finally {
+            // Even a failed write already invalidated the old generation.
+            CoachLink.cancelStale(context);
         }
     }
 
     static void revoke(Context context) throws GeneralSecurityException {
-        synchronized (LOCK) {
-            Connection current = active(context);
-            if (current == null) return;
-            write(context, new Connection(UUID.randomUUID().toString(), current.vendor, current.model,
-                    current.effort, current.efforts, current.adaptive, false, current.key));
+        try {
+            synchronized (LOCK) {
+                Connection current = active(context);
+                if (current == null) return;
+                write(context, new Connection(UUID.randomUUID().toString(), current.vendor, current.model,
+                        current.effort, current.efforts, current.adaptive, false, current.key));
+            }
+        } finally {
+            CoachLink.cancelStale(context);
         }
     }
 
@@ -122,6 +131,7 @@ final class CoachSettings {
                 // The snapshot is gone; an orphaned key cannot decrypt anything that is still stored.
             }
         }
+        CoachLink.cancelStale(context);
     }
 
     /** For tests and the in-memory view after another component replaced the stored snapshot. */

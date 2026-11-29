@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import static org.junit.Assert.*;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -10,14 +11,21 @@ import org.junit.Test;
 
 public class CoachModelsTest {
     private static final List<String> SIXTH = Arrays.asList("low", "medium", "high", "xhigh", "max");
+    private static final List<String> FULL = Arrays.asList("none", "low", "medium", "high", "xhigh", "max");
+    private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
 
     @Test public void openAiOffersSourcedEffortsPerModel() {
-        assertEquals(SIXTH, CoachModels.openAi("gpt-6.2-sol").efforts());
-        assertEquals(SIXTH, CoachModels.openAi("gpt-6.2-astra").efforts());
-        assertEquals(SIXTH, CoachModels.openAi("gpt-6.1-terra").efforts());
-        assertEquals(SIXTH, CoachModels.openAi("gpt-6-luna").efforts());
-        assertEquals(SIXTH, CoachModels.openAi("gpt-6.2-sol-2026-10-01").efforts());
-        assertEquals(Arrays.asList("none", "low", "medium", "high", "xhigh"), CoachModels.openAi("gpt-5.2").efforts());
+        for (String id : new String[]{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol",
+                "gpt-6.2-sol-2026-10-01"}) {
+            assertEquals(id, SIXTH, CoachModels.openAi(id).efforts());
+        }
+        for (String id : new String[]{"gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol", "gpt-5.6", "gpt-5.6-sol",
+                "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol-2026-09-01"}) {
+            assertEquals(id, FULL, CoachModels.openAi(id).efforts());
+        }
+        for (String id : new String[]{"gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.2"}) {
+            assertEquals(id, Arrays.asList("none", "low", "medium", "high", "xhigh"), CoachModels.openAi(id).efforts());
+        }
         assertEquals(Arrays.asList("minimal", "low", "medium", "high"), CoachModels.openAi("gpt-5-mini").efforts());
         assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-4.1").efforts());
         // The vendor-wide list is not handed to every model, and "ultra" is not a public API option.
@@ -27,7 +35,28 @@ public class CoachModelsTest {
 
     @Test public void unknownMembersOfDocumentedFamiliesGetDefaultOnly() {
         assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-6.3-sol").efforts());
-        assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-5.4-mini").efforts());
+        assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-5.9-mini").efforts());
+        assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-5.7-terra").efforts());
+    }
+
+    @Test public void passedShutdownDatesRemoveOpenAiModels() {
+        assertTrue(CoachModels.shutDown(1_600_000_000, NOW));
+        assertTrue(CoachModels.shutDown(NOW.getEpochSecond(), NOW));
+        assertFalse(CoachModels.shutDown(4_102_444_800L, NOW));
+        assertTrue(CoachModels.shutDown("2026-11-29", NOW));
+        assertFalse(CoachModels.shutDown("2026-11-30", NOW));
+        assertTrue(CoachModels.shutDown("2026-01-01T00:00:00Z", NOW));
+        // Absent or unreadable dates keep the model; the provider decides when it is called.
+        assertFalse(CoachModels.shutDown(null, NOW));
+        assertFalse(CoachModels.shutDown("soon", NOW));
+        assertFalse(CoachModels.shutDown(1.5e9, NOW));
+    }
+
+    @Test public void onlyRetiredAnthropicModelsAreDropped() {
+        assertTrue(CoachModels.retired("retired"));
+        assertFalse(CoachModels.retired("deprecated"));
+        assertFalse(CoachModels.retired("active"));
+        assertFalse(CoachModels.retired(null));
     }
 
     @Test public void openAiNeverOffersNonCoachingVariants() {
@@ -35,7 +64,8 @@ public class CoachModelsTest {
                 "gpt-4o-audio-preview", "gpt-realtime", "gpt-4o-realtime-preview", "gpt-5-codex", "gpt-5.1-codex-mini",
                 "gpt-5-pro", "gpt-5.2-pro", "gpt-4o-search-preview", "gpt-5-search-api", "computer-use-preview",
                 "o3-deep-research", "omni-moderation-latest", "gpt-5-chat-latest", "GPT-6.2-SOL", "gpt-6.2-sol-ultra",
-                "davinci-002", "", "ft:gpt-4.1:org::id"}) {
+                "davinci-002", "", "ft:gpt-4.1:org::id", "gpt-5.6-sol-realtime", "gpt-6.2-sol-audio",
+                "gpt-5.6-codex", "gpt-5.6-pro", "gpt-image-2"}) {
             assertNull(id, CoachModels.openAi(id));
         }
         assertNull(CoachModels.openAi(null));

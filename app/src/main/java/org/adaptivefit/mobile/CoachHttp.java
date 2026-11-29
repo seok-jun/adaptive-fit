@@ -23,6 +23,11 @@ final class CoachHttp {
         HttpURLConnection open(URL url) throws IOException;
     }
 
+    /** Decides, right before the first byte, whether this thread's exchange may still be sent. */
+    interface Gate {
+        boolean admit(HttpURLConnection connection);
+    }
+
     record Reply(int status, String body) {}
 
     static final String OPENAI = "api.openai.com", ANTHROPIC = "api.anthropic.com";
@@ -33,6 +38,8 @@ final class CoachHttp {
     static final Connector HTTPS = CoachHttp::https;
     static volatile Connector connector = HTTPS;
     private static final Map<Thread, HttpURLConnection> open = new ConcurrentHashMap<>();
+    // Set by CoachLink.send for a coaching call. Model lists carry only the key and are not gated.
+    static final ThreadLocal<Gate> gate = new ThreadLocal<>();
 
     private CoachHttp() {}
 
@@ -63,6 +70,11 @@ final class CoachHttp {
             connection.setRequestMethod(method);
             for (Map.Entry<String, String> header : headers.entrySet()) {
                 connection.setRequestProperty(header.getKey(), header.getValue());
+            }
+            // The transport handoff: nothing has been written yet and everything after this writes.
+            Gate admission = gate.get();
+            if (admission != null && !admission.admit(connection)) {
+                throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             }
             if (body != null) {
                 connection.setDoOutput(true);

@@ -1,7 +1,12 @@
 package org.adaptivefit.mobile;
 
 import android.content.Context;
+import java.net.HttpURLConnection;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 
 /** The one way automatic and manual coaching read the connection. */
@@ -11,6 +16,30 @@ final class CoachLink {
 
     // Tests may replace how a stored connection becomes a provider. The stored settings still gate it.
     static volatile Function<CoachSettings.Connection, DailyCoach.Provider> providers = CoachLink::provider;
+    // Outbound calls by generation. Guarded by CoachSettings.LOCK, which is only held for checks, never I/O.
+    private static final Set<Call> calls = new HashSet<>();
+
+    /** One send on its worker thread. Admitted to the wire only while its generation is still current. */
+    private static final class Call implements CoachHttp.Gate {
+        final Context context;
+        final String generation;
+        final Thread worker = Thread.currentThread();
+        HttpURLConnection connection;
+        boolean cancelled;
+
+        Call(Context context, String generation) {
+            this.context = context;
+            this.generation = generation;
+        }
+
+        @Override public boolean admit(HttpURLConnection next) {
+            synchronized (CoachSettings.LOCK) {
+                if (cancelled || !CoachSettings.isCurrent(context, generation)) return false;
+                connection = next;
+                return true;
+            }
+        }
+    }
 
     private CoachLink() {}
 
@@ -40,15 +69,56 @@ final class CoachLink {
     }
 
     /**
-     * Runs on a worker thread. Refuses to send once the captured generation was replaced, revoked or
-     * deleted, then asks the provider and keeps only a reply that the app could verify.
+     * Runs on a worker thread. The captured generation is checked when the call registers, again at the
+     * transport handoff right before the first byte, and once more when the reply arrives. A settings change
+     * in between cancels the call; a reply is kept only if the app could verify it.
      */
     static DailyCoach.Response send(Context context, Link link, DailyCoach.Request request) throws Exception {
+        Call call = new Call(context.getApplicationContext(), link.generation());
+        synchronized (CoachSettings.LOCK) {
+            if (!CoachSettings.isCurrent(context, link.generation())) {
+                throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+            }
+            calls.add(call);
+        }
+        DailyCoach.Response response;
+        CoachHttp.gate.set(call);
+        try {
+            response = link.provider().answer(request);
+        } catch (Exception failure) {
+            // A call cut off by a settings change reports the change, not the network error it caused.
+            if (!CoachSettings.isCurrent(context, link.generation())) {
+                throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+            }
+            throw failure;
+        } finally {
+            CoachHttp.gate.remove();
+            synchronized (CoachSettings.LOCK) {
+                calls.remove(call);
+            }
+        }
         if (!CoachSettings.isCurrent(context, link.generation())) {
             throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
         }
-        DailyCoach.Response response = link.provider().answer(request);
         if (response == null || !response.valid(request)) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
         return response;
+    }
+
+    /** Called after settings changed: calls of any other generation stop and their exchange is closed. */
+    static void cancelStale(Context context) {
+        List<HttpURLConnection> open = new ArrayList<>();
+        synchronized (CoachSettings.LOCK) {
+            for (Iterator<Call> each = calls.iterator(); each.hasNext(); ) {
+                Call call = each.next();
+                if (CoachSettings.isCurrent(context, call.generation)) continue;
+                call.cancelled = true;
+                // Still registered, so the worker is inside send when the interrupt lands.
+                call.worker.interrupt();
+                if (call.connection != null) open.add(call.connection);
+                each.remove();
+            }
+        }
+        // Bytes already admitted cannot be recalled; closing stops the rest and the reply.
+        for (HttpURLConnection connection : open) connection.disconnect();
     }
 }

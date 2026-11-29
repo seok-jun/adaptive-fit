@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,9 +39,11 @@ final class OpenAiCoach implements DailyCoach.Provider {
         try {
             JSONArray data = new JSONObject(reply.body()).getJSONArray("data");
             List<Long> created = new ArrayList<>();
+            Instant now = Instant.now();
             for (int i = 0; i < data.length(); i++) {
                 JSONObject item = data.optJSONObject(i);
                 if (item == null || !(item.opt("id") instanceof String id)) continue;
+                if (CoachModels.shutDown(item.opt("shutdown_date"), now)) continue;
                 CoachModels.Choice choice = CoachModels.openAi(id);
                 if (choice == null) continue;
                 long time = item.optLong("created");
