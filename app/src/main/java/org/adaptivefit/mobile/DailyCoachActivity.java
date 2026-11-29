@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class DailyCoachActivity extends Activity {
     private WorkoutStore workouts;
@@ -35,15 +36,19 @@ public final class DailyCoachActivity extends Activity {
     private DailyGoals goals;
     private String exercise;
     private EditText question;
-    private TextView status;
+    private TextView status, connection;
     private LinearLayout details, answer, evidence;
     private DailyCoach.Request active;
+    private CoachLink.Link activeLink;
+    private long activeRevision;
     private Thread worker;
+    // Cleared with the answer, so a question that is no longer on screen is not sent.
+    private AtomicBoolean live;
     private boolean resumed;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable timeout = () -> {
         clearAnswer();
-        message(R.string.daily_coach_failed);
+        message(R.string.coach_error_timeout);
     };
     private final BroadcastReceiver clockChange = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { preview(); }
@@ -71,6 +76,10 @@ public final class DailyCoachActivity extends Activity {
         scroll.addView(column);
         setContentView(scroll);
         label(column, getString(R.string.daily_coach_title), true);
+        connection = label(column, "", false);
+        connection.setTag("daily_connection");
+        button(column, R.string.coach_settings_open, "daily_settings",
+                () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
         ArrayList<String> names = new ArrayList<>(Arrays.asList(getResources().getStringArray(R.array.exercises)));
         int cardio = names.size();
         names.add(getString(R.string.daily_coach_cardio));
@@ -198,9 +207,13 @@ public final class DailyCoachActivity extends Activity {
 
     private void clearAnswer() {
         active = null;
+        activeLink = null;
+        if (live != null) live.set(false);
+        live = null;
         ui.removeCallbacks(timeout);
         if (worker != null) {
             worker.interrupt();
+            CoachHttp.abort(worker);
             worker = null;
         }
         answer.removeAllViews();
@@ -211,15 +224,20 @@ public final class DailyCoachActivity extends Activity {
                 : getString(R.string.daily_coach_weight_target, target.kg().toPlainString(), target.reps(), target.sets());
     }
 
-    private DailyCoach.Request load() {
+    private DailyGoals.Snapshot load() {
         details.removeAllViews();
         evidence.removeAllViews();
+        CoachSettings.Connection saved = CoachSettings.active(this);
+        connection.setText(saved == null ? getString(R.string.coach_settings_none)
+                : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(saved))
+                : getString(R.string.coach_settings_revoked, CoachLink.label(saved)));
         ZoneId zone = ZoneId.systemDefault();
-        DailyCoach.Request request = goals.request(exercise, question.getText().toString(), coaching.goal(),
+        DailyGoals.Snapshot snapshot = goals.snapshot(exercise, question.getText().toString(), coaching.goal(),
                 LocalDate.now(zone), zone);
+        DailyCoach.Request request = snapshot.request();
         label(details, getString(R.string.daily_coach_date, request.day(), zone.getId()), false);
         label(details, new FeedbackText(this).goal(request.goal()), false);
-        if (DailyCoach.provider == null && (request.goal() == null || request.evidence().isEmpty())) {
+        if (CoachSettings.generation(this) == null && (request.goal() == null || request.evidence().isEmpty())) {
             label(details, getString(R.string.daily_coach_no_provider), false);
         }
         if (request.goal() == null) {
@@ -238,21 +256,21 @@ public final class DailyCoachActivity extends Activity {
             if (yesterday.equals(fact.ref())) hasYesterday = true;
         }
         if (!hasYesterday) label(evidence, getString(R.string.daily_coach_unconfirmed), false);
-        return request;
+        return snapshot;
     }
 
     private int unavailable(DailyCoach.Request request) {
         if (request.goal() == null) return R.string.daily_coach_need_goal;
         if (request.evidence().isEmpty())
             return exercise == null ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
-        return DailyCoach.provider == null ? R.string.daily_coach_no_provider : 0;
+        return CoachSettings.generation(this) == null ? R.string.daily_coach_no_provider : 0;
     }
 
     private void preview() {
         if (!resumed) return;
         clearAnswer();
         try {
-            message(unavailable(load()));
+            message(unavailable(load().request()));
         } catch (RuntimeException failure) {
             message(R.string.coaching_read_failed);
         }
@@ -264,32 +282,41 @@ public final class DailyCoachActivity extends Activity {
             question.setError(getString(R.string.daily_coach_empty));
             return;
         }
-        DailyCoach.Request request;
+        DailyGoals.Snapshot snapshot;
         try {
-            request = load();
+            snapshot = load();
         } catch (RuntimeException failure) {
             message(R.string.coaching_read_failed);
             return;
         }
+        DailyCoach.Request request = snapshot.request();
         int problem = unavailable(request);
-        if (problem != 0) {
-            message(problem);
+        CoachLink.Link link = problem == 0 ? CoachLink.connect(this) : null;
+        if (problem != 0 || link == null) {
+            message(problem != 0 ? problem : R.string.daily_coach_no_provider);
             return;
         }
-        DailyCoach.Provider provider = DailyCoach.provider;
         active = request;
+        activeLink = link;
+        activeRevision = snapshot.revision();
+        AtomicBoolean wanted = new AtomicBoolean(true);
+        live = wanted;
         message(R.string.daily_coach_wait);
+        Context app = getApplicationContext();
         worker = new Thread(() -> {
             DailyCoach.Response response = null;
+            DailyCoach.Failure.Kind kind = null;
             try {
-                response = provider.answer(request);
-            } catch (Exception ignored) {
-                // A failed call leaves the local evidence visible and can be retried.
+                // Each explicit question is its own billed call and can be retried after a failure.
+                response = CoachLink.send(app, link, request, wanted::get);
+            } catch (Exception failure) {
+                kind = DailyCoach.Failure.of(failure);
             }
             DailyCoach.Response result = response;
-            ui.post(() -> receive(request, result));
+            DailyCoach.Failure.Kind error = kind;
+            ui.post(() -> receive(request, result, error));
         }, "daily-coaching");
-        ui.postDelayed(timeout, 60_000);
+        ui.postDelayed(timeout, DefaultCoach.TIMEOUT_MS);
         worker.start();
     }
 
@@ -297,6 +324,11 @@ public final class DailyCoachActivity extends Activity {
         if (active != request || !resumed) return false;
         ZoneId zone = ZoneId.systemDefault();
         try {
+            if (!CoachSettings.isCurrent(this, activeLink.generation())) {
+                preview();
+                message(R.string.coach_error_changed);
+                return false;
+            }
             if (request.zone().equals(zone) && request.day().equals(LocalDate.now(zone))
                     && Objects.equals(request.exercise(), exercise) && Objects.equals(request.goal(), coaching.goal())
                     && request.question().equals(question.getText().toString())) return true;
@@ -309,13 +341,13 @@ public final class DailyCoachActivity extends Activity {
         return false;
     }
 
-    private void receive(DailyCoach.Request request, DailyCoach.Response response) {
+    private void receive(DailyCoach.Request request, DailyCoach.Response response, DailyCoach.Failure.Kind error) {
         if (!current(request)) return;
         ui.removeCallbacks(timeout);
         worker = null;
         if (response == null || !response.valid(request)) {
             clearAnswer();
-            message(R.string.daily_coach_failed);
+            message(DefaultCoachView.failure(error, R.string.daily_coach_failed));
             return;
         }
         message(0);
@@ -363,7 +395,19 @@ public final class DailyCoachActivity extends Activity {
         if (!current(request)) return;
         if (!target.valid(exercise == null)) throw new IllegalArgumentException("Invalid target");
         try {
-            goals.save(exercise, request.day(), target);
+            // Generation and the goal row revision are checked together with the write.
+            synchronized (CoachSettings.LOCK) {
+                if (!CoachSettings.isCurrent(this, activeLink.generation())) {
+                    preview();
+                    message(R.string.coach_error_changed);
+                    return;
+                }
+                goals.saveIf(exercise, request.day(), target, activeRevision);
+            }
+        } catch (DailyGoals.Conflict changed) {
+            preview();
+            message(R.string.daily_coach_target_changed);
+            return;
         } catch (RuntimeException failure) {
             message(R.string.coaching_save_failed);
             return;

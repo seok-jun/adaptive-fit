@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /** Run on a fresh synthetic install; use phase=afterRestart after force-stopping the app. */
 public final class DailyCoachFlowTest extends Instrumentation {
@@ -49,7 +50,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         int status = Activity.RESULT_CANCELED;
-        DailyCoach.Provider original = DailyCoach.provider;
+        Function<CoachSettings.Connection, DailyCoach.Provider> original = CoachLink.providers;
         try {
             stage = "fixture preflight";
             if (phase.isEmpty() || "automatic".equals(phase)) {
@@ -67,6 +68,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
             } else if ("automatic".equals(phase)) {
                 seed();
                 checkV3Migration();
+                checkV4Migration();
                 checkDefaultCoaching();
             } else {
                 check(phase.isEmpty(), "unknown phase");
@@ -83,7 +85,8 @@ public final class DailyCoachFlowTest extends Instrumentation {
         } catch (Throwable failure) {
             result.putString("stream", "FAIL " + stage + "\n" + android.util.Log.getStackTraceString(failure));
         } finally {
-            DailyCoach.provider = original;
+            CoachLink.providers = original;
+            CoachSettings.delete(getTargetContext());
             if (page != null) runOnMainSync(page::finish);
             if (main != null && main != page) runOnMainSync(main::finish);
             waitForIdleSync();
@@ -95,6 +98,22 @@ public final class DailyCoachFlowTest extends Instrumentation {
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    /**
+     * Connects the injected provider through the stored, consented settings that production reads,
+     * or deletes the connection for null. Only the vendor adapter is replaced.
+     */
+    private void provide(DailyCoach.Provider provider) throws Exception {
+        if (provider == null) {
+            CoachSettings.delete(getTargetContext());
+            return;
+        }
+        if (CoachSettings.generation(getTargetContext()) == null) {
+            CoachSettings.save(getTargetContext(), CoachModels.Vendor.OPENAI, "synthetic-model", null,
+                    Collections.emptyList(), false, "synthetic-test-key-0000");
+        }
+        CoachLink.providers = connection -> provider;
     }
 
     private long number(String sql) {
@@ -125,7 +144,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         workouts.close();
         workouts = new WorkoutStore(getTargetContext());
         goals = new DailyGoals(workouts);
-        check(number("PRAGMA user_version") == 4, "v2 migration did not run");
+        check(number("PRAGMA user_version") == 5, "v2 migration did not run");
         check(number("SELECT count(*) FROM actual") == 14, "migration lost sets");
         check(workouts.latestReceipt("cardio") == id, "migration lost receipt");
         goals.save(EXERCISE, yesterday, new DailyCoach.Target(new BigDecimal("45"), 10, 4, 0));
@@ -144,17 +163,42 @@ public final class DailyCoachFlowTest extends Instrumentation {
         SQLiteDatabase db = workouts.getWritableDatabase();
         db.execSQL("ALTER TABLE daily_goal DROP COLUMN feedback");
         db.execSQL("ALTER TABLE daily_goal DROP COLUMN citations");
+        db.execSQL("ALTER TABLE daily_goal DROP COLUMN revision");
         db.setVersion(3);
         workouts.close();
         workouts = new WorkoutStore(getTargetContext());
         goals = new DailyGoals(workouts);
-        check(number("PRAGMA user_version") == 4, "v3 upgrade missing");
+        check(number("PRAGMA user_version") == 5, "v3 upgrade missing");
         DailyCoach.Target old = goals.target(EXERCISE, yesterday);
         check(old.kg().compareTo(new BigDecimal("45")) == 0 && old.reps() == 10 && old.sets() == 4,
                 "v3 weight goal lost");
         check(goals.target(null, yesterday).minutes() == 30 && goals.target(null, today) == null,
                 "v3 cardio goal or date changed");
         check(actuals().equals(before) && workouts.latestReceipt("cardio") == receipt, "upgrade changed actuals");
+    }
+
+    private void checkV4Migration() {
+        stage = "retain v4 daily goals, feedback and actuals when goal revisions are added";
+        String before = actuals();
+        SQLiteDatabase db = workouts.getWritableDatabase();
+        db.execSQL("UPDATE daily_goal SET feedback='v4 합성 답변', citations='[\"근거\"]' WHERE kind='cardio'");
+        db.execSQL("ALTER TABLE daily_goal DROP COLUMN revision");
+        db.setVersion(4);
+        workouts.close();
+        workouts = new WorkoutStore(getTargetContext());
+        goals = new DailyGoals(workouts);
+        check(number("PRAGMA user_version") == 5, "v4 upgrade missing");
+        check(number("SELECT count(*) FROM daily_goal WHERE revision=0") == 2, "migrated goals need a base revision");
+        DailyCoach.Target old = goals.target(EXERCISE, yesterday);
+        check(old.kg().compareTo(new BigDecimal("45")) == 0 && old.reps() == 10 && old.sets() == 4, "v4 weight goal lost");
+        DefaultCoach.State cardio = goals.saved(null, yesterday);
+        check(cardio.target().minutes() == 30 && "v4 합성 답변".equals(cardio.feedback())
+                && cardio.citations().equals(Collections.singletonList("근거")), "v4 cardio goal or feedback lost");
+        check(actuals().equals(before), "v4 upgrade changed actuals");
+        // A write after migration takes a revision above every migrated row.
+        goals.save(null, yesterday, new DailyCoach.Target(null, 0, 0, 30));
+        check(number("SELECT revision FROM daily_goal WHERE kind='cardio'") >= 1, "revision not advanced");
+        check(goals.target(null, yesterday).minutes() == 30, "rewritten goal");
     }
 
     private void choose(String exercise, boolean fromSetPage) throws Exception {
@@ -174,7 +218,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         String initial = actuals();
         stage = "unconnected automatic coaching leaves set input usable";
         coaching.saveGoal(CoachingStore.GROWTH);
-        DailyCoach.provider = null;
+        provide(null);
         main = (MainActivity) launch(MainActivity.class);
         page = main;
         choose(EXERCISE, false);
@@ -184,12 +228,12 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "automatic weight goal, deduplication and editable actual draft";
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
-        DailyCoach.provider = request -> {
+        provide(request -> {
             calls.incrementAndGet();
             entered.countDown();
             check(release.await(7, TimeUnit.SECONDS), "weight provider release");
             return respond(request);
-        };
+        });
         choose(EXERCISE, true);
         check(entered.await(4, TimeUnit.SECONDS), "weight workout did not request default coaching");
         DefaultCoach secondBinding = new DefaultCoach(getTargetContext(), workouts);
@@ -247,12 +291,12 @@ public final class DailyCoachFlowTest extends Instrumentation {
         String key = workouts.newCardio();
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
-        DailyCoach.provider = request -> {
+        provide(request -> {
             calls.incrementAndGet();
             entered.countDown();
             check(release.await(7, TimeUnit.SECONDS), "cardio provider release");
             return respond(request);
-        };
+        });
         try {
             openCardio(key);
             check(entered.await(4, TimeUnit.SECONDS), "cardio did not request automatically");
@@ -284,13 +328,13 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "manual target wins over pending automatic response";
         String initial = actuals();
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-        DailyCoach.provider = request -> {
+        provide(request -> {
             entered.countDown();
             check(release.await(7, TimeUnit.SECONDS), "manual priority provider release");
             return new DailyCoach.Response(request.id(), "무시할 기본 답변",
                     Collections.singletonList(DailyGoals.totalRef(OTHER, yesterday)),
                     new DailyCoach.Target(new BigDecimal("50"), 9, 5, 0));
-        };
+        });
         try {
             choose(OTHER, true);
             check(entered.await(4, TimeUnit.SECONDS), "missing competing default request");
@@ -331,7 +375,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
 
     private void checkMissingInputs() throws Exception {
         stage = "unconfigured goal and exercise with no history";
-        DailyCoach.provider = this::respond;
+        provide(this::respond);
         page = launch(DailyCoachActivity.class);
         click("daily_suggest_0");
         check(ui(() -> tagged("daily_pick_goal").isShown()), "missing goal action");
@@ -350,13 +394,13 @@ public final class DailyCoachFlowTest extends Instrumentation {
     private void checkFailedAndStale() throws Exception {
         stage = "provider error and late result after question change";
         String snapshot = actuals();
-        DailyCoach.provider = request -> { throw new IllegalStateException("synthetic failure"); };
+        provide(request -> { throw new IllegalStateException("synthetic failure"); });
         click("daily_suggest_0");
         awaitScreen(getTargetContext().getString(R.string.daily_coach_failed));
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null), "failed answer accepted");
 
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1), ended = new CountDownLatch(1);
-        DailyCoach.provider = request -> {
+        provide(request -> {
             entered.countDown();
             try {
                 // Model a transport that delivers its old result after cancellation.
@@ -371,11 +415,11 @@ public final class DailyCoachFlowTest extends Instrumentation {
             } finally {
                 ended.countDown();
             }
-        };
+        });
         try {
             click("daily_suggest_0");
             check(entered.await(3, TimeUnit.SECONDS), "delayed provider not called");
-            DailyCoach.provider = this::respond;
+            provide(this::respond);
             edit("daily_question", QUESTION);
             click("daily_ask");
             awaitFeedback(CoachingStore.MAINTAIN);
@@ -395,7 +439,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "open coaching from active exercise";
         coaching.saveGoal(CoachingStore.GROWTH);
         // Exercise manual first setup on a screen that has no automatic provider yet.
-        DailyCoach.provider = null;
+        provide(null);
         main = (MainActivity) launch(MainActivity.class);
         page = main;
         ui(() -> {
@@ -414,7 +458,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
         waitForIdleSync();
         String initial = actuals();
-        DailyCoach.provider = this::respond;
+        provide(this::respond);
         String recommended = ui(() -> ((TextView) tagged("daily_suggest_0")).getText().toString());
         click("daily_suggest_0");
         awaitFeedback(CoachingStore.GROWTH);
@@ -431,10 +475,10 @@ public final class DailyCoachFlowTest extends Instrumentation {
 
         for (String goal : new String[]{CoachingStore.LOSS, CoachingStore.MAINTAIN}) {
             coaching.saveGoal(goal);
-            DailyCoach.provider = null;
+            provide(null);
             closeCoach();
             page = launch(DailyCoachActivity.class);
-            DailyCoach.provider = this::respond;
+            provide(this::respond);
             edit("daily_question", QUESTION);
             click("daily_ask");
             awaitFeedback(goal);
@@ -457,6 +501,10 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(goals.target(EXERCISE, today.plusDays(1)) == null, "goal rolled forward");
         closeCoach();
         page = main;
+        // Finishing the coaching screen resumes MainActivity through the system server, so waitForIdleSync
+        // can return before onResume rebinds the saved 7-rep goal that adds the 6-rep choice. Wait for it.
+        awaitMainResumed();
+        awaitTag(Integer.valueOf(6));
         click(Integer.valueOf(6));
         try (Cursor row = workouts.latest(EXERCISE)) {
             check(row.moveToFirst() && "55".equals(row.getString(0)) && row.getInt(1) == 6,
@@ -497,9 +545,10 @@ public final class DailyCoachFlowTest extends Instrumentation {
 
     private void checkUnplannedMidnightDraft() throws Exception {
         stage = "unplanned exercise keeps its editable draft across midnight";
-        DailyCoach.provider = null;
+        provide(null);
         closeCoach();
         page = main;
+        awaitMainResumed();
         check(goals.target(OTHER, yesterday) == null && goals.target(OTHER, today) == null,
                 "fixture unexpectedly has a daily target");
         ui(() -> {
@@ -546,7 +595,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
 
     private void checkDisconnected() throws Exception {
         stage = "unconnected provider retains evidence";
-        DailyCoach.provider = null;
+        provide(null);
         page = launch(DailyCoachActivity.class);
         click("daily_suggest_0");
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null
@@ -583,6 +632,25 @@ public final class DailyCoachFlowTest extends Instrumentation {
         runOnMainSync(page::finish);
         waitForIdleSync();
         page = null;
+    }
+
+    private void awaitMainResumed() throws Exception {
+        java.lang.reflect.Field resumed = MainActivity.class.getDeclaredField("resumed");
+        resumed.setAccessible(true);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!ui(() -> resumed.getBoolean(main))) {
+            check(SystemClock.elapsedRealtime() < deadline, "exercise screen did not resume");
+            SystemClock.sleep(40);
+        }
+        waitForIdleSync();
+    }
+
+    private void awaitTag(Object tag) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!ui(() -> page.getWindow().getDecorView().findViewWithTag(tag) != null)) {
+            check(SystemClock.elapsedRealtime() < deadline, "missing view " + tag);
+            SystemClock.sleep(40);
+        }
     }
 
     private static View findText(View view, String value) {

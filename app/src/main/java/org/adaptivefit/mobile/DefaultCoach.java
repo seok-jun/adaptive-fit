@@ -13,12 +13,22 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** One in-flight default per workout scope across foreground screen recreation. Main-thread owned. */
+/**
+ * One in-flight default per workout scope and connection generation. Main-thread owned.
+ * A started job belongs to the application: it saves a still-valid reply once even if every screen left.
+ */
 final class DefaultCoach {
-    enum Status { READY, LOADING, NO_PROVIDER, NO_GOAL, NO_RECORDS, FAILED }
-    record State(Status status, DailyCoach.Target target, String feedback, List<String> citations) {}
-    private record Scope(String database, String exercise, LocalDate day, ZoneId zone, String goal) {}
+    enum Status { READY, LOADING, NO_PROVIDER, NO_GOAL, NO_RECORDS, ATTEMPTED, FAILED }
+    record State(Status status, DailyCoach.Target target, String feedback, List<String> citations,
+                 DailyCoach.Failure.Kind failure) {
+        State(Status status, DailyCoach.Target target, String feedback, List<String> citations) {
+            this(status, target, feedback, citations, null);
+        }
+    }
+    private record Scope(String database, String exercise, LocalDate day, ZoneId zone, String goal,
+                         String generation) {}
 
+    static final long TIMEOUT_MS = 90_000;
     private static final Map<Scope, Job> pending = new HashMap<>();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private final Context context;
@@ -41,17 +51,19 @@ final class DefaultCoach {
         job = null;
     }
 
-    private Scope scope(String exercise) {
+    private static Scope scope(Context context, String exercise) {
         ZoneId zone = ZoneId.systemDefault();
         try (CoachingStore coaching = new CoachingStore(context)) {
             return new Scope(context.getDatabasePath("workouts.db").getPath(), exercise,
-                    LocalDate.now(zone), zone, coaching.goal());
+                    LocalDate.now(zone), zone, coaching.goal(), CoachSettings.generation(context));
         }
     }
 
     void bind(String exercise, Consumer<State> listener) {
         try {
-            Scope next = scope(exercise);
+            CoachLink.Link link = CoachLink.connect(context);
+            Scope next = scope(context, exercise);
+            if (link != null && !link.generation().equals(next.generation())) link = null;
             if (!next.equals(scope)) unbind();
             scope = next;
             render = listener;
@@ -63,16 +75,17 @@ final class DefaultCoach {
                 return;
             }
             if (next.goal() == null) { show(empty(Status.NO_GOAL)); return; }
-            DailyCoach.Provider provider = DailyCoach.provider;
-            if (provider == null) { show(empty(Status.NO_PROVIDER)); return; }
+            if (link == null) { show(empty(Status.NO_PROVIDER)); return; }
             if (state != null && state.status() == Status.FAILED) { show(state); return; }
+            // Join a pending job of the same generation before considering a new send.
             Job existing = pending.get(next);
             if (existing == null) {
                 String question = exercise == null ? "오늘 유산소 목표 시간을 제안해 주세요."
                         : "오늘 " + exercise + "의 무게, 반복 횟수와 세트 수를 제안해 주세요.";
                 DailyCoach.Request request = goals.request(exercise, question, next.goal(), next.day(), next.zone());
                 if (request.evidence().isEmpty()) { show(empty(Status.NO_RECORDS)); return; }
-                existing = new Job(next, request, provider);
+                if (!CoachAttempts.claim(context, exercise, next.day())) { show(empty(Status.ATTEMPTED)); return; }
+                existing = new Job(context, next, request, link);
                 pending.put(next, existing);
                 existing.start();
             }
@@ -95,59 +108,83 @@ final class DefaultCoach {
         render.accept(value);
     }
 
-    private void complete(Job source, DailyCoach.Response response) {
+    private void complete(Job source, DailyCoach.Failure.Kind failure) {
         if (job != source || render == null) return;
         job = null;
         try {
-            if (!Objects.equals(scope, scope(source.scope.exercise())) || source.provider != DailyCoach.provider) {
-                show(empty(Status.FAILED));
+            if (!Objects.equals(scope, scope(context, source.scope.exercise()))) {
+                show(new State(Status.FAILED, null, null, Collections.emptyList(), DailyCoach.Failure.Kind.CHANGED));
                 return;
             }
-            if (response != null && response.proposal() != null && response.valid(source.request)) {
-                goals.saveFirst(source.request, response);
-            }
             State stored = goals.saved(scope.exercise(), scope.day());
-            show(stored == null ? empty(Status.FAILED) : stored);
-        } catch (RuntimeException failure) {
+            show(stored != null ? stored : new State(Status.FAILED, null, null, Collections.emptyList(), failure));
+        } catch (RuntimeException unreadable) {
             show(empty(Status.FAILED));
         }
     }
 
     private static final class Job {
+        final Context app;
         final Scope scope;
         final DailyCoach.Request request;
-        final DailyCoach.Provider provider;
+        final CoachLink.Link link;
         final List<DefaultCoach> observers = new ArrayList<>();
-        final Runnable timeout = () -> finish(null);
+        final Runnable timeout = () -> finish(null, DailyCoach.Failure.Kind.TIMEOUT);
         Thread worker;
+        // Set on the main thread when the job ends; a worker still before the handoff then sends nothing.
+        volatile boolean done;
 
-        Job(Scope scope, DailyCoach.Request request, DailyCoach.Provider provider) {
+        Job(Context app, Scope scope, DailyCoach.Request request, CoachLink.Link link) {
+            this.app = app;
             this.scope = scope;
             this.request = request;
-            this.provider = provider;
+            this.link = link;
         }
 
         void start() {
             worker = new Thread(() -> {
                 DailyCoach.Response result = null;
+                DailyCoach.Failure.Kind kind = null;
                 try {
-                    result = provider.answer(request);
-                } catch (Exception ignored) {
+                    result = CoachLink.send(app, link, request, () -> !done);
+                    if (result.proposal() == null) kind = DailyCoach.Failure.Kind.INVALID;
+                } catch (Exception failure) {
                     // Keep ordinary workout entry usable if the provider fails.
+                    kind = DailyCoach.Failure.of(failure);
                 }
-                DailyCoach.Response response = result;
-                main.post(() -> finish(response));
+                DailyCoach.Response response = kind == null ? result : null;
+                DailyCoach.Failure.Kind error = kind;
+                main.post(() -> finish(response, error));
             }, "default-workout-coach");
             worker.start();
-            main.postDelayed(timeout, 30_000);
+            main.postDelayed(timeout, TIMEOUT_MS);
         }
 
-        void finish(DailyCoach.Response response) {
+        void finish(DailyCoach.Response response, DailyCoach.Failure.Kind failure) {
             if (pending.get(scope) != this) return;
             pending.remove(scope);
+            done = true;
             main.removeCallbacks(timeout);
             worker.interrupt();
-            for (DefaultCoach observer : new ArrayList<>(observers)) observer.complete(this, response);
+            CoachHttp.abort(worker);
+            DailyCoach.Failure.Kind result = failure;
+            if (response != null) {
+                // Saved once here, not per screen. The date, zone, coaching goal and connection must still hold.
+                synchronized (CoachSettings.LOCK) {
+                    try {
+                        if (scope.equals(DefaultCoach.scope(app, scope.exercise()))) {
+                            try (WorkoutStore store = new WorkoutStore(app)) {
+                                new DailyGoals(store).saveFirst(request, response);
+                            }
+                        } else {
+                            result = DailyCoach.Failure.Kind.CHANGED;
+                        }
+                    } catch (RuntimeException unsaved) {
+                        result = null;
+                    }
+                }
+            }
+            for (DefaultCoach observer : new ArrayList<>(observers)) observer.complete(this, result);
             observers.clear();
         }
     }

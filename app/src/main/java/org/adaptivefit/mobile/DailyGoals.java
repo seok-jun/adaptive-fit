@@ -59,7 +59,36 @@ final class DailyGoals {
         }
     }
 
-    void saveFirst(DailyCoach.Request request, DailyCoach.Response response) {
+    /** A request and the revision of today's goal row it was built from (-1 when there was none). */
+    record Snapshot(DailyCoach.Request request, long revision) {}
+
+    /** Today's goal changed after the suggestion was requested. */
+    static final class Conflict extends IllegalStateException {
+        Conflict() {
+            super("Daily goal changed");
+        }
+    }
+
+    private static String[] key(String exercise, LocalDate day) {
+        return new String[]{day.toString(), exercise == null ? "cardio" : "weight", exercise == null ? "" : exercise};
+    }
+
+    private static long revision(SQLiteDatabase db, String exercise, LocalDate day) {
+        try (Cursor row = db.rawQuery("SELECT revision FROM daily_goal WHERE day=? AND kind=? AND exercise=?",
+                key(exercise, day))) {
+            return row.moveToFirst() ? row.getLong(0) : -1;
+        }
+    }
+
+    private static long nextRevision(SQLiteDatabase db) {
+        try (Cursor row = db.rawQuery("SELECT COALESCE(MAX(revision),0)+1 FROM daily_goal", null)) {
+            row.moveToFirst();
+            return row.getLong(0);
+        }
+    }
+
+    /** Keeps an existing goal for the day. Returns false when the user's goal was already there. */
+    boolean saveFirst(DailyCoach.Request request, DailyCoach.Response response) {
         if (!response.valid(request) || response.proposal() == null) {
             throw new IllegalArgumentException("Invalid default coaching response");
         }
@@ -69,26 +98,60 @@ final class DailyGoals {
         }
         String exercise = request.exercise();
         DailyCoach.Target target = response.proposal();
-        workouts.getWritableDatabase().execSQL("INSERT OR IGNORE INTO daily_goal "
-                + "(day,kind,exercise,weight,reps,sets,minutes,feedback,citations) VALUES (?,?,?,?,?,?,?,?,?)",
-                new Object[]{request.day().toString(), exercise == null ? "cardio" : "weight",
-                        exercise == null ? "" : exercise, target.kg() == null ? null : target.kg().toPlainString(),
-                        target.reps(), target.sets(), target.minutes(), response.feedback(), citations.toString()});
+        SQLiteDatabase db = workouts.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            boolean inserted = revision(db, exercise, request.day()) < 0;
+            if (inserted) {
+                db.execSQL("INSERT OR IGNORE INTO daily_goal (day,kind,exercise,weight,reps,sets,minutes,"
+                        + "feedback,citations,revision) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        new Object[]{request.day().toString(), exercise == null ? "cardio" : "weight",
+                                exercise == null ? "" : exercise,
+                                target.kg() == null ? null : target.kg().toPlainString(), target.reps(),
+                                target.sets(), target.minutes(), response.feedback(), citations.toString(),
+                                nextRevision(db)});
+            }
+            db.setTransactionSuccessful();
+            return inserted;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     void save(String exercise, LocalDate day, DailyCoach.Target target) {
+        write(exercise, day, target, null);
+    }
+
+    /** Applies a reviewed suggestion only if today's goal row is still the one the request saw. */
+    void saveIf(String exercise, LocalDate day, DailyCoach.Target target, long expectedRevision) {
+        write(exercise, day, target, expectedRevision);
+    }
+
+    private void write(String exercise, LocalDate day, DailyCoach.Target target, Long expected) {
         if (day == null || (exercise != null && exercise.trim().isEmpty())
                 || target == null || !target.valid(exercise == null)) {
             throw new IllegalArgumentException("Invalid daily workout goal");
         }
-        workouts.getWritableDatabase().execSQL("INSERT OR REPLACE INTO daily_goal "
-                + "(day,kind,exercise,weight,reps,sets,minutes) VALUES (?,?,?,?,?,?,?)",
-                new Object[]{day.toString(), exercise == null ? "cardio" : "weight", exercise == null ? "" : exercise,
-                        target.kg() == null ? null : target.kg().toPlainString(),
-                        target.reps(), target.sets(), target.minutes()});
+        SQLiteDatabase db = workouts.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (expected != null && revision(db, exercise, day) != expected) throw new Conflict();
+            db.execSQL("INSERT OR REPLACE INTO daily_goal "
+                    + "(day,kind,exercise,weight,reps,sets,minutes,revision) VALUES (?,?,?,?,?,?,?,?)",
+                    new Object[]{day.toString(), exercise == null ? "cardio" : "weight", exercise == null ? "" : exercise,
+                            target.kg() == null ? null : target.kg().toPlainString(),
+                            target.reps(), target.sets(), target.minutes(), nextRevision(db)});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     DailyCoach.Request request(String exercise, String question, String goal, LocalDate day, ZoneId zone) {
+        return snapshot(exercise, question, goal, day, zone).request();
+    }
+
+    Snapshot snapshot(String exercise, String question, String goal, LocalDate day, ZoneId zone) {
         SQLiteDatabase db = workouts.getReadableDatabase();
         db.beginTransactionNonExclusive();
         try {
@@ -100,8 +163,9 @@ final class DailyGoals {
             DailyCoach.Request request = new DailyCoach.Request(UUID.randomUUID().toString(), exercise, question,
                     goal, day, zone, readTarget(db, exercise, yesterday), readTarget(db, exercise, day),
                     Collections.unmodifiableList(evidence));
+            long revision = revision(db, exercise, day);
             db.setTransactionSuccessful();
-            return request;
+            return new Snapshot(request, revision);
         } finally {
             db.endTransaction();
         }
