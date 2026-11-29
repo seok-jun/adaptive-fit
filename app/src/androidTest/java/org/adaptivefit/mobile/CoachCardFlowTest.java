@@ -97,7 +97,8 @@ public final class CoachCardFlowTest extends Instrumentation {
             stage = "read-only HTTP guarantee";
             check(calls.get() == 0, "dashboard or report made a provider request");
             status = Activity.RESULT_OK;
-            report.putString("stream", "PASS coach card: five states, two providers and resume, no HTTP or store writes, "
+            report.putString("stream", "PASS coach card: five states, two providers and resume, "
+                    + "no revoked key checks, HTTP calls or store writes, "
                     + "citation compatibility, weight/cardio evidence and clear, accessibility and screenshots.\n");
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + stage + "\n" + android.util.Log.getStackTraceString(failure));
@@ -144,14 +145,29 @@ public final class CoachCardFlowTest extends Instrumentation {
         refresh();
         awaitText(home, "coach_card_effort", "추론 수준 max");
         verifyMeter(ANTHROPIC_LEVELS, 3);
+        SharedPreferences prefs = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
+        String consented = prefs.getString("active", null);
         CoachSettings.revoke(context);
         refresh();
         awaitText(home, "coach_card_status", "동의 철회됨");
         awaitText(home, "coach_card_model", CLAUDE);
         awaitText(home, "coach_card_settings", "연결 설정");
 
+        stage = "cold revocation from stored consent";
+        String revoked = prefs.getString("active", null);
+        check(!new JSONObject(revoked).getBoolean("consented"), "revoked fixture kept consent");
+        verifyColdRevocation();
+
+        stage = "cold revocation from tombstone alone";
+        check(prefs.edit().putString("active", consented).commit(), "restore consented snapshot for tombstone fixture");
+        try {
+            verifyColdRevocation();
+        } finally {
+            check(prefs.edit().putString("active", revoked).commit(), "restore revoked snapshot");
+        }
+
+        stage = "cold key readability with consent";
         CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", "medium", OPENAI_LEVELS, false, OPENAI_KEY);
-        SharedPreferences prefs = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
         String active = prefs.getString("active", null);
         String unreadable = new JSONObject(active).put("iv", "AAAA").toString();
         check(prefs.edit().putString("active", unreadable).commit(), "damage synthetic key fixture");
@@ -161,6 +177,10 @@ public final class CoachCardFlowTest extends Instrumentation {
         awaitText(home, "coach_card_settings", "연결 설정");
         check(prefs.edit().putString("active", active).commit(), "restore synthetic key fixture");
         CoachSettings.reload();
+        AtomicInteger keyChecks = new AtomicInteger();
+        CoachSettings.CardConnection connected = CoachSettings.cardConnection(context, keyChecks::incrementAndGet);
+        check(connected.status() == CoachSettings.CardStatus.CONNECTED && keyChecks.get() == 1,
+                "cold consented connection did not check key readability");
         refresh();
         awaitText(home, "coach_card_status", "연결됨");
 
@@ -177,6 +197,21 @@ public final class CoachCardFlowTest extends Instrumentation {
         } finally {
             Files.deleteIfExists(backup);
         }
+    }
+
+    private void verifyColdRevocation() throws Exception {
+        CoachSettings.reload();
+        AtomicInteger keyChecks = new AtomicInteger();
+        CoachSettings.CardConnection revoked = CoachSettings.cardConnection(context, keyChecks::incrementAndGet);
+        check(keyChecks.get() == 0, "cold revoked connection attempted a key check");
+        check(revoked.status() == CoachSettings.CardStatus.REVOKED
+                && revoked.vendor() == CoachModels.Vendor.ANTHROPIC && CLAUDE.equals(revoked.model()),
+                "cold revoked connection lost saved metadata");
+        refresh();
+        awaitText(home, "coach_card_status", "동의 철회됨");
+        awaitText(home, "coach_card_provider", "Anthropic Claude");
+        awaitText(home, "coach_card_model", CLAUDE);
+        awaitText(home, "coach_card_settings", "연결 설정");
     }
 
     private void verifyLegacy(WorkoutStore store) throws Exception {
@@ -386,7 +421,8 @@ public final class CoachCardFlowTest extends Instrumentation {
             AccessibilityNodeInfo node = summary.createAccessibilityNodeInfo();
             String content = String.valueOf(node.getContentDescription());
             check(node.isScreenReaderFocusable() && content.startsWith(
-                    "AI 코치 OpenAI gpt-6.2-sol, 추론 수준 medium, 연결됨, 최근 코칭 근거 "), "wrong card spoken order");
+                    "AI 코치 OpenAI gpt-6.2-sol, 추론 수준 medium, 연결됨, 최근 코칭 근거 3건, "),
+                    "wrong card spoken order or evidence count");
             checkNoKeys(home.findViewById(R.id.home_coach_slot));
             return null;
         });

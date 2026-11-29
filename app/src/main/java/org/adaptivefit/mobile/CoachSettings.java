@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -112,6 +113,11 @@ final class CoachSettings {
 
     /** Local connection metadata for the dashboard. The key never leaves this class through this path. */
     static CardConnection cardConnection(Context context) {
+        return cardConnection(context, null);
+    }
+
+    /** The optional test observer runs just before a cold key check. */
+    static CardConnection cardConnection(Context context, Runnable onKeyCheck) {
         synchronized (LOCK) {
             if (loaded && cached != null) return cardConnection(cached);
             File directory = new File(context.getApplicationContext().getDataDir(), "shared_prefs");
@@ -124,13 +130,20 @@ final class CoachSettings {
                 String generation = json.getString("generation");
                 boolean revoked = !json.getBoolean("consented") || blocked.contains(generation)
                         || cardPreference(directory, TOMBSTONES, generation, false) != null;
-                Connection connection = loaded ? null : read(stored, ignored -> revoked);
-                if (connection != null) return cardConnection(connection);
-                // Consent can be withdrawn even when Keystore cannot open the saved key.
+                CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
+                String model = json.getString("model");
                 if (revoked) {
-                    CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
-                    return new CardConnection(CardStatus.REVOKED, vendor, json.getString("model"),
-                            null, Collections.emptyList());
+                    return new CardConnection(CardStatus.REVOKED, vendor, model, null, Collections.emptyList());
+                }
+                if (loaded) return cardConnection(CardStatus.KEY_UNREADABLE);
+
+                List<String> efforts = readEfforts(json);
+                String effort = json.isNull("effort") ? null : json.getString("effort");
+                if (!CoachModels.selectable(efforts, effort)) return cardConnection(CardStatus.KEY_UNREADABLE);
+                json.getBoolean("adaptive"); // Keep the same snapshot validation as the full connection read.
+                if (onKeyCheck != null) onKeyCheck.run();
+                if (cardKeyReadable(json, vendor)) {
+                    return new CardConnection(CardStatus.CONNECTED, vendor, model, effort, List.copyOf(efforts));
                 }
             } catch (IOException | XmlPullParserException | JSONException | IllegalArgumentException invalid) {
                 // Invalid metadata is shown as a connection that needs attention.
@@ -142,6 +155,17 @@ final class CoachSettings {
     private static CardConnection cardConnection(Connection connection) {
         return new CardConnection(connection.consented ? CardStatus.CONNECTED : CardStatus.REVOKED,
                 connection.vendor, connection.model, connection.effort, connection.efforts);
+    }
+
+    private static boolean cardKeyReadable(JSONObject json, CoachModels.Vendor vendor) {
+        try {
+            byte[] clear = decryptKey(json, vendor);
+            if (clear == null) return false;
+            Arrays.fill(clear, (byte) 0);
+            return true;
+        } catch (Exception unreadable) {
+            return false;
+        }
     }
 
     // SharedPreferences can create its directory or restore a .bak file on an initial read.
@@ -468,29 +492,40 @@ final class CoachSettings {
             JSONObject json = new JSONObject(stored);
             if (json.getInt("version") != 1) return null;
             CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
-            List<String> efforts = new ArrayList<>();
-            JSONArray levels = json.getJSONArray("efforts");
-            for (int i = 0; i < levels.length(); i++) efforts.add(levels.getString(i));
+            List<String> efforts = readEfforts(json);
             String effort = json.isNull("effort") ? null : json.getString("effort");
             if (!CoachModels.selectable(efforts, effort)) return null;
             String generation = json.getString("generation");
             // A revoked generation stays revoked even if its consented snapshot is what the disk kept.
             boolean consented = json.getBoolean("consented") && !revoked.test(generation);
-            KeyStore store = KeyStore.getInstance(KEYSTORE);
-            store.load(null);
-            if (!store.containsAlias(ALIAS)) return null;
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, (SecretKey) store.getKey(ALIAS, null),
-                    new GCMParameterSpec(128, Base64.decode(json.getString("iv"), Base64.NO_WRAP)));
-            cipher.updateAAD(vendor.name().getBytes(StandardCharsets.UTF_8));
-            String key = new String(cipher.doFinal(Base64.decode(json.getString("key"), Base64.NO_WRAP)),
-                    StandardCharsets.UTF_8);
+            byte[] clear = decryptKey(json, vendor);
+            if (clear == null) return null;
+            String key = new String(clear, StandardCharsets.UTF_8);
             return new Connection(generation, vendor, json.getString("model"), effort, efforts,
                     json.getBoolean("adaptive"), consented, key);
         } catch (Exception unreadable) {
             // Damaged settings or a lost Keystore key read as "not connected". Nothing is sent.
             return null;
         }
+    }
+
+    private static List<String> readEfforts(JSONObject json) throws JSONException {
+        List<String> efforts = new ArrayList<>();
+        JSONArray levels = json.getJSONArray("efforts");
+        for (int i = 0; i < levels.length(); i++) efforts.add(levels.getString(i));
+        return efforts;
+    }
+
+    private static byte[] decryptKey(JSONObject json, CoachModels.Vendor vendor)
+            throws GeneralSecurityException, IOException, JSONException {
+        KeyStore store = KeyStore.getInstance(KEYSTORE);
+        store.load(null);
+        if (!store.containsAlias(ALIAS)) return null;
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, (SecretKey) store.getKey(ALIAS, null),
+                new GCMParameterSpec(128, Base64.decode(json.getString("iv"), Base64.NO_WRAP)));
+        cipher.updateAAD(vendor.name().getBytes(StandardCharsets.UTF_8));
+        return cipher.doFinal(Base64.decode(json.getString("key"), Base64.NO_WRAP));
     }
 
     private static SecretKey secret() throws GeneralSecurityException {
