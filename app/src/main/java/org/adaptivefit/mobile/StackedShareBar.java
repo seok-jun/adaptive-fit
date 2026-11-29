@@ -53,12 +53,18 @@ public final class StackedShareBar extends ChartView {
         String lines = String.join("\n", labels);
         if (total == 0) summarize(text(R.string.chart_empty, title));
         else summarize(title + "\n" + lines, title);
+        if (plot.getWidth() > 0) updateBreakdown(plot.getWidth());
         plot.invalidate();
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        updateBreakdown(MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
+    private void updateBreakdown(int plotWidth) {
         labelPaint.setTextSize(labelSize());
-        float width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight() - 2 * dp(5);
+        float width = plotWidth - 2 * dp(5);
         labelPaint.getFontMetrics(metrics);
         fallback.setLength(0);
         for (int i = 0; i < labels.size(); i++) {
@@ -71,7 +77,6 @@ public final class StackedShareBar extends ChartView {
         String label = fallback.toString();
         if (!label.contentEquals(breakdown.getText())) breakdown.setText(label);
         breakdown.setVisibility(fallback.length() == 0 ? GONE : VISIBLE);
-        super.onMeasure(widthSpec, heightSpec);
     }
 
     private boolean fits(String label, float width, float height) {

@@ -26,9 +26,18 @@ import java.util.concurrent.Executor;
 /** Reads existing data without opening either store's create or upgrade path. */
 public final class DashboardRepository {
     private final Context context;
+    private final boolean forceLegacySnapshot;
+    private final SQLiteDatabase.CursorFactory workoutCursorFactory;
 
     public DashboardRepository(Context context) {
+        this(context, false, null);
+    }
+
+    // Lets instrumentation exercise the legacy snapshot and control cursor-window refills.
+    DashboardRepository(Context context, boolean forceLegacySnapshot, SQLiteDatabase.CursorFactory workoutCursorFactory) {
         this.context = context.getApplicationContext();
+        this.forceLegacySnapshot = forceLegacySnapshot;
+        this.workoutCursorFactory = workoutCursorFactory;
     }
 
     /**
@@ -46,41 +55,50 @@ public final class DashboardRepository {
             throw new IllegalStateException("Dashboard database reads require a worker thread");
         }
         DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
-        try (SQLiteDatabase workouts = open("workouts.db", 5)) {
+        try (SQLiteDatabase workouts = open("workouts.db")) {
             if (workouts != null) {
-                if (Build.VERSION.SDK_INT >= 35) {
-                    // Cursor windows may be filled separately. Keep a single read snapshot on newer Android.
-                    workouts.beginTransactionReadOnly();
-                    try {
-                        readWorkouts(workouts, range, result);
-                        workouts.setTransactionSuccessful();
-                    } finally {
-                        workouts.endTransaction();
-                    }
-                } else {
-                    readWorkouts(workouts, range, result);
-                }
+                readSnapshot(workouts, 5, () -> readWorkouts(workouts, range, result));
             }
         }
         readWeights(range, result);
         return result.build();
     }
 
-    private SQLiteDatabase open(String name, int version) {
-        File path = context.getDatabasePath(name);
+    private SQLiteDatabase open(String name) {
+        // Context.getDatabasePath() can create the databases directory even for a path lookup.
+        File path = new File(new File(context.getDataDir(), "databases"), name);
         if (!path.exists()) return null;
-        SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
+        return SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
                 damaged -> { throw new SQLiteDatabaseCorruptException("Cannot access dashboard database"); });
-        try {
-            if (db.getVersion() != version) throw new SQLiteException("Dashboard database schema is not ready");
-            return db;
-        } catch (RuntimeException failure) {
-            db.close();
-            throw failure;
+    }
+
+    private void readSnapshot(SQLiteDatabase db, int version, Runnable query) {
+        if (Build.VERSION.SDK_INT >= 35 && !forceLegacySnapshot) {
+            db.beginTransactionReadOnly();
+            try {
+                readVersioned(db, version, query);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } else {
+            // A top-level SAVEPOINT starts a deferred transaction. Disable Android's WAL
+            // connection pooling on this private, read-only handle so each refill uses the
+            // same connection. This handle cannot change the file's journal mode.
+            db.disableWriteAheadLogging();
+            db.execSQL("SAVEPOINT dashboard_read");
+            readVersioned(db, version, query);
+            db.execSQL("RELEASE SAVEPOINT dashboard_read");
+            // If reading fails, the caller closes the handle and SQLite discards the transaction.
         }
     }
 
-    // One bounded query serves workouts and goals on versions without read-only transactions.
+    private static void readVersioned(SQLiteDatabase db, int version, Runnable query) {
+        if (db.getVersion() != version) throw new SQLiteException("Dashboard database schema is not ready");
+        query.run();
+    }
+
+    // The transaction keeps every window of this query on the same snapshot.
     private static final String WORKOUTS =
             "SELECT 0, recorded_at, id, exercise, weight, reps, partial, NULL, NULL FROM actual "
             + "WHERE recorded_at>=? AND recorded_at<? "
@@ -92,12 +110,11 @@ public final class DashboardRepository {
             + "WHERE kind='cardio' AND day>=? AND day<? "
             + "ORDER BY 1, 2, 3, 9, 4";
 
-    private static void readWorkouts(SQLiteDatabase db, DashboardDateRange range,
-                                     DashboardAggregation.Builder result) {
+    private void readWorkouts(SQLiteDatabase db, DashboardDateRange range, DashboardAggregation.Builder result) {
         String from = Long.toString(range.from()), until = Long.toString(range.until());
         String start = range.start().toString(), end = range.end().toString();
         String[] args = {from, until, from, until, start, end, start, end};
-        try (Cursor rows = db.rawQuery(WORKOUTS, args)) {
+        try (Cursor rows = db.rawQueryWithFactory(workoutCursorFactory, WORKOUTS, args, null)) {
             while (rows.moveToNext()) {
                 switch (rows.getInt(0)) {
                     case 0 -> result.set(rows.getLong(2), rows.getLong(1), rows.getString(3),
@@ -117,12 +134,14 @@ public final class DashboardRepository {
     private void readWeights(DashboardDateRange range, DashboardAggregation.Builder result) {
         String start = range.start().toString(), end = range.end().toString();
         Map<String, String> values = new TreeMap<>();
-        try (SQLiteDatabase coaching = open("coaching.db", 1)) {
+        try (SQLiteDatabase coaching = open("coaching.db")) {
             if (coaching != null) {
-                try (Cursor rows = coaching.rawQuery("SELECT key,value FROM coaching WHERE key>=? AND key<?",
-                        new String[]{start, end})) {
-                    while (rows.moveToNext()) values.put(rows.getString(0), rows.getString(1));
-                }
+                readSnapshot(coaching, 1, () -> {
+                    try (Cursor rows = coaching.rawQuery("SELECT key,value FROM coaching WHERE key>=? AND key<?",
+                            new String[]{start, end})) {
+                        while (rows.moveToNext()) values.put(rows.getString(0), rows.getString(1));
+                    }
+                });
             }
         }
         readLegacyWeights(start, end, values);

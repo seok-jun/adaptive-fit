@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
@@ -65,6 +66,8 @@ public final class DashboardChartsRenderTest extends Instrumentation {
                         verifyTokens(normal);
                         verifyCatalog(normal);
                         verifyCharts(host, normal, 360);
+                        verifyShareRebind(host, normal);
+                        verifyUnderGoalBullet(normal);
                         verifyCharts(host, configuration(target, 2, Configuration.ORIENTATION_PORTRAIT), 320);
                         verifyCharts(host, configuration(target, 2, Configuration.ORIENTATION_LANDSCAPE), 640);
                         if (night) capture.set(gallery(normal));
@@ -79,6 +82,7 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             String image = night ? " Screenshot " + save(target, capture.get()).getName()
                     + "; card=" + String.format(Locale.ROOT, "#%06X", target.getColor(R.color.surface) & 0xffffff) : "";
             result.putString("stream", "PASS: six populated/empty charts, accessibility summaries, week selection, "
+                    + "attached share label updates, under-goal chest boundary contrast, "
                     + "200% font in portrait and landscape." + image + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable error) {
@@ -87,6 +91,55 @@ public final class DashboardChartsRenderTest extends Instrumentation {
             if (capture.get() != null) capture.get().recycle();
         }
         finish(status, result);
+    }
+
+    private static void verifyShareRebind(ViewGroup host, Context context) {
+        StackedShareBar share = new StackedShareBar(context);
+        String title = "부위별 비율";
+        String back = context.getString(ExerciseBodyPart.BACK.labelResource);
+        String twoPercent = context.getString(R.string.chart_share_label, back, "2%");
+        String threePercent = context.getString(R.string.chart_share_label, back, "3%");
+        TextView fallback = (TextView) share.getChildAt(1);
+        host.addView(share);
+        try {
+            share.setData(title, List.of(new StackedShareBar.Segment(ExerciseBodyPart.CHEST, 98),
+                    new StackedShareBar.Segment(ExerciseBodyPart.BACK, 2)));
+            render(share, share.dp(360)).recycle();
+            check(fallback.isShown() && TextUtils.equals(twoPercent, fallback.getText()), "initial share label");
+            assertAttachedSummary(share, twoPercent);
+
+            share.setData(title, List.of(new StackedShareBar.Segment(ExerciseBodyPart.CHEST, 97),
+                    new StackedShareBar.Segment(ExerciseBodyPart.BACK, 3)));
+            check(fallback.isShown() && TextUtils.equals(threePercent, fallback.getText()), "updated share label");
+            assertAttachedSummary(share, threePercent);
+
+            share.setData(title, Collections.emptyList());
+            check(fallback.getVisibility() == View.GONE && fallback.getText().length() == 0, "cleared share label");
+            assertAttachedSummary(share, "기록 없음");
+        } finally {
+            host.removeView(share);
+        }
+    }
+
+    private static void verifyUnderGoalBullet(Context context) {
+        BulletBar bullet = new BulletBar(context);
+        bullet.setData("가슴", "kg", 15.0, 30.0, R.color.chart_chest);
+        Bitmap image = render(bullet, 2 * bullet.dp(180));
+        try {
+            View plot = bullet.getChildAt(0);
+            int end = plot.getLeft() + plot.getWidth() / 2;
+            int y = plot.getTop() + plot.getHeight() / 2;
+            check(image.getPixel(end - bullet.dp(4), y) == context.getColor(R.color.chart_chest),
+                    "under-goal chest actual");
+            int edge = image.getPixel(end - 1, y);
+            int track = image.getPixel(end + bullet.dp(4), y);
+            check(track == context.getColor(R.color.chart_grid), "under-goal track");
+            float a = Color.luminance(edge), b = Color.luminance(track);
+            float contrast = (Math.max(a, b) + 0.05f) / (Math.min(a, b) + 0.05f);
+            check(contrast >= 3, "under-goal chest end against rendered track: " + contrast);
+        } finally {
+            image.recycle();
+        }
     }
 
     private static Context configuration(Context target, float scale, int orientation) {
@@ -206,19 +259,23 @@ public final class DashboardChartsRenderTest extends Instrumentation {
     }
 
     private static void assertSummary(ViewGroup host, ChartView chart, String value) {
-        CharSequence summary = chart.summary();
-        check(summary != null && summary.toString().contains(value), "summary expected " + value + " in " + summary);
-        View caption = chart.getChildAt(chart.getChildCount() - 1);
         // Android populates the node's content description only while the caption is attached.
         host.addView(chart);
         try {
-            check(caption.isAttachedToWindow(), "caption window attachment " + chart.getClass());
-            AccessibilityNodeInfo node = caption.createAccessibilityNodeInfo();
-            check(node != null && TextUtils.equals(summary, node.getContentDescription()),
-                    "accessibility node summary mismatch " + chart.getClass());
+            assertAttachedSummary(chart, value);
         } finally {
             host.removeView(chart);
         }
+    }
+
+    private static void assertAttachedSummary(ChartView chart, String value) {
+        CharSequence summary = chart.summary();
+        check(summary != null && summary.toString().contains(value), "summary expected " + value + " in " + summary);
+        View caption = chart.getChildAt(chart.getChildCount() - 1);
+        check(caption.isAttachedToWindow(), "caption window attachment " + chart.getClass());
+        AccessibilityNodeInfo node = caption.createAccessibilityNodeInfo();
+        check(node != null && TextUtils.equals(summary, node.getContentDescription()),
+                "accessibility node summary mismatch " + chart.getClass());
     }
 
     private static void checkLabels(View view) {

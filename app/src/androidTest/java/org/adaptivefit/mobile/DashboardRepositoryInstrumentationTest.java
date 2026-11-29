@@ -5,7 +5,9 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
+import android.database.CursorWindow;
 import android.database.DatabaseErrorHandler;
+import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 import android.os.Build;
@@ -18,9 +20,12 @@ import android.util.Log;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -30,6 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Runs against unique synthetic files under the target cache, isolated from app records. */
 public final class DashboardRepositoryInstrumentationTest extends Instrumentation {
@@ -52,8 +59,9 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
         Fixture fixture = new Fixture(getTargetContext());
         try (WorkoutStore workouts = new WorkoutStore(fixture);
              CoachingStore coaching = new CoachingStore(fixture)) {
-            check(fixture.directory.mkdir(), "synthetic cache directory");
             TimeZone.setDefault(TimeZone.getTimeZone(SEOUL.getId()));
+            verifyRealEmpty(getTargetContext(), worker);
+            check(fixture.directory.mkdir(), "synthetic cache directory");
             DashboardRepository repository = new DashboardRepository(fixture);
             verifyEmpty(repository, fixture, worker);
             SQLiteDatabase db = workouts.getWritableDatabase();
@@ -61,9 +69,11 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
             FeedbackRepository feedback = new FeedbackRepository(workouts, coaching);
             verifyFeedback(repository, feedback, worker);
             check(new File(fixture.prefs, "coaching.xml.bak").exists(), "read renamed backup");
+            verifyConcurrentSnapshot(fixture, db, worker);
             insertBulk(db);
             long elapsedMs = verifyStrictMode(repository, fixture, worker);
-            result.putString("stream", "PASS: day, week and month parity, zone change, goals and weight fallback. "
+            result.putString("stream", "PASS: unchanged real empty-store tree, legacy cursor snapshot with WAL insert, "
+                    + "day, week and month parity, zone change, goals and weight fallback. "
                     + "30,000 synthetic sets, 0 main-thread StrictMode violations, elapsed_ms=" + elapsedMs + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
@@ -74,6 +84,24 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
             TimeZone.setDefault(previous);
         }
         finish(status, result);
+    }
+
+    private static void verifyRealEmpty(Context target, ExecutorService worker) throws Exception {
+        Context application = target.getApplicationContext();
+        Path root = application.getDataDir().toPath();
+        Path databases = root.resolve("databases");
+        check(Files.notExists(databases), "clear the test app's data before the real empty-store check");
+        Set<Path> before = fileTree(root);
+        DashboardAggregation.Snapshot empty = new DashboardRepository(application)
+                .readAsync(MONDAY, MONDAY.plusDays(1), worker).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        check(empty.days().isEmpty(), "real empty-store result");
+        check(Files.notExists(databases) && before.equals(fileTree(root)), "real empty read changed the file tree");
+    }
+
+    private static Set<Path> fileTree(Path root) throws Exception {
+        try (Stream<Path> paths = Files.walk(root)) {
+            return paths.map(root::relativize).collect(Collectors.toSet());
+        }
     }
 
     private static void verifyEmpty(DashboardRepository repository, Fixture fixture, ExecutorService worker)
@@ -151,6 +179,55 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
         }
     }
 
+    private static void verifyConcurrentSnapshot(Fixture fixture, SQLiteDatabase writer, ExecutorService worker)
+            throws Exception {
+        check(writer.enableWriteAheadLogging(), "WAL writer must commit between cursor windows");
+        LocalDate day = MONDAY.plusDays(7);
+        long start = DashboardDateRange.day(day, SEOUL).from();
+        int initialSets = 256;
+        writer.execSQL("WITH RECURSIVE sets(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM sets WHERE i<?) "
+                        + "INSERT INTO actual(exercise,weight,reps,partial,recorded_at) SELECT ?, '60', 10, 0, ?+i FROM sets",
+                new Object[]{initialSets, EXERCISE, start});
+        writer.execSQL("INSERT INTO daily_goal(day,kind,exercise,weight,reps,sets,minutes) VALUES "
+                + "(?,'weight',?,'75',8,3,0)", new Object[]{day.toString(), EXERCISE});
+
+        AtomicInteger inserts = new AtomicInteger();
+        DashboardRepository legacy = new DashboardRepository(fixture, true, (reader, driver, table, query) -> {
+            check(reader.isReadOnly(), "legacy reader opened a writable database");
+            SQLiteCursor cursor = new SQLiteCursor(driver, table, query) {
+                @Override public boolean onMove(int oldPosition, int newPosition) {
+                    CursorWindow window = getWindow();
+                    if (oldPosition >= 0 && newPosition >= window.getStartPosition() + window.getNumRows()
+                            && inserts.get() == 0) {
+                        // Sort the committed row before every original set so the last goal would shift out.
+                        writer.execSQL("INSERT INTO actual(exercise,weight,reps,partial,recorded_at)"
+                                + " VALUES(?, '100', 10, 0, ?)", new Object[]{EXERCISE, start});
+                        inserts.incrementAndGet();
+                    }
+                    return super.onMove(oldPosition, newPosition);
+                }
+            };
+            cursor.setWindow(new CursorWindow("legacy dashboard snapshot", 4096));
+            return cursor;
+        });
+
+        DashboardAggregation.Snapshot snapshot = legacy.readAsync(day, day.plusDays(1), worker)
+                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        check(inserts.get() == 1, "fixture did not insert at a cursor-window boundary");
+        BigDecimal volume = BigDecimal.valueOf(initialSets * 600L);
+        check(snapshot.sets().size() == initialSets
+                        && snapshot.exercises().get(EXERCISE).volume().compareTo(volume) == 0,
+                "legacy snapshot mixed pre- and post-insert sets");
+        check(snapshot.days().get(day).goals().equals(List.of(new DashboardAggregation.DailyGoal(
+                "weight", EXERCISE, new BigDecimal("75"), 8, 3, 0))), "legacy snapshot lost the existing goal");
+
+        DashboardAggregation.Snapshot next = new DashboardRepository(fixture).readAsync(day, day.plusDays(1), worker)
+                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        check(next.sets().size() == initialSets + 1
+                        && next.exercises().get(EXERCISE).volume().compareTo(volume.add(BigDecimal.valueOf(1000))) == 0,
+                "fresh read did not see the committed set");
+    }
+
     private long verifyStrictMode(DashboardRepository repository, Fixture fixture, ExecutorService worker)
             throws Exception {
         check(Build.VERSION.SDK_INT >= 28, "StrictMode listener requires API 28");
@@ -188,27 +265,18 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
 
     private static final class Fixture extends ContextWrapper {
         final String name = "chart-test-" + UUID.randomUUID();
-        final File directory, prefs;
+        final File directory, databases, prefs;
         volatile CountDownLatch readGate;
 
         Fixture(Context context) {
             super(context);
             directory = new File(context.getCacheDir(), name);
+            databases = new File(directory, "databases");
             prefs = new File(directory, "shared_prefs");
         }
 
         @Override public Context getApplicationContext() { return this; }
-        @Override public File getDataDir() { return directory; }
-
-        void writeLegacyWeights() throws Exception {
-            check(prefs.mkdir(), "create synthetic preferences directory");
-            Files.write(new File(prefs, "coaching.xml.bak").toPath(),
-                    ("<map><string name=\"" + MONDAY + "\">61</string><string name=\""
-                            + MONDAY.plusDays(1) + "\">62.5</string></map>")
-                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        }
-
-        @Override public File getDatabasePath(String file) {
+        @Override public File getDataDir() {
             CountDownLatch gate = readGate;
             if (gate != null) {
                 check(Looper.myLooper() != Looper.getMainLooper(), "database path requested on main");
@@ -219,11 +287,22 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
                     throw new AssertionError(interrupted);
                 }
             }
-            return new File(directory, file);
+            return directory;
         }
+
+        void writeLegacyWeights() throws Exception {
+            check(prefs.mkdir(), "create synthetic preferences directory");
+            Files.write(new File(prefs, "coaching.xml.bak").toPath(),
+                    ("<map><string name=\"" + MONDAY + "\">61</string><string name=\""
+                            + MONDAY.plusDays(1) + "\">62.5</string></map>")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+
+        @Override public File getDatabasePath(String file) { return new File(databases, file); }
 
         @Override public SQLiteDatabase openOrCreateDatabase(String file, int mode, SQLiteDatabase.CursorFactory factory,
                                                               DatabaseErrorHandler errors) {
+            check(databases.isDirectory() || databases.mkdir(), "create synthetic databases directory");
             return SQLiteDatabase.openOrCreateDatabase(getDatabasePath(file).getPath(), factory, errors);
         }
 
@@ -232,8 +311,9 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
         }
 
         void remove() {
-            SQLiteDatabase.deleteDatabase(new File(directory, "workouts.db"));
-            SQLiteDatabase.deleteDatabase(new File(directory, "coaching.db"));
+            SQLiteDatabase.deleteDatabase(getDatabasePath("workouts.db"));
+            SQLiteDatabase.deleteDatabase(getDatabasePath("coaching.db"));
+            databases.delete();
             new File(prefs, "coaching.xml.bak").delete();
             prefs.delete();
             directory.delete();
