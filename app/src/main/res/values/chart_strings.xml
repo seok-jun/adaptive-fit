@@ -1,0 +1,29 @@
+<resources>
+    <string name="chart_lower_label">하체</string>
+    <string name="chart_chest_label">가슴</string>
+    <string name="chart_back_label">등</string>
+    <string name="chart_estimated_one_rep_max">추정 1RM</string>
+    <string name="chart_empty">%1$s. 기록 없음.</string>
+    <string name="chart_trend">%1$s. %2$d개 측정. 마지막 %3$s %4$s.</string>
+    <string name="chart_goal_value">목표 %1$s %2$s</string>
+    <string name="chart_over_value">목표보다 %1$s %2$s 초과</string>
+    <string name="chart_bullet_over">100%% 초과 · 목표보다 %1$s %2$s 많음</string>
+    <string name="chart_bar_value">%1$s %2$s %3$s</string>
+    <string name="chart_summary_pair">%1$s · %2$s</string>
+    <string name="chart_heatmap_label">12주 운동 기록</string>
+    <string name="chart_heatmap_summary">%1$s. 총 %2$d일 기록.</string>
+    <string name="chart_heatmap_week">%1$s – %2$s. 7일 중 %3$d일 기록.</string>
+    <string name="chart_heatmap_today">오늘 %1$s</string>
+    <string name="chart_heatmap_date_level">%1$s %2$s</string>
+    <string name="chart_heatmap_legend">활동량 · 0 기록 없음 · 1 낮음 · 2 보통 · 3 높음 · 4 매우 높음</string>
+    <string-array name="chart_heatmap_levels">
+        <item>0 기록 없음</item>
+        <item>1단계</item>
+        <item>2단계</item>
+        <item>3단계</item>
+        <item>4단계</item>
+    </string-array>
+    <string name="chart_dot_summary">%1$s. %2$d세트. 무게 %3$s–%4$s kg. 구간 반복 %5$d세트. 강조 %6$d세트.</string>
+    <string name="chart_date_range">날짜 %1$s – %2$s</string>
+    <string name="chart_share_label">%1$s %2$s</string>
+</resources>

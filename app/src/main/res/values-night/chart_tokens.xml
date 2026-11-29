@@ -1,0 +1,21 @@
+<resources>
+    <color name="chart_lower">#5FD69A</color>
+    <color name="chart_lower_soft">#3E8A66</color>
+    <color name="chart_chest">#3F7BEA</color>
+    <color name="chart_back">#A98BFF</color>
+    <color name="chart_cardio">#FF9150</color>
+    <color name="chart_evidence">#FF6FA8</color>
+    <color name="chart_evidence_text">#FF8DBB</color>
+    <color name="chart_body">#45C8DD</color>
+    <color name="chart_body_soft">#2F7A87</color>
+    <color name="chart_grid">#2A332F</color>
+    <color name="chart_heat_1">#2E8A60</color>
+    <color name="chart_heat_2">#3FAE7B</color>
+    <color name="chart_heat_3">#5ECF97</color>
+    <color name="chart_heat_4">#8FE6B8</color>
+    <color name="chart_cell_edge">#66746D</color>
+    <color name="chart_on_lower">#0B1410</color>
+    <color name="chart_on_chest">#0B1410</color>
+    <color name="chart_on_back">#0B1410</color>
+    <color name="chart_heat_0">@color/surface</color>
+</resources>

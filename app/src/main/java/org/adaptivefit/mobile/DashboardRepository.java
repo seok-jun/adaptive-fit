@@ -1,0 +1,157 @@
+package org.adaptivefit.mobile;
+
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
+import android.database.sqlite.SQLiteException;
+import android.os.Build;
+import android.os.Looper;
+import android.util.Xml;
+
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+
+/** Reads existing data without opening either store's create or upgrade path. */
+public final class DashboardRepository {
+    private final Context context;
+
+    public DashboardRepository(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    /**
+     * Schedules a half-open date range on a caller-owned worker executor. An absent DB is empty.
+     * SQLite and data errors complete the future exceptionally. UI consumers must post back to main.
+     */
+    public CompletableFuture<DashboardAggregation.Snapshot> readAsync(
+            LocalDate start, LocalDate end, Executor worker) {
+        DashboardDateRange range = new DashboardDateRange(start, end, ZoneId.systemDefault());
+        return CompletableFuture.supplyAsync(() -> read(range), worker);
+    }
+
+    DashboardAggregation.Snapshot read(DashboardDateRange range) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IllegalStateException("Dashboard database reads require a worker thread");
+        }
+        DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
+        try (SQLiteDatabase workouts = open("workouts.db", 5)) {
+            if (workouts != null) {
+                if (Build.VERSION.SDK_INT >= 35) {
+                    // Cursor windows may be filled separately. Keep a single read snapshot on newer Android.
+                    workouts.beginTransactionReadOnly();
+                    try {
+                        readWorkouts(workouts, range, result);
+                        workouts.setTransactionSuccessful();
+                    } finally {
+                        workouts.endTransaction();
+                    }
+                } else {
+                    readWorkouts(workouts, range, result);
+                }
+            }
+        }
+        readWeights(range, result);
+        return result.build();
+    }
+
+    private SQLiteDatabase open(String name, int version) {
+        File path = context.getDatabasePath(name);
+        if (!path.exists()) return null;
+        SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
+                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot access dashboard database"); });
+        try {
+            if (db.getVersion() != version) throw new SQLiteException("Dashboard database schema is not ready");
+            return db;
+        } catch (RuntimeException failure) {
+            db.close();
+            throw failure;
+        }
+    }
+
+    // One bounded query serves workouts and goals on versions without read-only transactions.
+    private static final String WORKOUTS =
+            "SELECT 0, recorded_at, id, exercise, weight, reps, partial, NULL, NULL FROM actual "
+            + "WHERE recorded_at>=? AND recorded_at<? "
+            + "UNION ALL SELECT 1, ended_at, id, NULL, NULL, cardio_minutes, 0, NULL, NULL FROM workout_session "
+            + "WHERE kind='cardio' AND ended_at>=? AND ended_at<? "
+            + "UNION ALL SELECT 2, 0, 0, exercise, weight, reps, sets, kind, day FROM daily_goal "
+            + "WHERE kind='weight' AND day>=? AND day<? "
+            + "UNION ALL SELECT 3, 0, 0, exercise, weight, minutes, 0, kind, day FROM daily_goal "
+            + "WHERE kind='cardio' AND day>=? AND day<? "
+            + "ORDER BY 1, 2, 3, 9, 4";
+
+    private static void readWorkouts(SQLiteDatabase db, DashboardDateRange range,
+                                     DashboardAggregation.Builder result) {
+        String from = Long.toString(range.from()), until = Long.toString(range.until());
+        String start = range.start().toString(), end = range.end().toString();
+        String[] args = {from, until, from, until, start, end, start, end};
+        try (Cursor rows = db.rawQuery(WORKOUTS, args)) {
+            while (rows.moveToNext()) {
+                switch (rows.getInt(0)) {
+                    case 0 -> result.set(rows.getLong(2), rows.getLong(1), rows.getString(3),
+                            new BigDecimal(rows.getString(4)), rows.getInt(5), rows.getInt(6));
+                    case 1 -> result.cardio(rows.getLong(1), rows.getLong(5));
+                    case 2 -> result.goal(LocalDate.parse(rows.getString(8)), new DashboardAggregation.DailyGoal(
+                            rows.getString(7), rows.getString(3), new BigDecimal(rows.getString(4)),
+                            rows.getInt(5), rows.getInt(6), 0));
+                    case 3 -> result.goal(LocalDate.parse(rows.getString(8)), new DashboardAggregation.DailyGoal(
+                            rows.getString(7), rows.getString(3), null, 0, 0, rows.getInt(5)));
+                    default -> throw new IllegalStateException("Unknown dashboard row");
+                }
+            }
+        }
+    }
+
+    private void readWeights(DashboardDateRange range, DashboardAggregation.Builder result) {
+        String start = range.start().toString(), end = range.end().toString();
+        Map<String, String> values = new TreeMap<>();
+        try (SQLiteDatabase coaching = open("coaching.db", 1)) {
+            if (coaching != null) {
+                try (Cursor rows = coaching.rawQuery("SELECT key,value FROM coaching WHERE key>=? AND key<?",
+                        new String[]{start, end})) {
+                    while (rows.moveToNext()) values.put(rows.getString(0), rows.getString(1));
+                }
+            }
+        }
+        readLegacyWeights(start, end, values);
+        values.forEach((key, value) ->
+                result.weight(LocalDate.parse(key), CoachingStore.positiveDecimal(value, '.')));
+    }
+    // SharedPreferences can restore its backup by renaming it. Read the settled legacy file
+    // directly so that a dashboard read can never perform that recovery write.
+    private void readLegacyWeights(String start, String end, Map<String, String> values) {
+        File prefs = new File(context.getDataDir(), "shared_prefs");
+        File backup = new File(prefs, "coaching.xml.bak");
+        File file = backup.exists() ? backup : new File(prefs, "coaching.xml");
+        if (!file.exists()) return;
+        try (FileInputStream input = new FileInputStream(file)) {
+            XmlPullParser parser = Xml.newPullParser();
+            parser.setInput(input, null);
+            parser.nextTag();
+            parser.require(XmlPullParser.START_TAG, null, "map");
+            while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                if (parser.getEventType() != XmlPullParser.START_TAG || parser.getDepth() != 2) continue;
+                String key = parser.getAttributeValue(null, "name");
+                if (key == null || key.compareTo(start) < 0 || key.compareTo(end) >= 0 || values.containsKey(key)) {
+                    continue;
+                }
+                parser.require(XmlPullParser.START_TAG, null, "string");
+                values.put(key, parser.nextText());
+            }
+        } catch (IOException | XmlPullParserException failure) {
+            throw new IllegalStateException("Cannot read legacy dashboard measurements", failure);
+        }
+    }
+}
