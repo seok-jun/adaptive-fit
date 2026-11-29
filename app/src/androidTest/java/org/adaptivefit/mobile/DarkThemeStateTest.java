@@ -25,6 +25,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.util.TimeZone;
 import java.util.function.Predicate;
 
 /** Run on a fresh synthetic API 36 fixture with device night mode initially set to no. */
@@ -55,6 +59,7 @@ public final class DarkThemeStateTest extends Instrumentation {
                     "set the device to light with cmd uimode night no before running");
             try (WorkoutStore workouts = new WorkoutStore(context)) {
                 verifyWeight(workouts);
+                verifyDayRollover(workouts);
                 verifyCardio(workouts);
             } finally {
                 try {
@@ -63,7 +68,8 @@ public final class DarkThemeStateTest extends Instrumentation {
                     if (nightRequested) requestNight(false);
                 }
             }
-            result.putString("stream", "PASS set draft and session, cardio draft and receipt");
+            result.putString("stream", "PASS set draft and session, cardio draft and receipt\n"
+                    + "PASS previous day set draft saved once, next recommendation 8");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(error));
@@ -114,6 +120,69 @@ public final class DarkThemeStateTest extends Instrumentation {
             require(first(Switch.class).isChecked() && first(Spinner.class).getVisibility() == View.VISIBLE
                     && first(Spinner.class).getSelectedItemPosition() == 2, "three partial repetitions");
         });
+    }
+
+    private void verifyDayRollover(WorkoutStore workouts) throws Exception {
+        String exercise = getTargetContext().getResources().getStringArray(R.array.exercises)[1];
+        workouts.configure(exercise, new BigDecimal("100"), 8);
+        TimeZone original = TimeZone.getDefault();
+        // Use adjacent dates in this process and keep both well away from midnight.
+        int utcHour = LocalTime.now(ZoneOffset.UTC).getHour();
+        boolean nearNoon = utcHour >= 10 && utcHour < 14;
+        TimeZone earlier = TimeZone.getTimeZone(nearNoon ? "GMT-18:00" : "GMT-12:00");
+        TimeZone later = TimeZone.getTimeZone(nearNoon ? "GMT+06:00" : "GMT+12:00");
+        try {
+            TimeZone.setDefault(earlier);
+            LocalDate yesterday = LocalDate.now();
+            DailyGoals goals = new DailyGoals(workouts);
+            goals.save(exercise, yesterday, new DailyCoach.Target(new BigDecimal("110"), 12, 3, 0));
+            long session = workouts.openWeight();
+            open(screenIntent(MainActivity.class));
+            onMain(this, () -> {
+                button(screen.getString(R.string.choose_exercise)).performClick();
+                button(exercise).performClick();
+                assertRecommendation(12);
+                button(screen.getString(R.string.edit_weight, "110")).performClick();
+                first(EditText.class).setText("95");
+                first(Switch.class).setChecked(true);
+                first(Spinner.class).setSelection(2);
+            });
+            TimeZone.setDefault(later);
+            LocalDate today = LocalDate.now();
+            require(today.equals(yesterday.plusDays(1)) && goals.target(exercise, today) == null,
+                    "next day has no daily goal");
+            switchTheme(true);
+            assertSetDraft(true);
+            onMain(this, () -> {
+                Button count = assertRecommendation(12);
+                require(count.isEnabled() && count.performClick(), "save the restored twelve-rep draft");
+            });
+            waitForIdleSync();
+            try (Cursor rows = workouts.getReadableDatabase().rawQuery(
+                    "SELECT weight,reps,partial,session_id FROM actual WHERE exercise=?", new String[]{exercise})) {
+                require(rows.getCount() == 1 && rows.moveToFirst() && "95".equals(rows.getString(0))
+                                && rows.getInt(1) == 12 && rows.getInt(2) == 3 && rows.getLong(3) == session,
+                        "previous-day draft saved once as 95 kg, 12 reps, 3 partial in the open session");
+            }
+            onMain(this, () -> {
+                assertRecommendation(8);
+                require(screen.findViewById(android.R.id.content).findViewWithTag(12) == null,
+                        "stale twelve-rep button removed");
+                require(!first(Switch.class).isChecked() && "100".contentEquals(first(EditText.class).getText()),
+                        "next set starts with the current plan");
+            });
+            switchTheme(false);
+        } finally {
+            TimeZone.setDefault(original);
+            closeScreen();
+        }
+    }
+
+    private Button assertRecommendation(int reps) {
+        Button count = screen.findViewById(android.R.id.content).findViewWithTag(reps);
+        require(count != null && screen.getString(R.string.recommended, reps).contentEquals(count.getText()),
+                "recommended count is " + reps);
+        return count;
     }
 
     private static void assertSetRows(WorkoutStore workouts, long session, boolean afterSave) {

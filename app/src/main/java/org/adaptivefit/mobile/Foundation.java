@@ -25,6 +25,10 @@ final class Foundation {
     static void applySystemBars(Window window, View content, boolean lightNavigationBar) {
         int mode = content.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean light = mode != Configuration.UI_MODE_NIGHT_YES;
+        if (Build.VERSION.SDK_INT >= 29) {
+            // The window and inset content already supply the theme's canvas behind the bar.
+            window.setNavigationBarContrastEnforced(false);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {

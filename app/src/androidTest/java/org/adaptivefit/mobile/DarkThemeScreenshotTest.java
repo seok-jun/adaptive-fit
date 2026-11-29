@@ -34,18 +34,21 @@ import java.util.concurrent.TimeUnit;
 
 /** Captures the rendered app windows on a fresh synthetic fixture, once per device theme. */
 @TargetApi(36)
-public final class DarkThemeScreenshotTest extends Instrumentation {
+public class DarkThemeScreenshotTest extends Instrumentation {
     private static final int TIMEOUT_SECONDS = 10;
     private static final int REPS = 8;
     private static final BigDecimal LOAD = new BigDecimal("100");
 
-    private record WindowSample(int x, int y, int width, int height) {}
+    record WindowSample(int x, int y, int width, int height) {}
+    record CaptureOutput(String directory, String prefix, String successLabel) {}
 
     private final StringBuilder evidence = new StringBuilder();
     private String theme;
     private int nightConfiguration;
     private int canvas;
     private File directory;
+    private CaptureOutput output;
+    private boolean capturesPassed = true;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -74,16 +77,25 @@ public final class DarkThemeScreenshotTest extends Instrumentation {
                             && target.getSharedPreferences("coach_connection", Context.MODE_PRIVATE).getAll().isEmpty(),
                     "requires fresh synthetic app data with no coaching connection");
 
-            directory = new File(target.getCacheDir(), "theme-shots");
+            output = captureOutput(target, theme);
+            directory = new File(target.getCacheDir(), output.directory());
             require(directory.isDirectory() || directory.mkdirs(), "create " + directory);
             captureScreens(target);
-            summary = "PASS " + theme + " six window screenshots";
-            status = Activity.RESULT_OK;
+            if (capturesPassed) {
+                summary = "PASS " + output.prefix() + " six " + output.successLabel();
+                status = Activity.RESULT_OK;
+            } else {
+                summary = "FAIL " + output.prefix() + " screenshot assertions";
+            }
         } catch (Throwable error) {
             summary = "FAIL " + theme + " " + Log.getStackTraceString(error);
         }
         result.putString("stream", summary + "\n" + evidence);
         finish(status, result);
+    }
+
+    CaptureOutput captureOutput(Context target, String deviceTheme) {
+        return new CaptureOutput("theme-shots", deviceTheme, "window screenshots");
     }
 
     private void captureScreens(Context target) throws Exception {
@@ -169,7 +181,10 @@ public final class DarkThemeScreenshotTest extends Instrumentation {
             root.invalidate();
         });
         WindowSample sample = frame.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        capturesPassed &= captureFrame(activity, name, sample);
+    }
 
+    boolean captureFrame(Activity activity, String name, WindowSample sample) throws Exception {
         Bitmap png = Bitmap.createBitmap(sample.width(), sample.height(), Bitmap.Config.ARGB_8888);
         CompletableFuture<Integer> copy = new CompletableFuture<>();
         try {
@@ -179,16 +194,25 @@ public final class DarkThemeScreenshotTest extends Instrumentation {
             require(status == PixelCopy.SUCCESS, name + " PixelCopy status " + status);
             int pixel = png.getPixel(sample.x(), sample.y());
             require(pixel == canvas, name + " canvas pixel " + rgb(pixel) + ", expected " + rgb(canvas));
-            File output = new File(directory, theme + "-" + name + ".png");
-            try (FileOutputStream stream = new FileOutputStream(output)) {
-                require(png.compress(Bitmap.CompressFormat.PNG, 100, stream), "write " + output);
-            }
-            evidence.append("PASS ").append(name).append(" canvas=").append(rgb(pixel))
-                    .append(" x=").append(sample.x()).append(" y=").append(sample.y())
-                    .append(" PNG=").append(output.getAbsolutePath()).append('\n');
+            File pngFile = savePng(png, name);
+            recordEvidence("PASS " + name + " canvas=" + rgb(pixel) + " x=" + sample.x() + " y=" + sample.y()
+                    + " PNG=" + pngFile.getAbsolutePath());
+            return true;
         } finally {
             if (copy.isDone()) png.recycle();
         }
+    }
+
+    final File savePng(Bitmap png, String name) throws Exception {
+        File file = new File(directory, output.prefix() + "-" + name + ".png");
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            require(png.compress(Bitmap.CompressFormat.PNG, 100, stream), "write " + file);
+        }
+        return file;
+    }
+
+    final void recordEvidence(String line) {
+        evidence.append(line).append('\n');
     }
 
     private void waitForWindow(Activity activity, String name) throws Exception {
@@ -234,11 +258,11 @@ public final class DarkThemeScreenshotTest extends Instrumentation {
         return null;
     }
 
-    private static String rgb(int color) {
+    static String rgb(int color) {
         return String.format(Locale.ROOT, "#%06X", color & 0xffffff);
     }
 
-    private static void require(boolean condition, String message) {
+    static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
 }

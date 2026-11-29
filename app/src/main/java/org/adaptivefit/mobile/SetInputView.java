@@ -54,6 +54,9 @@ public final class SetInputView extends LinearLayout {
         TextView plan = Foundation.text(context, R.style.FitLabel, true);
         plan.setText(R.string.plan);
         addView(plan);
+        nextWeight = suggestedWeight;
+        nextReps = suggestedReps;
+        nextCounts = counts;
         displayedReps = suggestedReps;
         metric = Foundation.text(context, R.style.FitMetric, false);
         metric.setText(Foundation.measurement(context.getString(R.string.result,
@@ -254,6 +257,8 @@ public final class SetInputView extends LinearLayout {
         draft.putInt("partialReps", selectedPartialCount());
         draft.putInt("displayedReps", displayedReps);
         draft.putIntArray("displayedCounts", displayedCounts);
+        draft.putString("recommendedWeight", nextWeight.toPlainString());
+        draft.putBoolean("refreshRecommendation", deferredUpdate || dailyTarget);
         return draft;
     }
 
@@ -273,6 +278,10 @@ public final class SetInputView extends LinearLayout {
             partial.setChecked(true);
             partialCount.setSelection(segment - 1);
         }
+        // The draft owns its displayed inputs. The new view already has the current plan.
+        String currentWeight = nextWeight.toPlainString();
+        deferredUpdate = draft.getBoolean("refreshRecommendation") || displayedReps != nextReps
+                || !currentWeight.equals(draft.getString("recommendedWeight", currentWeight));
         updateEnabledCounts();
     }
 

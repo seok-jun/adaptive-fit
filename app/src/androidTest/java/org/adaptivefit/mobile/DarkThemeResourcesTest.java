@@ -53,12 +53,12 @@ public final class DarkThemeResourcesTest extends Instrumentation {
             require(getTargetContext().checkSelfPermission(Manifest.permission.CAMERA)
                     == PackageManager.PERMISSION_GRANTED, "grant camera permission to the synthetic fixture");
             boolean dark = "dark".equals(expectedMode);
-            verify(MainActivity.class, STATUS | NAVIGATION, dark, false);
-            verify(CoachingActivity.class, STATUS | NAVIGATION, dark, false);
-            verify(FeedbackActivity.class, STATUS | NAVIGATION, dark, false);
-            verify(DailyCoachActivity.class, STATUS, dark, false);
-            verify(CoachSettingsActivity.class, STATUS, dark, true);
-            verify(CameraSelectionActivity.class, STATUS, dark, true);
+            verify(MainActivity.class, dark, false);
+            verify(CoachingActivity.class, dark, false);
+            verify(FeedbackActivity.class, dark, false);
+            verify(DailyCoachActivity.class, dark, false);
+            verify(CoachSettingsActivity.class, dark, true);
+            verify(CameraSelectionActivity.class, dark, true);
             result.putString("stream", "PASS " + expectedMode + " palettes, system bars and protected screens");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
@@ -67,7 +67,7 @@ public final class DarkThemeResourcesTest extends Instrumentation {
         }
     }
 
-    private void verify(Class<? extends Activity> type, int lightBars, boolean dark, boolean secure) throws Exception {
+    private void verify(Class<? extends Activity> type, boolean dark, boolean secure) throws Exception {
         Activity screen = startActivitySync(new Intent(getTargetContext(), type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             waitForIdleSync();
@@ -84,12 +84,19 @@ public final class DarkThemeResourcesTest extends Instrumentation {
                 View root = content.getChildAt(0);
                 require(root.getBackground() instanceof ColorDrawable canvas && canvas.getColor() == expected[0],
                         name + " screen canvas");
+                TypedValue background = new TypedValue();
+                for (int attr : new int[]{android.R.attr.windowBackground, android.R.attr.statusBarColor,
+                        android.R.attr.navigationBarColor}) {
+                    require(screen.getTheme().resolveAttribute(attr, background, true)
+                                    && background.data == expected[0],
+                            name + " " + screen.getResources().getResourceEntryName(attr) + " canvas");
+                }
                 int appearance = screen.getWindow().getInsetsController().getSystemBarsAppearance();
-                require((appearance & (STATUS | NAVIGATION)) == (dark ? 0 : lightBars), name + " bar appearance");
+                require((appearance & (STATUS | NAVIGATION)) == (dark ? 0 : STATUS | NAVIGATION),
+                        name + " both bar icon requests match the " + expectedMode + " canvas");
                 require(((screen.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0)
                         == secure, name + " capture policy");
 
-                TypedValue background = new TypedValue();
                 require(screen.getTheme().resolveAttribute(android.R.attr.colorBackground, background, true)
                         && background.data == (dark ? 0xff303030 : 0xfffafafa), name + " Material theme background");
                 Button recommended = new Button(screen);

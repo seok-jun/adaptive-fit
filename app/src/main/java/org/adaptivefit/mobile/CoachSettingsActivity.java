@@ -67,7 +67,7 @@ public final class CoachSettingsActivity extends Activity {
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
         setContentView(scroll);
-        Foundation.applySystemBars(getWindow(), scroll, false);
+        Foundation.applySystemBars(getWindow(), scroll, true);
 
         label(getString(R.string.coach_settings_title), true);
         status = label("", false);

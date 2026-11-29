@@ -74,7 +74,7 @@ public final class DailyCoachActivity extends Activity {
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
         setContentView(scroll);
-        Foundation.applySystemBars(getWindow(), scroll, false);
+        Foundation.applySystemBars(getWindow(), scroll, true);
         label(column, getString(R.string.daily_coach_title), true);
         connection = label(column, "", false);
         connection.setTag("daily_connection");

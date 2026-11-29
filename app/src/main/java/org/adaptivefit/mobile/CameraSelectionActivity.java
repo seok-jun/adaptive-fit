@@ -89,6 +89,7 @@ public final class CameraSelectionActivity extends Activity
             return insets;
         });
         setContentView(page);
+        Foundation.applySystemBars(getWindow(), page, true);
         message = Foundation.text(this, R.style.FitBody, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         message.setText(R.string.camera_guide);
