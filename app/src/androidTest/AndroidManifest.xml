@@ -20,4 +20,5 @@
     <instrumentation android:name="org.adaptivefit.mobile.DashboardRepositoryInstrumentationTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DarkThemeResourcesTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DarkThemeStateTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.DarkThemeScreenshotTest" android:targetPackage="org.adaptivefit.mobile" />
 </manifest>
