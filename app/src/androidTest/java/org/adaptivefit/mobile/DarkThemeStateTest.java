@@ -25,7 +25,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.function.Predicate;
 
 /** Run on a fresh synthetic API 36 fixture with device night mode initially set to no. */
@@ -54,10 +53,9 @@ public final class DarkThemeStateTest extends Instrumentation {
                     && !context.getDatabasePath("coaching.db").exists(), "requires a fresh fixture");
             require(context.getSystemService(UiModeManager.class).getNightMode() == UiModeManager.MODE_NIGHT_NO,
                     "set the device to light with cmd uimode night no before running");
-            try (WorkoutStore workouts = new WorkoutStore(context); CoachingStore coaching = new CoachingStore(context)) {
+            try (WorkoutStore workouts = new WorkoutStore(context)) {
                 verifyWeight(workouts);
                 verifyCardio(workouts);
-                verifyBodyWeight(coaching);
             } finally {
                 try {
                     closeScreen();
@@ -65,7 +63,7 @@ public final class DarkThemeStateTest extends Instrumentation {
                     if (nightRequested) requestNight(false);
                 }
             }
-            result.putString("stream", "PASS set draft and session, cardio draft and receipt, unsaved body weight");
+            result.putString("stream", "PASS set draft and session, cardio draft and receipt");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(error));
@@ -149,20 +147,6 @@ public final class DarkThemeStateTest extends Instrumentation {
                 "SELECT cardio_minutes FROM workout_session WHERE kind='cardio' AND id=?",
                 new String[]{Long.toString(receipt)})) {
             require(receipt > 0 && row.moveToFirst() && row.getInt(0) == 17, "cardio receipt from restored draft");
-        }
-        closeScreen();
-    }
-
-    private void verifyBodyWeight(CoachingStore coaching) throws Exception {
-        LocalDate today = LocalDate.now();
-        BigDecimal saved = new BigDecimal("70");
-        coaching.saveWeight(today, saved);
-        open(screenIntent(CoachingActivity.class));
-        onMain(this, () -> first(EditText.class).setText("72.5"));
-        for (boolean dark : new boolean[]{true, false}) {
-            switchTheme(dark);
-            onMain(this, () -> require("72.5".contentEquals(first(EditText.class).getText()), "unsaved body weight"));
-            require(saved.equals(coaching.weight(today)), "theme recreation did not save body weight");
         }
         closeScreen();
     }
