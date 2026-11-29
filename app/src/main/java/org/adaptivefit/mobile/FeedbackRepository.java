@@ -3,11 +3,9 @@ package org.adaptivefit.mobile;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.TemporalAdjusters;
 import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
@@ -17,21 +15,17 @@ final class FeedbackRepository {
 
     record Range(LocalDate start, LocalDate end, ZoneId zone) {
         static Range of(LocalDate day, Unit unit, ZoneId zone) {
-            LocalDate start = switch (unit) {
-                case DAY -> day;
-                case WEEK -> day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-                case MONTH -> day.withDayOfMonth(1);
+            DashboardDateRange range = switch (unit) {
+                case DAY -> DashboardDateRange.day(day, zone);
+                case WEEK -> DashboardDateRange.week(day, zone);
+                case MONTH -> DashboardDateRange.month(day, zone);
             };
-            LocalDate end = switch (unit) {
-                case DAY -> start.plusDays(1);
-                case WEEK -> start.plusWeeks(1);
-                case MONTH -> start.plusMonths(1);
-            };
-            return new Range(start, end, zone);
+            return new Range(range.start(), range.end(), range.zone());
         }
 
-        long from() { return start.atStartOfDay(zone).toInstant().toEpochMilli(); }
-        long until() { return end.atStartOfDay(zone).toInstant().toEpochMilli(); }
+        private DashboardDateRange dates() { return new DashboardDateRange(start, end, zone); }
+        long from() { return dates().from(); }
+        long until() { return dates().until(); }
         String label() { return start.equals(end.minusDays(1)) ? start.toString() : start + " ~ " + end.minusDays(1); }
     }
 

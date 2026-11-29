@@ -1,0 +1,9 @@
+<resources>
+    <!-- Same order as R.array.exercises. -->
+    <string-array name="chart_exercise_body_parts" translatable="false">
+        <item>LOWER</item>
+        <item>CHEST</item>
+        <item>BACK</item>
+        <item>LOWER</item>
+    </string-array>
+</resources>
