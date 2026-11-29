@@ -26,6 +26,8 @@ import static org.adaptivefit.mobile.DashboardAggregation.SetPoint;
 // Constructed programmatically with a report that defines the chart's range and data.
 @SuppressLint("ViewConstructor")
 final class ExerciseRecordsPlot extends ChartView {
+    private static final int POINT_TARGET_DP = 48;
+
     private record Mark(SetPoint point, float x, float y, float radius) {}
 
     private record Location(LocalDate date, BigDecimal kg) {
@@ -104,7 +106,7 @@ final class ExerciseRecordsPlot extends ChartView {
                 float y = position(point.kg().doubleValue(), 0, max, bounds.bottom, bounds.top);
                 int count = counts.get(location);
                 if (count > 1) {
-                    float span = Math.min(bounds.width(), Math.min(dp(56), dp(28) * (count - 1f)));
+                    float span = Math.min(bounds.width(), dp(POINT_TARGET_DP) * (count - 1f));
                     float first = Math.max(bounds.left, Math.min(x - span / 2, bounds.right - span));
                     int slot = slots.merge(location, 1, Integer::sum) - 1;
                     x = first + span * slot / (count - 1);
@@ -209,7 +211,7 @@ final class ExerciseRecordsPlot extends ChartView {
     }
 
     private int nearest(float x, float y) {
-        float distance = dp(24);
+        float distance = dp(POINT_TARGET_DP) / 2f;
         float ringDistance = dp(2);
         int citedOutline = -1;
         int nearest = -1;
@@ -239,7 +241,9 @@ final class ExerciseRecordsPlot extends ChartView {
         details.setText(label);
         plot.setContentDescription(label);
         details.setVisibility(VISIBLE);
-        details.post(() -> details.requestRectangleOnScreen(new Rect(0, 0, details.getWidth(), details.getHeight())));
+        // A smooth scroll can intercept the next tap on the plot.
+        details.post(() -> details.requestRectangleOnScreen(
+                new Rect(0, 0, details.getWidth(), details.getHeight()), true));
     }
 
     private String dateLabel(LocalDate date) { return ExerciseRecordsDates.format(date, report.end()); }

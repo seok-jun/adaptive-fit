@@ -10,11 +10,15 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -23,7 +27,6 @@ import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.text.NumberFormat;
@@ -36,6 +39,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -109,7 +114,8 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                     + "unavailable, zero and positive goal counts; full Korean date summaries in English locale; "
                     + "all four period buttons visible; dashboard entries, DAY summary, empty, recent five, expansion, "
                     + "cardio, evidence, restoration, store digests and contrast.\nScreenshots: files/"
-                    + screenshotName("top") + ", files/" + screenshotName("body") + "\n");
+                    + screenshotName("top") + ", files/" + screenshotName("body")
+                    + ", files/" + screenshotName("plot") + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL\n" + Log.getStackTraceString(failure));
@@ -321,7 +327,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         return null;
     }
 
-    private void verifyListAndRestore(Context app) throws IOException {
+    private void verifyListAndRestore(Context app) throws Exception {
         open(ExerciseRecordsActivity.intent(app), "records_exercise");
         ui(window -> {
             List<View> rows = tagged(window, "records_exercise");
@@ -437,7 +443,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         close();
     }
 
-    private void verifyEvidence(Context app) throws IOException {
+    private void verifyEvidence(Context app) throws Exception {
         open(ExerciseRecordsActivity.evidenceIntent(app, BENCH, today, new long[]{CITED, 999_999}),
                 "records_evidence_banner");
         ui(window -> {
@@ -449,25 +455,12 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             check(first(window, "records_clear").getHeight() >= dp(app, 48), "clear touch size");
             first(window, "records_period_ALL").performClick();
         });
-        await("records_plot_surface");
-        captureReportBody(app);
-        ui(window -> {
-            View plot = first(window, "records_plot_surface");
-            check(hasEvidencePixel(plot), "cited dot has pink outline");
-            float x = plot.getWidth() - dp(app, 24) + dp(app, 5);
-            float bottom = plot.getHeight() - dp(app, 24);
-            float y = bottom - (bottom - dp(app, 21)) * 60 / 85;
-            long now = SystemClock.uptimeMillis();
-            MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
-            MotionEvent up = MotionEvent.obtain(now, now + 5, MotionEvent.ACTION_UP, x, y, 0);
-            try {
-                check(plot.dispatchTouchEvent(down) && plot.dispatchTouchEvent(up), "dot responds to tap");
-            } finally {
-                down.recycle();
-                up.recycle();
-            }
-        });
-        waitForIdleSync();
+        View plot = awaitView(current, root -> first(root, "records_plot_surface"), "evidence plot");
+        captureReportCards(app);
+        AtomicReference<Rect> outline = new AtomicReference<>();
+        ui(window -> outline.set(citationRow(plot)));
+        Rect ring = outline.get();
+        tapPlot(plot, new Point(ring.right - 1, ring.centerY()));
         ui(window -> {
             View details = first(window, "records_point_details");
             check(details.isShown() && text(details).equals(expectedDate(today) + " · 60 kg × 8회 · 구간 반복 2회"),
@@ -495,18 +488,26 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 "records_evidence_banner");
         View plot = awaitView(current, root -> first(root, "records_plot_surface"), "overlap plot");
         AtomicReference<Rect> outline = new AtomicReference<>();
-        runOnMainSync(() -> {
-            int bottom = plot.getHeight() - dp(app, 24);
-            int y = Math.round(bottom - (bottom - dp(app, 21)) * 60f / 65f);
-            outline.set(evidencePixels(plot, y));
+        AtomicReference<Rect> lastDot = new AtomicReference<>();
+        ui(window -> {
+            Rect ring = citationRow(plot);
+            outline.set(ring);
+            Rect dot = plotPixels(plot, R.color.chart_lower_soft, ring.centerY(), ring.right);
+            check(!dot.isEmpty(), "last 60 kg dot is rendered to the right of the citation");
+            check(dot.centerX() - ring.centerX() >= dp(app, 48) - 1, "60 kg dot centers are at least 48 dp apart");
+            lastDot.set(dot);
         });
         Rect ring = outline.get();
-        check(!ring.isEmpty(), "first 60 kg set has a rendered citation outline");
+        Rect dot = lastDot.get();
         String cited = expectedDate(date) + " · 60 kg × 8회 · 구간 반복 2회";
         String last = expectedDate(date) + " · 60 kg × 5회 · 구간 반복 0회";
-        tapPlot(plot, new Point(ring.right - 1, ring.top));
+        tapPlot(plot, new Point(ring.left, ring.centerY()));
         ui(window -> verifyPoint(window, cited));
-        tapPlot(plot, new Point(ring.centerX() + dp(app, 28), ring.top));
+        tapPlot(plot, new Point(dot.centerX(), dot.centerY()));
+        ui(window -> verifyPoint(window, last));
+        tapPlot(plot, new Point(ring.left, ring.centerY()));
+        ui(window -> verifyPoint(window, cited));
+        tapPlot(plot, new Point(dot.centerX(), dot.centerY() + dp(app, 23)));
         ui(window -> {
             verifyPoint(window, last);
             check(plot.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null),
@@ -698,29 +699,57 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
-    private void captureReportBody(Context app) throws IOException {
+    private void captureReportCards(Context app) throws Exception {
+        ui(window -> scrollToCard(window, "records_best"));
         ui(window -> {
-            ScrollView scroll = (ScrollView) ((ViewGroup) window).getChildAt(0);
             View best = first(window, "records_best");
-            scroll.scrollTo(0, ((View) best.getParent()).getTop());
+            fullyVisible((View) best.getParent());
+            fullyVisible(best);
         });
+        capture(app, "body");
+
+        ui(window -> scrollToCard(window, "records_plot"));
         ui(window -> {
-            fullyVisible(first(window, "records_best"));
+            fullyVisible((View) first(window, "records_plot").getParent());
             fullyVisible(first(window, "records_plot_surface"));
             for (String tag : PERIODS) fullyVisible(first(window, tag));
             verifyTouchTargets(window);
         });
-        capture(app, "body");
+        capture(app, "plot");
     }
 
-    private void capture(Context context, String section) throws IOException {
-        Bitmap image = getUiAutomation().takeScreenshot();
-        check(image != null, "screenshot");
+    private static void scrollToCard(View window, String cardChildTag) {
+        ScrollView scroll = (ScrollView) ((ViewGroup) window).getChildAt(0);
+        View card = (View) first(window, cardChildTag).getParent();
+        scroll.scrollTo(0, card.getTop());
+    }
+
+    private void capture(Context context, String section) throws Exception {
+        Activity activity = current;
+        View decor = activity.getWindow().getDecorView();
+        CompletableFuture<Void> frame = new CompletableFuture<>();
+        runOnMainSync(() -> {
+            if (Build.VERSION.SDK_INT >= 29 && decor.isHardwareAccelerated()) {
+                decor.getViewTreeObserver().registerFrameCommitCallback(() -> frame.complete(null));
+            } else {
+                decor.postOnAnimation(() -> decor.postOnAnimation(() -> frame.complete(null)));
+            }
+            decor.invalidate();
+        });
+        frame.get(10, TimeUnit.SECONDS);
+        Bitmap image = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        CompletableFuture<Integer> copy = new CompletableFuture<>();
         File file = new File(context.getFilesDir(), screenshotName(section));
-        try (FileOutputStream output = new FileOutputStream(file)) {
-            check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "PNG encoding");
+        try {
+            runOnMainSync(() -> PixelCopy.request(activity.getWindow(), image, copy::complete,
+                    new Handler(Looper.getMainLooper())));
+            int status = copy.get(10, TimeUnit.SECONDS);
+            check(status == PixelCopy.SUCCESS, section + " screenshot PixelCopy status " + status);
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "PNG encoding");
+            }
         } finally {
-            image.recycle();
+            if (copy.isDone()) image.recycle();
         }
     }
 
@@ -729,10 +758,18 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private static boolean hasEvidencePixel(View plot) {
-        return !evidencePixels(plot, -1).isEmpty();
+        return !plotPixels(plot, R.color.chart_evidence, -1, 0).isEmpty();
     }
 
-    private static Rect evidencePixels(View plot, int row) {
+    private static Rect citationRow(View plot) {
+        Rect outline = plotPixels(plot, R.color.chart_evidence, -1, 0);
+        check(!outline.isEmpty(), "cited dot has a rendered pink outline");
+        Rect row = plotPixels(plot, R.color.chart_evidence, outline.centerY(), 0);
+        check(!row.isEmpty(), "citation outline crosses its center row");
+        return row;
+    }
+
+    private static Rect plotPixels(View plot, int color, int row, int left) {
         int width = plot.getWidth();
         int height = row < 0 ? plot.getHeight() : 1;
         Bitmap rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -744,10 +781,11 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             plot.draw(canvas);
             int[] pixels = new int[width * height];
             rendered.getPixels(pixels, 0, width, 0, 0, width, height);
-            int expected = plot.getContext().getColor(R.color.chart_evidence);
+            int expected = plot.getContext().getColor(color);
             for (int index = 0; index < pixels.length; index++) {
-                if (pixels[index] == expected) {
-                    int x = index % width, pixelY = y + index / width;
+                int x = index % width;
+                if (x >= left && pixels[index] == expected) {
+                    int pixelY = y + index / width;
                     hit.union(x, pixelY, x + 1, pixelY + 1);
                 }
             }
