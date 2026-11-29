@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class DailyCoachActivity extends Activity {
     private WorkoutStore workouts;
@@ -41,6 +42,8 @@ public final class DailyCoachActivity extends Activity {
     private CoachLink.Link activeLink;
     private long activeRevision;
     private Thread worker;
+    // Cleared with the answer, so a question that is no longer on screen is not sent.
+    private AtomicBoolean live;
     private boolean resumed;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable timeout = () -> {
@@ -205,6 +208,8 @@ public final class DailyCoachActivity extends Activity {
     private void clearAnswer() {
         active = null;
         activeLink = null;
+        if (live != null) live.set(false);
+        live = null;
         ui.removeCallbacks(timeout);
         if (worker != null) {
             worker.interrupt();
@@ -294,6 +299,8 @@ public final class DailyCoachActivity extends Activity {
         active = request;
         activeLink = link;
         activeRevision = snapshot.revision();
+        AtomicBoolean wanted = new AtomicBoolean(true);
+        live = wanted;
         message(R.string.daily_coach_wait);
         Context app = getApplicationContext();
         worker = new Thread(() -> {
@@ -301,7 +308,7 @@ public final class DailyCoachActivity extends Activity {
             DailyCoach.Failure.Kind kind = null;
             try {
                 // Each explicit question is its own billed call and can be retried after a failure.
-                response = CoachLink.send(app, link, request);
+                response = CoachLink.send(app, link, request, wanted::get);
             } catch (Exception failure) {
                 kind = DailyCoach.Failure.of(failure);
             }

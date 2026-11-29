@@ -180,6 +180,49 @@ public final class CoachProviderTest extends Instrumentation {
             install(exchange -> FakeHttp.Answer.ok(openAi((String) item[0])));
             check(failure(coach, cardio()) == item[1], "accepted invalid reply: " + item[0]);
         }
+
+        stage = "strict reply JSON: what a lenient parser would accept is refused";
+        String valid = reply("req-cardio-1", good, "{\"minutes\":20}");
+        String[] lenient = {
+                valid.replace("\"requestId\":", "requestId:"),
+                valid.replace("\"minutes\":", "minutes:"),
+                valid.replace('"', '\''),
+                valid.replace("\"req-cardio-1\"", "'req-cardio-1'"),
+                "/* note */" + valid,
+                "// note\n" + valid,
+                "# note\n" + valid,
+                valid.replace("{\"minutes\":20}", "{\"minutes\":20 /* min */}"),
+                valid.replace("\"feedback\":\"어제 목표 30분 중 20분을 했어요.\"", "\"feedback\":어제"),
+                valid.replace("{\"minutes\":20}", "{\"minutes\":20,}"),
+                valid.replace(good, "[\"" + CARDIO_REF + "\",]"),
+                valid.replace("\"refs\":", "\"refs\"=>"),
+                valid.replace(",\"refs\"", ";\"refs\""),
+                valid.replace("\"requestId\":\"req-cardio-1\"", "\"requestId\":\"req-other\",\"requestId\":\"req-cardio-1\""),
+                valid.replace("\"requestId\":\"req-cardio-1\"", "\"requestId\":\"req-cardio-1\",\"requestId\":\"req-cardio-1\""),
+                reply("req-cardio-1", good, "{\"minutes\":20,\"minutes\":25}"),
+                reply("req-cardio-1", good, "{\"minutes\":{\"value\":20}}"),
+                reply("req-cardio-1", good, "{\"minutes\":[20]}"),
+                reply("req-cardio-1", good, "{\"minutes\":" + nested(20_000) + "}"),
+                valid.replace("{\"requestId\"", "{\"extra\":" + nested(20_000) + ",\"requestId\""),
+                reply("req-cardio-1", good, nested(20_000)),
+                reply("req-cardio-1", good, "{\"minutes\":2e1}"),
+                reply("req-cardio-1", good, "{\"minutes\":020}"),
+                reply("req-cardio-1", good, "{\"minutes\":+20}"),
+                reply("req-cardio-1", good, "{\"minutes\":20e999999999}"),
+                reply("req-cardio-1", good, "{\"minutes\":true}"),
+                reply("req-cardio-1", good, "NULL"),
+                reply("req-cardio-1", good, "Null"),
+                valid + valid,
+                "[" + valid + "]",
+                "\"" + valid.replace("\"", "\\\"") + "\"",
+        };
+        for (String text : lenient) {
+            install(exchange -> FakeHttp.Answer.ok(openAi(text)));
+            check(failure(coach, cardio()) == DailyCoach.Failure.Kind.INVALID,
+                    "accepted non-strict reply: " + (text.length() > 200 ? text.substring(0, 200) + "…" : text));
+        }
+        install(exchange -> FakeHttp.Answer.ok(openAi(" \n" + valid + "\n ")));
+        check(coach.answer(cardio()).proposal().minutes() == 20, "surrounding whitespace is valid JSON");
         install(exchange -> FakeHttp.Answer.ok("```json\n" + "x" + "\n```"));
         check(failure(coach, cardio()) == DailyCoach.Failure.Kind.INVALID, "non-JSON body");
 
@@ -262,6 +305,15 @@ public final class CoachProviderTest extends Instrumentation {
                 {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8,\"sets\":3000000000}", "sets beyond int"},
                 {"req-cardio-1", CARDIO_REF, "{\"minutes\":3000000000}", "minutes beyond int"},
                 {"req-cardio-1", CARDIO_REF, "{\"minutes\":0}", "zero minutes"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":1e-400,\"reps\":8,\"sets\":3}", "vanishing weight exponent"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":4e999999999,\"reps\":8,\"sets\":3}", "huge weight exponent"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":4e9999999999,\"reps\":8,\"sets\":3}", "exponent beyond int"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":1.0000000000000000000000000000001,\"reps\":8,\"sets\":3}",
+                        "weight digits beyond the stored text"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":\"40\",\"reps\":8,\"sets\":3}", "weight as a string"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8,\"sets\":3,\"kg\":41}", "duplicate weight"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8e0,\"sets\":3}", "reps with an exponent"},
+                {"req-weight-1", WEIGHT_REF, "{\"kg\":40,\"reps\":8,\"sets\":3,\"minutes\":20}", "mixed units"},
         };
         for (Object[] item : unrepresentable) {
             install(exchange -> FakeHttp.Answer.ok(anthropic(reply((String) item[0], "[\"" + item[1] + "\"]",
@@ -269,6 +321,24 @@ public final class CoachProviderTest extends Instrumentation {
             check(failure(coach, "req-cardio-1".equals(item[0]) ? cardio() : weight())
                     == DailyCoach.Failure.Kind.INVALID, "accepted " + item[3]);
         }
+        // Established valid weights keep working in every JSON number form.
+        Object[][] weights = {{"4.75e1", "47.5"}, {"0", "0"}, {"0.0", "0"}, {"40.50", "40.5"}, {"1.2E3", "1200"},
+                {"1200.125", "1200.125"}};
+        for (Object[] item : weights) {
+            install(exchange -> FakeHttp.Answer.ok(anthropic(reply("req-weight-1", "[\"" + WEIGHT_REF + "\"]",
+                    "{\"kg\":" + item[0] + ",\"reps\":8,\"sets\":3}"), "end_turn")));
+            BigDecimal kg = coach.answer(weight()).proposal().kg();
+            check(kg.compareTo(new BigDecimal((String) item[1])) == 0 && kg.toPlainString().equals(item[1]),
+                    "valid weight " + item[0] + " read as " + kg.toPlainString());
+        }
+    }
+
+    /** Arrays nested {@code depth} deep, the kind of input a recursive parser descends into before validating. */
+    private static String nested(int depth) {
+        StringBuilder text = new StringBuilder(depth * 2);
+        for (int i = 0; i < depth; i++) text.append('[');
+        for (int i = 0; i < depth; i++) text.append(']');
+        return text.toString();
     }
 
     private void checkTransportFailures() throws Exception {

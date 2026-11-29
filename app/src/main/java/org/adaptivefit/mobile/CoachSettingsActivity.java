@@ -38,6 +38,8 @@ public final class CoachSettingsActivity extends Activity {
     private EditText key;
     private CheckBox consent;
     private int vendor = -1, model = -1, effort = -1;
+    // The provider the typed key was entered for; a key is never offered to another provider.
+    private CoachModels.Vendor keyVendor;
     // Incremented whenever the draft provider or key changes, so a late model list is ignored.
     private int draft;
 
@@ -116,8 +118,12 @@ public final class CoachSettingsActivity extends Activity {
             showModels(null, null);
         }
         vendorPicker.setOnItemSelectedListener(selected(position -> {
+            // The first callback only reports the initial selection; it must not clear a key typed meanwhile.
             if (position == vendor) return;
             vendor = position;
+            // A key typed for the previous provider is discarded with its draft, not sent to this one.
+            key.setText("");
+            keyVendor = null;
             invalidate();
         }));
         modelPicker.setOnItemSelectedListener(selected(position -> {
@@ -134,7 +140,10 @@ public final class CoachSettingsActivity extends Activity {
         key.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void afterTextChanged(Editable s) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { invalidate(); }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                keyVendor = s.length() == 0 ? null : vendor();
+                invalidate();
+            }
         });
         showStatus();
     }
@@ -271,16 +280,20 @@ public final class CoachSettingsActivity extends Activity {
                 : getString(R.string.coach_settings_revoked, CoachLink.label(saved)));
     }
 
-    /** The typed key, or the saved key when the draft keeps the saved provider. */
-    private String draftKey() {
+    /**
+     * The key typed for this provider, or the saved key when it belongs to this provider. Which vendor a
+     * key is for is tracked, never guessed from its prefix.
+     */
+    private String draftKey(CoachModels.Vendor target) {
         String typed = key.getText().toString().trim();
-        if (!typed.isEmpty()) return typed;
+        if (!typed.isEmpty()) return keyVendor == target ? typed : null;
         CoachSettings.Connection saved = CoachSettings.active(this);
-        return saved != null && saved.vendor == vendor() ? saved.key() : null;
+        return saved != null && saved.vendor == target ? saved.key() : null;
     }
 
     private void list() {
-        String secret = draftKey();
+        CoachModels.Vendor target = vendor();
+        String secret = draftKey(target);
         if (secret == null) {
             key.setError(getString(R.string.coach_settings_key_missing));
             return;
@@ -290,7 +303,6 @@ public final class CoachSettingsActivity extends Activity {
             return;
         }
         int token = ++draft;
-        CoachModels.Vendor target = vendor();
         listStatus.setText(R.string.coach_settings_listing);
         new Thread(() -> {
             List<CoachModels.Choice> found = Collections.emptyList();
@@ -321,7 +333,8 @@ public final class CoachSettingsActivity extends Activity {
 
     private void save() {
         CoachModels.Choice choice = choice();
-        String secret = draftKey();
+        CoachModels.Vendor target = vendor();
+        String secret = draftKey(target);
         if (choice == null) {
             result.setText(R.string.coach_settings_pick_model);
             return;
@@ -340,7 +353,7 @@ public final class CoachSettingsActivity extends Activity {
             return;
         }
         try {
-            CoachSettings.save(this, vendor(), choice.id(), level, choice.efforts(), choice.adaptive(), secret);
+            CoachSettings.save(this, target, choice.id(), level, choice.efforts(), choice.adaptive(), secret);
         } catch (Exception failure) {
             result.setText(R.string.coach_settings_save_failed);
             showStatus();
@@ -359,17 +372,18 @@ public final class CoachSettingsActivity extends Activity {
             CoachSettings.revoke(this);
             result.setText(R.string.coach_settings_revoked_done);
         } catch (Exception failure) {
-            result.setText(R.string.coach_settings_save_failed);
+            // Nothing is sent from now on in this process, but the device did not store the opt-out.
+            result.setText(R.string.coach_settings_revoke_failed);
         }
         consent.setChecked(false);
         showStatus();
     }
 
     private void delete() {
-        CoachSettings.delete(this);
+        boolean removed = CoachSettings.delete(this);
         key.setText("");
         invalidate();
-        result.setText(R.string.coach_settings_deleted);
+        result.setText(removed ? R.string.coach_settings_deleted : R.string.coach_settings_delete_failed);
         showStatus();
     }
 }

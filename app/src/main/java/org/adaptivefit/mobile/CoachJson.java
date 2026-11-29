@@ -1,15 +1,22 @@
 package org.adaptivefit.mobile;
 
+import android.util.JsonReader;
+import android.util.JsonToken;
+import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.json.JSONTokener;
 
 /** The request fields both vendors receive and the strict reply both must return. */
 final class CoachJson {
@@ -23,8 +30,12 @@ final class CoachJson {
                     + " \"proposal\": null 또는 오늘 목표}",
             "kind가 weight이면 proposal은 {\"kg\": 0 이상 숫자, \"reps\": 1~100 정수, \"sets\": 1 이상 정수}.",
             "kind가 cardio이면 proposal은 {\"minutes\": 1 이상 정수}. 다른 단위나 키를 섞지 마세요.");
-    private static final List<String> KEYS = Arrays.asList("requestId", "feedback", "refs", "proposal");
-    private static final int MAX_FEEDBACK = 4000;
+    // The reply text is already inside a size-bounded envelope; these bound what one reply may hold.
+    private static final int MAX_FEEDBACK = 4000, MAX_TEXT = 64 * 1024, MAX_REFS = 64, MAX_NUMBER = 32;
+    // Structure, JSON whitespace, number characters and the letters of true, false and null.
+    private static final String OUTSIDE_STRINGS = "{}[]:, \t\n\r0123456789+-.eEtrufalsn";
+    private static final Pattern INTEGER = Pattern.compile("-?(?:0|[1-9][0-9]*)");
+    private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 
     private CoachJson() {}
 
@@ -54,71 +65,141 @@ final class CoachJson {
         return new JSONObject().put("kg", target.kg()).put("reps", target.reps()).put("sets", target.sets());
     }
 
-    /** Reads the assistant text into a response and rejects anything the app could not verify. */
+    /**
+     * Reads the assistant text into a response and rejects anything the app could not verify. A strict
+     * android.util.JsonReader follows the reply schema token by token: comments, single quotes, bare names,
+     * unquoted values, trailing commas, duplicate or unknown keys and trailing input are refused, and no value
+     * is entered deeper than the proposal object, so hostile nesting is refused before it is read.
+     */
     static DailyCoach.Response reply(String text, DailyCoach.Request request) throws DailyCoach.Failure {
-        try {
-            String body = text.trim();
-            if (body.startsWith("```")) {
-                int start = body.indexOf('\n');
-                if (start < 0 || !body.endsWith("```")) throw invalid();
-                body = body.substring(start + 1, body.length() - 3).trim();
+        String body = text.trim();
+        if (body.startsWith("```")) {
+            int start = body.indexOf('\n');
+            if (start < 0 || !body.endsWith("```")) throw invalid();
+            body = body.substring(start + 1, body.length() - 3).trim();
+        }
+        if (body.length() > MAX_TEXT || !plainJson(body)) throw invalid();
+        boolean cardio = request.exercise() == null;
+        String id = null, feedback = null;
+        List<String> refs = null;
+        DailyCoach.Target target = null;
+        try (JsonReader json = new JsonReader(new StringReader(body))) {
+            json.setLenient(false);
+            json.beginObject();
+            Set<String> seen = new HashSet<>();
+            while (json.hasNext()) {
+                String name = json.nextName();
+                if (!seen.add(name)) throw invalid();
+                switch (name) {
+                    case "requestId" -> id = string(json);
+                    case "feedback" -> feedback = string(json);
+                    case "refs" -> refs = refs(json);
+                    case "proposal" -> target = proposal(json, cardio);
+                    default -> throw invalid();
+                }
             }
-            JSONTokener tokens = new JSONTokener(body);
-            Object value = tokens.nextValue();
-            if (!(value instanceof JSONObject json) || tokens.nextClean() != '\0') throw invalid();
-            for (Iterator<String> keys = json.keys(); keys.hasNext(); ) {
-                if (!KEYS.contains(keys.next())) throw invalid();
-            }
-            if (!(json.opt("requestId") instanceof String id) || !(json.opt("feedback") instanceof String feedback)
-                    || feedback.length() > MAX_FEEDBACK || !(json.opt("refs") instanceof JSONArray array)) {
-                throw invalid();
-            }
-            List<String> refs = new ArrayList<>();
-            for (int i = 0; i < array.length(); i++) {
-                if (!(array.opt(i) instanceof String ref)) throw invalid();
-                if (!refs.contains(ref)) refs.add(ref);
-            }
-            Object proposal = json.opt("proposal");
-            DailyCoach.Target target = proposal == null || proposal == JSONObject.NULL ? null
-                    : proposal(proposal, request.exercise() == null);
-            DailyCoach.Response response = new DailyCoach.Response(id, feedback.trim(), refs, target);
-            if (!response.valid(request)) throw invalid();
-            return response;
-        } catch (JSONException malformed) {
+            json.endObject();
+            if (json.peek() != JsonToken.END_DOCUMENT) throw invalid();
+        } catch (IOException | IllegalStateException | NumberFormatException malformed) {
             throw invalid();
         }
+        if (id == null || feedback == null || feedback.length() > MAX_FEEDBACK || refs == null) throw invalid();
+        DailyCoach.Response response = new DailyCoach.Response(id, feedback.trim(), refs, target);
+        if (!response.valid(request)) throw invalid();
+        return response;
     }
 
-    private static DailyCoach.Target proposal(Object value, boolean cardio) throws DailyCoach.Failure {
-        if (!(value instanceof JSONObject json)) throw invalid();
-        List<String> keys = new ArrayList<>();
-        for (Iterator<String> names = json.keys(); names.hasNext(); ) keys.add(names.next());
-        // DailyCoach.Target.valid owns the ranges; parsing only refuses values the app cannot represent.
-        DailyCoach.Target target;
-        if (cardio) {
-            if (!keys.equals(Collections.singletonList("minutes"))) throw invalid();
-            target = new DailyCoach.Target(null, 0, 0, integer(json.opt("minutes")));
-        } else {
-            if (keys.size() != 3 || !keys.containsAll(Arrays.asList("kg", "reps", "sets"))) throw invalid();
-            Object kg = json.opt("kg");
-            // org.json yields Integer, Long or Double, so the digits of a weight stay bounded by a double.
-            if (!(kg instanceof Integer || kg instanceof Long || kg instanceof Double real && Double.isFinite(real))) {
-                throw invalid();
+    /**
+     * An independent linear guard: outside strings only JSON's own characters may appear. It also covers
+     * member separators and literal spellings (';', NULL) that a JsonReader may tolerate when not lenient.
+     */
+    private static boolean plainJson(String body) {
+        boolean quoted = false;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (quoted) {
+                if (c == '\\') i++;
+                else if (c == '"') quoted = false;
+            } else if (c == '"') {
+                quoted = true;
+            } else if (OUTSIDE_STRINGS.indexOf(c) < 0) {
+                return false;
             }
-            BigDecimal weight = new BigDecimal(kg.toString()).stripTrailingZeros();
-            if (weight.scale() < 0) weight = weight.setScale(0);
-            target = new DailyCoach.Target(weight, integer(json.opt("reps")), integer(json.opt("sets")), 0);
         }
+        return !quoted;
+    }
+
+    private static String string(JsonReader json) throws IOException, DailyCoach.Failure {
+        if (json.peek() != JsonToken.STRING) throw invalid();
+        return json.nextString();
+    }
+
+    private static List<String> refs(JsonReader json) throws IOException, DailyCoach.Failure {
+        if (json.peek() != JsonToken.BEGIN_ARRAY) throw invalid();
+        List<String> refs = new ArrayList<>();
+        int count = 0;
+        json.beginArray();
+        while (json.hasNext()) {
+            if (++count > MAX_REFS) throw invalid();
+            String ref = string(json);
+            if (!refs.contains(ref)) refs.add(ref);
+        }
+        json.endArray();
+        return refs;
+    }
+
+    private static DailyCoach.Target proposal(JsonReader json, boolean cardio) throws IOException, DailyCoach.Failure {
+        if (json.peek() == JsonToken.NULL) {
+            json.nextNull();
+            return null;
+        }
+        if (json.peek() != JsonToken.BEGIN_OBJECT) throw invalid();
+        List<String> allowed = cardio ? Collections.singletonList("minutes") : Arrays.asList("kg", "reps", "sets");
+        Map<String, String> fields = new HashMap<>();
+        json.beginObject();
+        while (json.hasNext()) {
+            String name = json.nextName();
+            // Every field is a bare number; an object, array, string or literal is refused before it is read.
+            if (!allowed.contains(name) || json.peek() != JsonToken.NUMBER || fields.containsKey(name)) throw invalid();
+            // For a number token the reader returns the literal exactly as written.
+            fields.put(name, json.nextString());
+        }
+        json.endObject();
+        if (fields.size() != allowed.size()) throw invalid();
+        // DailyCoach.Target.valid owns the ranges; parsing only refuses values the app cannot represent.
+        DailyCoach.Target target = cardio ? new DailyCoach.Target(null, 0, 0, integer(fields.get("minutes")))
+                : new DailyCoach.Target(weight(fields.get("kg")), integer(fields.get("reps")),
+                        integer(fields.get("sets")), 0);
         if (!target.valid(cardio)) throw invalid();
         return target;
     }
 
-    private static int integer(Object value) throws DailyCoach.Failure {
-        // org.json keeps 8 as Integer/Long and 8.0 as Double, so a decimal count is rejected here.
-        if (!(value instanceof Integer || value instanceof Long)) throw invalid();
-        long number = ((Number) value).longValue();
+    /** A count written as a plain JSON integer: 8, never 8.0, 8e0 or 08, and within int. */
+    private static int integer(String literal) throws DailyCoach.Failure {
+        if (literal.length() > 11 || !INTEGER.matcher(literal).matches()) throw invalid();
+        long number = Long.parseLong(literal);
         if (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE) throw invalid();
         return (int) number;
+    }
+
+    /**
+     * A weight in any JSON number form (40, 42.5, 4.75e1) whose plain decimal text, as the goal row stores
+     * it, stays within MAX_NUMBER digits. An extreme exponent either way is refused without expanding it.
+     */
+    private static BigDecimal weight(String literal) throws DailyCoach.Failure {
+        if (literal.length() > MAX_NUMBER || !NUMBER.matcher(literal).matches()) throw invalid();
+        BigDecimal weight;
+        try {
+            weight = new BigDecimal(literal);
+        } catch (NumberFormatException unrepresentable) {
+            throw invalid();
+        }
+        if (weight.signum() == 0) return BigDecimal.ZERO;
+        weight = weight.stripTrailingZeros();
+        long integers = Math.max(1L, (long) weight.precision() - weight.scale());
+        long decimals = Math.max(0L, weight.scale());
+        if (integers + decimals > MAX_NUMBER) throw invalid();
+        return weight.scale() < 0 ? weight.setScale(0) : weight;
     }
 
     private static DailyCoach.Failure invalid() {

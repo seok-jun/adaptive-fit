@@ -58,10 +58,13 @@
 | --- | --- |
 | 질문 원문, 코칭 목표, 종목, 날짜·시간대, 어제·오늘 목표, 해당 운동의 일별 실제 합계와 최근 실제 기록 최대 10건(시각·무게·반복 또는 분·기록 식별자), 요청마다 새로 만든 요청 식별자 | 체중 등 신체 기록, 사진, 다른 종목 기록, 기간별 요약. 기간·완료 피드백은 계속 기기 안에서 계산합니다. |
 
-- **자동 코칭**은 웨이트 종목이나 유산소 입력 화면을 열거나 다시 돌아올 때 운동별·현지 날짜별로 한 번만 보냅니다. 보내기 직전에 시도를 기록하므로 실패, 앱 종료, 연결 변경 뒤에도 그날 다시 자동으로 보내지 않습니다. 화면을 떠나도 이미 보낸 요청의 유효한 답은 한 번 저장되어 같은 날 다시 열면 표시됩니다.
-- **질문**은 보낼 때마다 별도로 호출하고 실패하면 다시 보낼 수 있습니다. 제안을 적용하면 오늘 목표만 바뀝니다.
+- **자동 코칭**은 웨이트 종목이나 유산소 입력 화면을 열거나 다시 돌아올 때 운동별·현지 날짜별로 한 번만 보냅니다. 보내기 직전에 시도를 기록하므로 실패, 앱 종료, 연결 변경 뒤에도 그날 다시 자동으로 보내지 않습니다. 시도 기록은 지우지 않으므로 기기 날짜를 앞으로 옮겼다가 되돌려도 이미 시도한 날에 다시 보내지 않습니다. 화면을 떠나도 이미 보낸 요청의 유효한 답은 한 번 저장되어 같은 날 다시 열면 표시됩니다.
+- **질문**은 보낼 때마다 별도로 호출하고 실패하면 다시 보낼 수 있습니다. 질문을 고치거나 화면을 떠나면 아직 보내지 않은 이전 질문은 보내지 않습니다. 제안을 적용하면 오늘 목표만 바뀝니다.
+- 자동 코칭과 질문 모두 본문을 보내기 직전에 연결·동의, 현지 날짜와 시간대, 코칭 목표가 요청을 만들 때와 같은지 다시 확인하고, 달라졌으면 보내지 않습니다.
 - **동의 철회**나 **키 삭제**, 설정 저장은 즉시 효력이 있습니다. 아직 본문을 보내지 않은 요청은 보내지 않고, 전송 중이던 연결은 닫으며, 진행 중이던 요청의 답과 아직 적용하지 않은 제안은 사용하지 않고, 이미 저장한 목표는 그대로 둡니다. 질문 뒤에 같은 날 목표가 다른 곳에서 바뀌면 값이 원래대로 돌아왔더라도 이전 제안을 적용하지 않습니다.
-- 답은 요청 식별자·피드백·인용한 실제 기록 식별자·선택적 오늘 목표를 담은 JSON이어야 합니다. 앱은 요청 식별자 불일치, 요청에 없는 기록 인용, 웨이트(무게 kg·횟수·세트)와 유산소(분) 단위 혼합, 음수·소수 횟수, 잘린 답, 거절을 받아들이지 않습니다.
+- 동의 철회는 키를 다시 암호화하지 않고 기록하므로 Keystore 키를 읽을 수 없는 상태에서도 남습니다. 저장된 연결과 별도로 철회한 연결도 기록해 두어 둘 중 하나만 저장돼도 앱을 다시 열었을 때 이전 동의가 살아나지 않습니다. 기기가 철회나 삭제를 저장하지 못하면 화면에 실패를 알리고 다시 누르라고 안내합니다. 이때도 앱이 실행 중인 동안에는 보내지 않습니다. **키 삭제** 완료는 암호화된 키가 기기에서 지워졌을 때만 표시합니다.
+- 설정 화면에서 입력한 키는 입력할 때 선택한 공급자에만 씁니다. 공급자를 바꾸면 입력한 키를 지우고, 저장된 키는 그 키의 공급자에만 씁니다.
+- 답은 요청 식별자·피드백·인용한 실제 기록 식별자·선택적 오늘 목표를 담은 JSON이어야 합니다. 앱은 요청 식별자 불일치, 요청에 없는 기록 인용, 웨이트(무게 kg·횟수·세트)와 유산소(분) 단위 혼합, 음수·소수 횟수, 잘린 답, 거절을 받아들이지 않습니다. 답의 JSON은 엄격하게 읽어 주석, 작은따옴표, 따옴표 없는 키·값, 중복·알 수 없는 키, 정해진 깊이보다 깊은 값, 뒤에 붙은 내용을 거부합니다. 횟수·세트·분은 `8`처럼 정수로만 쓰고, 무게는 `42.5`·`4.75e1` 같은 JSON 숫자를 받되 저장하는 소수 표기가 32자리를 넘는 극단적인 지수는 거부합니다.
 
 | 화면 표시 | 원인 | 다음 동작 |
 | --- | --- | --- |
@@ -72,7 +75,9 @@
 | 형식·근거를 확인할 수 없음 / 출력 한도에서 잘림 / 답하지 않음 | 검증 실패·잘림·거절 | 질문을 바꿔 다시 보내기 |
 | 연결 설정이 바뀜 | 요청 뒤 설정 변경 | 새로 질문 |
 
-통신은 `api.openai.com`, `api.anthropic.com` HTTPS만 사용하고 리다이렉트를 따르지 않으며, 요청 본문은 재전송되지 않는 고정 길이로 한 번만 보냅니다. 응답 크기와 출력 토큰을 제한합니다(추론 기본값·medium 8,192, low 이하 4,096, high 16,384, xhigh·max 32,000 토큰). OpenAI는 `POST /v1/responses`에 `store: false`, `max_output_tokens`, 선택한 경우 `reasoning.effort`를 보내고 응답의 `output` 배열에서 완료된 assistant 메시지의 `output_text`만 읽습니다. Anthropic은 `POST /v1/messages`에 `anthropic-version: 2023-06-01`, `max_tokens`, 선택한 경우 `output_config.effort`, 모델이 지원하면 adaptive thinking을 보내고 `stop_reason`이 `end_turn`인 응답의 text 블록만 읽습니다. 키, 요청 본문, 공급자 오류 원문은 로그나 화면에 남기지 않습니다.
+AI 코칭 연결의 통신은 `api.openai.com`, `api.anthropic.com` HTTPS만 사용하고 리다이렉트를 따르지 않으며, 요청 본문은 재전송되지 않는 고정 길이로 한 번만 보냅니다. 응답 크기와 출력 토큰을 제한합니다(추론 기본값·medium 8,192, low 이하 4,096, high 16,384, xhigh·max 32,000 토큰). OpenAI는 `POST /v1/responses`에 `store: false`, `max_output_tokens`, 선택한 경우 `reasoning.effort`를 보내고 응답의 `output` 배열에서 완료된 assistant 메시지의 `output_text`만 읽습니다. Anthropic은 `POST /v1/messages`에 `anthropic-version: 2023-06-01`, `max_tokens`, 선택한 경우 `output_config.effort`, 모델이 지원하면 adaptive thinking을 보내고 `stop_reason`이 `end_turn`인 응답의 text 블록만 읽습니다. 키, 요청 본문, 공급자 오류 원문은 로그나 화면에 남기지 않습니다.
+
+이 두 호스트 제한은 AI 코칭 연결에 대한 것입니다. 이 연결 때문에 앱 전체에 INTERNET 권한이 생겼고, 카메라 글자 인식에 쓰는 ML Kit 번들 라이브러리에는 Google DataTransport 사용 통계 구성 요소가 들어 있습니다. 어떤 기능도 그 통계를 쓰지 않으므로 앱은 병합 매니페스트에서 DataTransport의 업로드 백엔드(CCT) 등록을 빼고, ONNX Runtime 사용 통계 초기화도 계속 제거합니다. 글자 인식은 기기 안에서 그대로 동작합니다. `LocalOnlyManifestTest`는 설치된 앱의 매니페스트 구성과 기기 내 인식 동작만 확인하며, 네트워크 트래픽을 측정해 확인한 것은 아닙니다.
 
 ## 이어지는 제품 목표
 앱 안에서 기록을 근거로 AI에게 질문하고, 필요할 때 프로그램을 조정하고 신체 변화도 추적한다.
@@ -102,6 +107,7 @@ debug APK는 app/build/outputs/apk/debug/app-debug.apk, release AAB는 app/build
 .\gradlew.bat :app:installDebug :app:installDebugAndroidTest
 $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
 & $adb shell am instrument -w org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachProviderTest
+& $adb shell am instrument -w org.adaptivefit.mobile.test/org.adaptivefit.mobile.LocalOnlyManifestTest
 & $adb shell pm clear org.adaptivefit.mobile
 & $adb shell am instrument -w org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachConnectionFlowTest
 & $adb shell am force-stop org.adaptivefit.mobile
@@ -122,5 +128,6 @@ $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
    & $adb shell am instrument -w -e confirm live-synthetic -e kind cardio org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachLiveSmokeTest
    & $adb shell am instrument -w -e confirm live-synthetic -e kind weight org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachLiveSmokeTest
    ```
-   결과에는 공급자·모델·추론 수준·Android SDK·소요 시간·요청 식별자 일치·인용 식별자·제안(분 또는 kg·회·세트)·합성 피드백이 나오며 키는 나오지 않는다. 어제 합계를 인용하고 올바른 단위의 제안이 있어야 PASS다.
-5. 결과를 공급자별로 기록하고 앱에서 **키 삭제**를 누른다. 다른 공급자로 1~4를 반복한다.
+   결과에는 공급자·모델·추론 수준·Android SDK·소요 시간·요청 식별자 일치·인용 식별자·제안(분 또는 kg·회·세트)·합성 피드백이 나오며 키는 나오지 않는다. 어제 합계를 인용하고 올바른 단위의 제안이 있으면 `PROTOCOL OK`다. 이것은 형식·식별자·단위·인용 검사일 뿐이며, 인용 식별자가 맞아도 피드백 문장이 틀릴 수 있으므로 의미 검증 통과가 아니다. 결과의 `semantic=UNVERIFIED` 줄과 숫자 언급 힌트는 판정이 아니다.
+5. 공급자마다 유산소 결과의 피드백이 어제 목표 30분을 계획으로, 20분을 실제 수행으로 구분해 말하는지 사람이 읽고 판단한다(웨이트는 목표 45kg × 10회 × 4세트와 실제 3세트·24회). 공급자·모델·추론 수준과 함께 프로토콜 결과와 의미 검토 결과를 따로 기록한다. 의미 검토를 하지 않은 공급자는 미검증으로 남긴다.
+6. 앱에서 **키 삭제**를 누르고 완료 문구를 확인한다. 다른 공급자로 1~5를 반복한다.

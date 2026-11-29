@@ -131,6 +131,8 @@ final class DefaultCoach {
         final List<DefaultCoach> observers = new ArrayList<>();
         final Runnable timeout = () -> finish(null, DailyCoach.Failure.Kind.TIMEOUT);
         Thread worker;
+        // Set on the main thread when the job ends; a worker still before the handoff then sends nothing.
+        volatile boolean done;
 
         Job(Context app, Scope scope, DailyCoach.Request request, CoachLink.Link link) {
             this.app = app;
@@ -144,7 +146,7 @@ final class DefaultCoach {
                 DailyCoach.Response result = null;
                 DailyCoach.Failure.Kind kind = null;
                 try {
-                    result = CoachLink.send(app, link, request);
+                    result = CoachLink.send(app, link, request, () -> !done);
                     if (result.proposal() == null) kind = DailyCoach.Failure.Kind.INVALID;
                 } catch (Exception failure) {
                     // Keep ordinary workout entry usable if the provider fails.
@@ -161,6 +163,7 @@ final class DefaultCoach {
         void finish(DailyCoach.Response response, DailyCoach.Failure.Kind failure) {
             if (pending.get(scope) != this) return;
             pending.remove(scope);
+            done = true;
             main.removeCallbacks(timeout);
             worker.interrupt();
             CoachHttp.abort(worker);

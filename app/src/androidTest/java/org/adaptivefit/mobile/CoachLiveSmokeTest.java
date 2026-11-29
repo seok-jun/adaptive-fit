@@ -13,6 +13,8 @@ import java.util.UUID;
  * Opt-in live check against the real provider (billed to the saved key). It reads only the
  * connection the tester saved in the app's own settings screen, and sends only the synthetic
  * request below. It never opens workouts.db, takes no key argument and never prints the key.
+ * Its result is a protocol result (request ID, citation, unit); whether the feedback is right is a
+ * separate check the tester records per provider.
  * Run with: am instrument -w -e confirm live-synthetic -e kind cardio|weight org.adaptivefit.mobile.test/org.adaptivefit.mobile.CoachLiveSmokeTest
  */
 public final class CoachLiveSmokeTest extends Instrumentation {
@@ -63,7 +65,7 @@ public final class CoachLiveSmokeTest extends Instrumentation {
             long started = android.os.SystemClock.elapsedRealtime();
             DailyCoach.Response response;
             try {
-                response = CoachLink.send(getTargetContext(), link, request);
+                response = CoachLink.sendSynthetic(getTargetContext(), link, request);
             } catch (DailyCoach.Failure failure) {
                 report.append("result=FAILED ").append(failure.kind).append('\n');
                 throw new AssertionError(report.toString());
@@ -78,10 +80,19 @@ public final class CoachLiveSmokeTest extends Instrumentation {
             report.append("feedback=").append(response.feedback()).append('\n');
             if (target == null || !target.valid(cardio)) throw new AssertionError("no proposal in the right unit\n" + report);
             if (!response.refs().contains(total)) throw new AssertionError("yesterday's total not cited\n" + report);
-            result.putString("stream", "PASS live synthetic coaching\n" + report);
+            // A valid citation ID says nothing about whether the sentence is right. Numbers are a hint only.
+            String plan = cardio ? "30" : "45", done = cardio ? "20" : "24";
+            report.append("hint mentions plan ").append(plan).append('=').append(response.feedback().contains(plan))
+                    .append(" actual ").append(done).append('=').append(response.feedback().contains(done))
+                    .append(" (not a check)\n");
+            report.append("semantic=UNVERIFIED: record whether the feedback treats ")
+                    .append(cardio ? "30분 as yesterday's plan and 20분 as what was actually done"
+                            : "45kg × 10회 × 4세트 as the plan and 3세트 · 24회 at 40kg as what was actually done")
+                    .append(", for this provider, before calling it verified\n");
+            result.putString("stream", "PROTOCOL OK (not a semantic pass) live synthetic coaching\n" + report);
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
-            result.putString("stream", "FAIL live synthetic coaching\n" + failure.getMessage());
+            result.putString("stream", "PROTOCOL FAIL live synthetic coaching\n" + failure.getMessage());
         }
         finish(status, result);
     }

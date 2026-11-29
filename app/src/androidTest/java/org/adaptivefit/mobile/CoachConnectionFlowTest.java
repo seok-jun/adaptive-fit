@@ -15,12 +15,17 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
+import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.security.KeyStore;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.TimeZone;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -38,7 +43,8 @@ import org.json.JSONObject;
  */
 public final class CoachConnectionFlowTest extends Instrumentation {
     private static final String BENCH = "벤치 프레스", SQUAT = "스쿼트", LEG = "레그 프레스", PULL = "랫 풀다운";
-    private static final String CURL = "덤벨 컬";
+    private static final String CURL = "덤벨 컬", ROW = "합성 로우", CLOCK = "합성 시계 종목";
+    private static final String FIXTURE = "coach_flow_fixture";
     private static final String KEY = "synthetic-openai-key-0000", KEY2 = "synthetic-claude-key-1111";
     private static final List<String> SIXTH = Arrays.asList("low", "medium", "high", "xhigh", "max");
     private static final List<String> OPUS = Arrays.asList("low", "medium", "high", "max");
@@ -53,6 +59,8 @@ public final class CoachConnectionFlowTest extends Instrumentation {
     private FakeHttp http;
     private Activity page;
     private String phase, stage = "";
+    // Typed into the next settings screen right after its onCreate, before any layout pass.
+    private volatile String typeOnCreate;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -84,15 +92,18 @@ public final class CoachConnectionFlowTest extends Instrumentation {
                 checkConsentGating();
                 checkAutomaticOpenAi();
                 checkDailyCapAfterFailure();
+                checkClaimsAcrossClockJumps();
                 checkAutomaticBeyondFormerCeilings();
                 checkDeliveryWithoutObservers();
                 checkRevokeBeforeCompletion();
                 checkGoalChangeBeforeCompletion();
                 checkUnsentAfterRevoke();
                 checkHandoffFences();
+                checkDispatchFreshness();
                 checkManualFences();
                 checkSettingsScreen();
                 checkUnreadableSettings();
+                checkDurableRevocation();
             }
             for (FakeHttp.Exchange exchange : http.opened) check(!exchange.onMain, "network on main thread");
             result.putString("stream", "PASS coach connection " + (phase.isEmpty() ? "flows" : phase));
@@ -104,6 +115,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         } finally {
             CoachHttp.connector = original;
             CoachLink.providers = providers;
+            if (context != null) preferences().setWritable(true, true);
             if (page != null) runOnMainSync(page::finish);
             waitForIdleSync();
             if (workouts != null) workouts.close();
@@ -125,7 +137,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
     private void seed() {
         stage = "synthetic history: yesterday cardio goal 30 minutes, actual 20 minutes";
         long before = yesterday.atStartOfDay(zone).plusHours(18).toInstant().toEpochMilli();
-        for (String name : new String[]{BENCH, SQUAT, LEG, PULL, CURL}) {
+        for (String name : new String[]{BENCH, SQUAT, LEG, PULL, CURL, ROW}) {
             workouts.configure(name, new BigDecimal("40"), 8);
             workouts.getWritableDatabase().execSQL("INSERT INTO actual(exercise,weight,reps,partial,recorded_at)"
                     + " VALUES(?, '40', 8, 0, ?)", new Object[]{name, before});
@@ -312,6 +324,18 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         close();
     }
 
+    private void checkClaimsAcrossClockJumps() {
+        stage = "a claimed day is still claimed after the clock moves forward three days and back (A → A+3 → A)";
+        LocalDate a = today.plusDays(40);
+        check(CoachAttempts.claim(context, CLOCK, a), "first claim on day A");
+        check(CoachAttempts.claim(context, CLOCK, a.plusDays(3)), "claim on day A+3");
+        check(CoachAttempts.claim(context, null, a.plusDays(3)), "cardio claim on day A+3");
+        check(!CoachAttempts.claim(context, CLOCK, a) && CoachAttempts.claimed(context, CLOCK, a),
+                "day A could be billed again after the clock came back");
+        check(CoachAttempts.claimed(context, SQUAT, today), "a later day pruned today's failed attempt");
+        check(!CoachAttempts.claim(context, SQUAT, today), "today's failed attempt could be billed again");
+    }
+
     private void checkAutomaticBeyondFormerCeilings() throws Exception {
         stage = "automatic proposal valid for a daily goal is saved without app-invented weight or set ceilings";
         int before = http.opened.size();
@@ -400,7 +424,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         AtomicReference<DailyCoach.Failure.Kind> kind = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
-                CoachLink.send(context, link, request);
+                CoachLink.send(context, link, request, () -> true);
             } catch (Exception failure) {
                 kind.set(DailyCoach.Failure.of(failure));
             }
@@ -413,10 +437,13 @@ public final class CoachConnectionFlowTest extends Instrumentation {
 
     /** One CoachLink.send on its own worker, like the screens. The outcome is the response or the throwable. */
     private Thread sending(CoachLink.Link link, AtomicReference<Object> outcome) {
-        DailyCoach.Request request = goals.request(BENCH, "질문", CoachingStore.GROWTH, today, zone);
+        return sending(link, goals.request(BENCH, "질문", CoachingStore.GROWTH, today, zone), outcome);
+    }
+
+    private Thread sending(CoachLink.Link link, DailyCoach.Request request, AtomicReference<Object> outcome) {
         Thread worker = new Thread(() -> {
             try {
-                outcome.set(CoachLink.send(context, link, request));
+                outcome.set(CoachLink.send(context, link, request, () -> true));
             } catch (Throwable failure) {
                 outcome.set(failure);
             }
@@ -496,6 +523,128 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         connectOpenAi();
     }
 
+    /** Sends on a worker whose exchange is held before transmission, applies the change, then releases it. */
+    private void heldSend(CoachLink.Link link, DailyCoach.Request request, Runnable change) throws Exception {
+        int before = http.opened.size();
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        http.hold(new FakeHttp.Hold(entered, release));
+        Thread worker;
+        try {
+            worker = sending(link, request, outcome);
+            entered(entered);
+            change.run();
+        } finally {
+            http.hold(null);
+            release.countDown();
+        }
+        worker.join(5000);
+        FakeHttp.Exchange held = http.last();
+        check(!worker.isAlive() && http.opened.size() == before + 1, "held exchange did not finish");
+        check(held.sent.size() == 0 && !held.getDoOutput() && held.disconnected, "stale request wrote a body " + held.redacted());
+        check(kindOf(outcome.get()) == DailyCoach.Failure.Kind.CHANGED, "stale request outcome " + outcome.get());
+    }
+
+    /** Waits until a cancelled worker has left its exchange; nothing signals the screen in that case. */
+    private void awaitClosed(FakeHttp.Exchange exchange) {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!exchange.disconnected) {
+            check(SystemClock.elapsedRealtime() < deadline, "exchange left open");
+            SystemClock.sleep(40);
+        }
+        SystemClock.sleep(300);
+        waitForIdleSync();
+    }
+
+    private void checkDispatchFreshness() throws Exception {
+        CoachLink.Link link = CoachLink.connect(context);
+        check(link != null, "link");
+        http.script(this::answer);
+
+        stage = "coaching goal changed while the exchange waits before transmission: no body is written";
+        heldSend(link, goals.request(BENCH, "질문", CoachingStore.GROWTH, today, zone),
+                () -> coaching.saveGoal(CoachingStore.LOSS));
+        coaching.saveGoal(CoachingStore.GROWTH);
+
+        stage = "time zone changed while the exchange waits before transmission: no body is written";
+        TimeZone original = TimeZone.getDefault();
+        try {
+            heldSend(link, goals.request(BENCH, "질문", CoachingStore.GROWTH, today, zone),
+                    () -> TimeZone.setDefault(TimeZone.getTimeZone(
+                            "Asia/Seoul".equals(zone.getId()) ? "America/New_York" : "Asia/Seoul")));
+        } finally {
+            TimeZone.setDefault(original);
+        }
+
+        stage = "a request captured for an earlier local day opens no exchange";
+        int before = http.opened.size();
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        Thread stale = sending(link, goals.request(BENCH, "질문", CoachingStore.GROWTH, yesterday, zone), outcome);
+        stale.join(5000);
+        check(kindOf(outcome.get()) == DailyCoach.Failure.Kind.CHANGED && http.opened.size() == before,
+                "request for an earlier day was sent " + outcome.get());
+
+        stage = "automatic job: coaching goal changed before transmission sends nothing and saves nothing";
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        http.hold(new FakeHttp.Hold(entered, release));
+        Watch screen;
+        FakeHttp.Exchange automatic;
+        try {
+            screen = bind(ROW);
+            entered(entered);
+            automatic = http.last();
+            coaching.saveGoal(CoachingStore.LOSS);
+        } finally {
+            http.hold(null);
+            release.countDown();
+        }
+        awaitDone(release, screen);
+        check(automatic.sent.size() == 0 && !automatic.getDoOutput(), "automatic call sent after the goal changed");
+        check(screen.state.get().failure() == DailyCoach.Failure.Kind.CHANGED && goals.target(ROW, today) == null,
+                "stale automatic outcome " + screen.state.get());
+        coaching.saveGoal(CoachingStore.GROWTH);
+        unbind(screen);
+        check(bind(ROW).state.get().status() == DefaultCoach.Status.ATTEMPTED, "refused send must still use the day's attempt");
+
+        stage = "manual question edited while its exchange waits: the old question is not sent";
+        page = launch(new Intent(context, DailyCoachActivity.class).putExtra("exercise", BENCH));
+        edit("daily_question", "오늘 목표?");
+        entered = new CountDownLatch(1);
+        release = new CountDownLatch(1);
+        http.hold(new FakeHttp.Hold(entered, release));
+        FakeHttp.Exchange manual;
+        try {
+            click("daily_ask");
+            entered(entered);
+            manual = http.last();
+            edit("daily_question", "다른 질문");
+        } finally {
+            http.hold(null);
+            release.countDown();
+        }
+        awaitClosed(manual);
+        check(manual.sent.size() == 0 && !manual.getDoOutput(), "an edited question was still sent");
+
+        stage = "manual question: coaching goal changed while its exchange waits";
+        entered = new CountDownLatch(1);
+        release = new CountDownLatch(1);
+        http.hold(new FakeHttp.Hold(entered, release));
+        try {
+            click("daily_ask");
+            entered(entered);
+            manual = http.last();
+            coaching.saveGoal(CoachingStore.LOSS);
+        } finally {
+            http.hold(null);
+            release.countDown();
+        }
+        awaitScreen(context.getString(R.string.daily_coach_changed));
+        check(manual.sent.size() == 0 && !manual.getDoOutput(), "question sent after the goal changed");
+        coaching.saveGoal(CoachingStore.GROWTH);
+        close();
+        http.script(exchange -> FakeHttp.Answer.fail(new IOException("unexpected request")));
+    }
+
     private void checkManualFences() throws Exception {
         stage = "settings changed while a question is pending";
         page = launch(new Intent(context, DailyCoachActivity.class).putExtra("exercise", BENCH));
@@ -555,29 +704,66 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 1
                 && ((Spinner) tagged("settings_effort")).getCount() == SIXTH.size() + 1
                 && !textOf(page.getWindow().getDecorView()).contains(KEY)), "saved choice or key shown");
+        close();
 
-        stage = "changing the provider discards a late model list";
-        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-        http.script(FakeHttp.held(entered, release, exchange -> FakeHttp.Answer.ok(claudeModels())));
+        stage = "a key typed before the provider picker reports its initial selection is kept";
+        // callActivityOnCreate types the key right after onCreate, before the first layout delivers the
+        // picker's initial selection callback.
+        typeOnCreate = KEY;
+        page = launch(new Intent(context, CoachSettingsActivity.class));
+        check(typeOnCreate == null, "fixture did not type the key");
+        check(ui(() -> KEY.equals(keyText()) && ((Spinner) tagged("settings_vendor")).getSelectedItemPosition() == 0),
+                "initial provider callback cleared the typed key");
+
+        stage = "OpenAI key typed, provider switched to Claude: the key is cleared and nothing goes to Anthropic";
+        int start = http.opened.size();
+        http.script(this::models);
         select("settings_vendor", 1);
-        check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 0), "vendor change kept models");
+        check(ui(() -> keyText().isEmpty() && ((Spinner) tagged("settings_model")).getCount() == 0),
+                "OpenAI key or models kept for Claude");
+        click("settings_list");
+        check(http.opened.size() == start, "listing sent a key after the provider changed");
+
+        stage = "Claude key typed, provider switched to OpenAI: the key is cleared and only the saved OpenAI key is used";
         edit("settings_key", KEY2);
+        select("settings_vendor", 0);
+        check(ui(() -> keyText().isEmpty()), "Claude key kept for OpenAI");
+        click("settings_list");
+        awaitModels();
+        check(http.opened.size() == start + 1 && CoachHttp.OPENAI.equals(http.last().getURL().getHost()), "OpenAI list");
+
+        stage = "an OpenAI list landing after the switch to Claude neither fills the picker nor clears the Claude key";
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        http.script(FakeHttp.held(entered, release, this::models));
+        click("settings_list");
+        entered(entered);
+        select("settings_vendor", 1);
+        edit("settings_key", KEY2);
+        release.countDown();
+        SystemClock.sleep(300);
+        waitForIdleSync();
+        check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 0 && KEY2.equals(keyText())),
+                "late OpenAI list applied to the Claude draft or cleared its key");
+
+        stage = "a Claude list landing after the switch to OpenAI is discarded as well";
+        entered = new CountDownLatch(1);
+        release = new CountDownLatch(1);
+        http.script(FakeHttp.held(entered, release, this::models));
         click("settings_list");
         entered(entered);
         select("settings_vendor", 0);
         release.countDown();
         SystemClock.sleep(300);
         waitForIdleSync();
-        check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 0), "late list applied to a new draft");
+        check(ui(() -> ((Spinner) tagged("settings_model")).getCount() == 0 && keyText().isEmpty()),
+                "late Claude list applied to the OpenAI draft");
 
         stage = "list, choose model and effort, consent, save";
         select("settings_vendor", 1);
         edit("settings_key", KEY2);
-        http.script(exchange -> FakeHttp.Answer.ok(claudeModels()));
+        http.script(this::models);
         click("settings_list");
-        long deadline = SystemClock.elapsedRealtime() + 5000;
-        while (ui(() -> ((Spinner) tagged("settings_model")).getCount()) == 0
-                && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(40);
+        awaitModels();
         check(ui(() -> ((Spinner) tagged("settings_effort")).getCount()) == OPUS.size() + 1, "Opus efforts");
         select("settings_effort", 4);
         ui(() -> { ((CheckBox) tagged("settings_consent")).setChecked(true); return null; });
@@ -596,7 +782,67 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(ui(() -> ((EditText) tagged("settings_key")).getText().length() == 0), "key left in the field");
         String raw = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE).getString("active", "");
         check(!raw.contains(KEY2) && !raw.contains(KEY) && raw.contains("\"iv\""), "key stored without encryption");
+
+        stage = "every credential-bearing model list carried only its own provider's key";
+        List<FakeHttp.Exchange> lists;
+        synchronized (http.opened) {
+            lists = new ArrayList<>(http.opened.subList(start, http.opened.size()));
+        }
+        int openAi = 0, claude = 0;
+        for (FakeHttp.Exchange exchange : lists) {
+            check(ownKey(exchange), "key sent to the wrong provider " + exchange.redacted());
+            if (CoachHttp.OPENAI.equals(exchange.getURL().getHost())) openAi++;
+            else claude++;
+        }
+        check(openAi >= 2 && claude >= 2, "both directions exercised: OpenAI " + openAi + ", Claude " + claude);
         close();
+
+        stage = "with Claude saved, the picker's initial selection keeps a key typed during creation";
+        typeOnCreate = KEY2;
+        page = launch(new Intent(context, CoachSettingsActivity.class));
+        check(typeOnCreate == null, "fixture did not type the key");
+        check(ui(() -> KEY2.equals(keyText()) && ((Spinner) tagged("settings_vendor")).getSelectedItemPosition() == 1),
+                "initial Claude selection cleared the typed key");
+        close();
+    }
+
+    /** Types into the settings key field right after onCreate when {@link #typeOnCreate} is set. */
+    @Override public void callActivityOnCreate(Activity activity, Bundle state) {
+        super.callActivityOnCreate(activity, state);
+        String typed = typeOnCreate;
+        if (typed != null && activity instanceof CoachSettingsActivity) {
+            typeOnCreate = null;
+            ((EditText) activity.getWindow().getDecorView().findViewWithTag("settings_key")).setText(typed);
+        }
+    }
+
+    private String keyText() {
+        return ((EditText) tagged("settings_key")).getText().toString();
+    }
+
+    private void awaitModels() throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (ui(() -> ((Spinner) tagged("settings_model")).getCount()) == 0) {
+            check(SystemClock.elapsedRealtime() < deadline, "model list did not arrive");
+            SystemClock.sleep(40);
+        }
+    }
+
+    /** OpenAI requests may only carry the OpenAI key and Anthropic requests only the Claude key. */
+    private static boolean ownKey(FakeHttp.Exchange exchange) {
+        String host = exchange.getURL().getHost();
+        if (CoachHttp.OPENAI.equals(host)) {
+            return ("Bearer " + KEY).equals(exchange.headers.get("Authorization")) && !exchange.headers.containsKey("x-api-key");
+        }
+        return CoachHttp.ANTHROPIC.equals(host) && KEY2.equals(exchange.headers.get("x-api-key"))
+                && !exchange.headers.containsKey("Authorization");
+    }
+
+    /** A model list in the envelope of whichever provider was called. */
+    private FakeHttp.Answer models(FakeHttp.Exchange exchange) throws JSONException {
+        if (CoachHttp.ANTHROPIC.equals(exchange.getURL().getHost())) return FakeHttp.Answer.ok(claudeModels());
+        return FakeHttp.Answer.ok(new JSONObject().put("object", "list").put("data", new JSONArray()
+                .put(new JSONObject().put("id", "gpt-6.2-sol").put("object", "model").put("created", 1))).toString());
     }
 
     private static String claudeModels() {
@@ -634,7 +880,103 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(KEY2.equals(CoachSettings.active(context).key()), "restored settings");
     }
 
-    private void checkAfterRestart() {
+    private File preferences() {
+        return new File(context.getApplicationInfo().dataDir, "shared_prefs");
+    }
+
+    private static JSONObject damaged(String snapshot) throws JSONException {
+        JSONObject json = new JSONObject(snapshot);
+        String sealed = json.getString("key");
+        return json.put("key", (sealed.charAt(0) == 'A' ? "B" : "A") + sealed.substring(1));
+    }
+
+    private void checkDurableRevocation() throws Exception {
+        SharedPreferences prefs = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
+
+        stage = "revoke records the opt-out without encrypting the key again";
+        connectOpenAi();
+        JSONObject before = new JSONObject(prefs.getString("active", null));
+        CoachSettings.revoke(context);
+        JSONObject after = new JSONObject(prefs.getString("active", null));
+        check(!after.getBoolean("consented") && !after.getString("generation").equals(before.getString("generation"))
+                && after.getString("iv").equals(before.getString("iv"))
+                && after.getString("key").equals(before.getString("key")), "revoke re-encrypted the key or kept consent");
+        CoachSettings.reload();
+        CoachSettings.Connection revoked = CoachSettings.active(context);
+        check(revoked != null && !revoked.consented && KEY.equals(revoked.key()) && CoachLink.connect(context) == null,
+                "revocation lost on a cold read");
+
+        stage = "a revoke or delete the device cannot store is reported, and sending stops anyway";
+        connectOpenAi();
+        page = launch(new Intent(context, CoachSettingsActivity.class));
+        // A read-only preferences directory makes SharedPreferences commits fail like a failing disk.
+        File dir = preferences();
+        try {
+            check(dir.setWritable(false, false), "fixture: read-only preferences");
+            click("settings_revoke");
+            check(CoachSettings.generation(context) == null && CoachLink.connect(context) == null,
+                    "failed revoke left consent active");
+            awaitScreen(context.getString(R.string.coach_settings_revoke_failed));
+            click("settings_delete");
+            check(CoachSettings.active(context) == null && CoachLink.connect(context) == null,
+                    "failed delete left the connection in use");
+            awaitScreen(context.getString(R.string.coach_settings_delete_failed));
+        } finally {
+            dir.setWritable(true, true);
+        }
+        click("settings_delete");
+        awaitScreen(context.getString(R.string.coach_settings_deleted));
+        close();
+        String xml = new String(Files.readAllBytes(new File(dir, "coach_connection.xml").toPath()), "UTF-8");
+        KeyStore keystore = KeyStore.getInstance("AndroidKeyStore");
+        keystore.load(null);
+        check(!xml.contains("name=\"active\"") && !keystore.containsAlias("adaptivefit_coach_key"),
+                "confirmed delete left the sealed key or its Keystore key");
+        CoachSettings.reload();
+        check(CoachSettings.active(context) == null, "deleted connection read back");
+
+        stage = "revoke while the stored key cannot be decrypted; the consented snapshot later reads again";
+        connectOpenAi();
+        String consented = prefs.getString("active", null);
+        check(prefs.edit().putString("active", damaged(consented).toString()).commit(), "fixture write");
+        CoachSettings.reload();
+        check(CoachSettings.active(context) == null, "fixture: unreadable key");
+        CoachSettings.revoke(context);
+        check(!new JSONObject(prefs.getString("active", null)).getBoolean("consented"),
+                "opt-out not stored while the key was unreadable");
+        // The older consented snapshot is what a failed snapshot write would have left on disk.
+        check(prefs.edit().putString("active", consented).commit(), "fixture restore");
+        CoachSettings.reload();
+        CoachSettings.Connection back = CoachSettings.active(context);
+        check(back != null && KEY.equals(back.key()) && !back.consented && CoachLink.connect(context) == null,
+                "revoked consent came back");
+        check(context.getSharedPreferences(FIXTURE, Context.MODE_PRIVATE).edit().putString("tombstoned", consented)
+                .commit(), "fixture stash for the restart phase");
+
+        stage = "connection left for the restart phase";
+        connectClaude();
+    }
+
+    private void checkRevocationAfterRestart() throws Exception {
+        stage = "after a real cold start the durable tombstone alone keeps a revoked generation revoked";
+        SharedPreferences prefs = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
+        String current = prefs.getString("active", null);
+        String stale = context.getSharedPreferences(FIXTURE, Context.MODE_PRIVATE).getString("tombstoned", null);
+        check(current != null && stale != null, "fixture from the first phase missing");
+        try {
+            check(prefs.edit().putString("active", stale).commit(), "fixture write");
+            CoachSettings.reload();
+            CoachSettings.Connection back = CoachSettings.active(context);
+            check(back != null && KEY.equals(back.key()) && !back.consented && CoachLink.connect(context) == null,
+                    "revoked consent returned after restart");
+        } finally {
+            prefs.edit().putString("active", current).commit();
+            CoachSettings.reload();
+        }
+        check(CoachSettings.generation(context) != null, "restored connection");
+    }
+
+    private void checkAfterRestart() throws Exception {
         stage = "cold start keeps the connection, capabilities and the daily cap";
         CoachSettings.Connection saved = CoachSettings.active(context);
         check(saved != null && saved.consented && saved.vendor == CoachModels.Vendor.ANTHROPIC
@@ -644,6 +986,8 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(bind(SQUAT).state.get().status() == DefaultCoach.Status.ATTEMPTED, "automatic call after restart");
         check(bind(BENCH).state.get().status() == DefaultCoach.Status.READY, "saved goal after restart");
         check(goals.target(BENCH, today).kg().compareTo(new BigDecimal("50")) == 0, "applied goal lost");
+        check(CoachAttempts.claimed(context, CLOCK, today.plusDays(40)), "a claim of a later day was lost");
+        checkRevocationAfterRestart();
         check(http.opened.isEmpty(), "restart sent a request");
     }
 

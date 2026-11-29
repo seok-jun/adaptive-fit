@@ -13,6 +13,7 @@
     <instrumentation android:name="org.adaptivefit.mobile.DailyCoachFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CoachProviderTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CoachConnectionFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.LocalOnlyManifestTest" android:targetPackage="org.adaptivefit.mobile" />
     <!-- Opt-in and billed: only runs with confirm=live-synthetic against settings saved in the app UI. -->
     <instrumentation android:name="org.adaptivefit.mobile.CoachLiveSmokeTest" android:targetPackage="org.adaptivefit.mobile" />
 </manifest>

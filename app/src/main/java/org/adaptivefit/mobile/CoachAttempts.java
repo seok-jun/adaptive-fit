@@ -3,11 +3,10 @@ package org.adaptivefit.mobile;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.time.LocalDate;
-import java.util.Map;
 
 /**
  * At most one automatic send per exercise and local day. The claim is committed before the
- * first byte is sent and outlives failures, process death and connection changes.
+ * first byte is sent and outlives failures, process death, connection changes and clock changes.
  */
 final class CoachAttempts {
     private static final String PREFS = "coach_attempts";
@@ -28,18 +27,17 @@ final class CoachAttempts {
         }
     }
 
-    /** False when today's automatic attempt is already used or cannot be recorded durably. */
+    /**
+     * False when today's automatic attempt is already used or cannot be recorded durably. Claims are never
+     * pruned: any cut-off taken from the device clock would forget a day the clock can be set back to.
+     * One small entry per exercise and day that coaching actually ran.
+     */
     static boolean claim(Context context, String exercise, LocalDate day) {
         synchronized (CoachSettings.LOCK) {
             SharedPreferences prefs = prefs(context);
             String key = key(exercise, day);
             if (prefs.contains(key)) return false;
-            SharedPreferences.Editor edit = prefs.edit().putLong(key, System.currentTimeMillis());
-            String oldest = day.minusDays(2).toString();
-            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
-                if (entry.getKey().compareTo(oldest) < 0) edit.remove(entry.getKey());
-            }
-            return edit.commit();
+            return prefs.edit().putLong(key, System.currentTimeMillis()).commit();
         }
     }
 }
