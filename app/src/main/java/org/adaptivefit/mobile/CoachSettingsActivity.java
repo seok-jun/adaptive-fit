@@ -21,6 +21,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 
 /**
@@ -36,7 +37,11 @@ public final class CoachSettingsActivity extends Activity {
     private TextView status, keyExpiry, listStatus, consentText, result;
     private Spinner vendorPicker, modelPicker, effortPicker;
     private EditText key;
-    private CheckBox consent;
+    private CoachSettings.SavedKey selectedKey;
+    private final EnumMap<CoachModels.Vendor, CoachSettings.SavedKey> lastSelection =
+            new EnumMap<>(CoachModels.Vendor.class);
+    private CheckBox consent, replaceKey;
+    private Button savedKeysButton, deleteKey;
     private int vendor = -1, model = -1, effort = -1;
     // The provider the typed key was entered for; a key is never offered to another provider.
     private CoachModels.Vendor keyVendor;
@@ -74,6 +79,7 @@ public final class CoachSettingsActivity extends Activity {
         label(getString(R.string.coach_settings_vendor), false);
         vendorPicker = spinner("settings_vendor", getString(R.string.coach_settings_vendor),
                 getResources().getStringArray(R.array.coach_vendors));
+        savedKeysButton = button("settings_saved_keys", R.string.coach_saved_keys, this::chooseKey);
         TextView keyCaption = label(getString(R.string.coach_settings_key), false);
         key = new EditText(this);
         key.setId(View.generateViewId());
@@ -86,6 +92,11 @@ public final class CoachSettingsActivity extends Activity {
         key.setSaveEnabled(false);
         key.setHint(R.string.coach_settings_key_hint);
         column.addView(key);
+        replaceKey = new CheckBox(this);
+        replaceKey.setTag("settings_replace_key");
+        Foundation.add(column, replaceKey, R.dimen.space_small);
+        replaceKey.setOnCheckedChangeListener((v, checked) -> consent.setChecked(false));
+        deleteKey = button("settings_delete_selected", R.string.coach_delete_selected, this::confirmDeleteKey);
         button("settings_list", R.string.coach_settings_list, this::list);
         listStatus = label("", false);
         listStatus.setTag("settings_list_status");
@@ -112,21 +123,16 @@ public final class CoachSettingsActivity extends Activity {
         CoachSettings.Connection saved = CoachSettings.active(this);
         vendor = saved != null && saved.vendor == CoachModels.Vendor.ANTHROPIC ? 1 : 0;
         vendorPicker.setSelection(vendor);
-        if (saved != null) {
-            // The saved model and its stored capabilities can be re-chosen without a new list request.
-            models.add(new CoachModels.Choice(saved.model, saved.model, saved.efforts, saved.adaptive));
-            showModels(saved.model, saved.effort);
-        } else {
-            showModels(null, null);
-        }
+        restoreVendorDraft();
         vendorPicker.setOnItemSelectedListener(selected(position -> {
             // The first callback only reports the initial selection; it must not clear a key typed meanwhile.
             if (position == vendor) return;
+            if (selectedKey != null) lastSelection.put(vendor(), selectedKey);
             vendor = position;
             // A key typed for the previous provider is discarded with its draft, not sent to this one.
             key.setText("");
             keyVendor = null;
-            invalidate();
+            restoreVendorDraft();
         }));
         modelPicker.setOnItemSelectedListener(selected(position -> {
             if (position == model) return;
@@ -143,6 +149,8 @@ public final class CoachSettingsActivity extends Activity {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void afterTextChanged(Editable s) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (s.length() == 0) replaceKey.setChecked(false);
+                replaceKey.setVisibility(selectedKey != null && s.length() > 0 ? View.VISIBLE : View.GONE);
                 keyVendor = s.length() == 0 ? null : vendor();
                 invalidate();
             }
@@ -173,12 +181,13 @@ public final class CoachSettingsActivity extends Activity {
         return view;
     }
 
-    private void button(String tag, int text, Runnable action) {
+    private Button button(String tag, int text, Runnable action) {
         Button view = new Button(this);
         view.setText(text);
         view.setTag(tag);
         view.setOnClickListener(v -> action.run());
         Foundation.add(column, view, R.dimen.space_small);
+        return view;
     }
 
     private Spinner spinner(String tag, String description, String[] items) {
@@ -296,15 +305,93 @@ public final class CoachSettingsActivity extends Activity {
     private String draftKey(CoachModels.Vendor target) {
         String typed = key.getText().toString().trim();
         if (!typed.isEmpty()) return keyVendor == target ? typed : null;
-        CoachSettings.Connection saved = CoachSettings.active(this);
-        return saved != null && saved.vendor == target ? saved.key() : null;
+        if (selectedKey == null || selectedKey.vendor() != target) return null;
+        CoachSettings.Connection connection = selectedKey.unlock(this);
+        return connection == null ? null : connection.key();
+    }
+
+    private void restoreVendorDraft() {
+        List<CoachSettings.SavedKey> keys = keysForVendor();
+        CoachSettings.SavedKey preferred = keys.isEmpty() ? null : keys.get(0);
+        CoachSettings.SavedKey remembered = lastSelection.get(vendor());
+        for (CoachSettings.SavedKey item : keys) {
+            if (item.active()) preferred = item;
+            // Archiving moves the same snapshot to another slot when a different provider is saved.
+            if (remembered != null && remembered.number() == item.number()
+                    && remembered.snapshot().equals(item.snapshot())) {
+                preferred = item;
+                break;
+            }
+        }
+        restoreSelection(preferred);
+    }
+
+    private void restoreSelection(CoachSettings.SavedKey item) {
+        selectedKey = item;
+        invalidate();
+        updateKeyHint();
+        if (item == null) return;
+        CoachSettings.Connection connection = item.unlock(this);
+        if (connection == null) {
+            result.setText(R.string.coach_key_unavailable);
+            return;
+        }
+        models.add(new CoachModels.Choice(connection.model, connection.model, connection.efforts, connection.adaptive));
+        showModels(connection.model, connection.effort);
+    }
+
+    private List<CoachSettings.SavedKey> keysForVendor() {
+        List<CoachSettings.SavedKey> keys = CoachSettings.savedKeys(this, vendor());
+        savedKeysButton.setText(getString(R.string.coach_key_count, keys.size()));
+        return keys;
+    }
+
+    private void selectActiveKey() {
+        selectedKey = null;
+        for (CoachSettings.SavedKey saved : keysForVendor()) {
+            if (saved.active()) selectedKey = saved;
+        }
+        updateKeyHint();
+    }
+
+    private void updateKeyHint() {
+        replaceKey.setChecked(false);
+        replaceKey.setVisibility(selectedKey != null && key.length() > 0 ? View.VISIBLE : View.GONE);
+        deleteKey.setVisibility(selectedKey == null ? View.GONE : View.VISIBLE);
+        if (selectedKey != null) {
+            replaceKey.setText(getString(R.string.coach_replace_key, selectedKey.number()));
+            deleteKey.setText(getString(R.string.coach_delete_number, selectedKey.number()));
+        }
+        key.setHint(selectedKey == null ? getString(R.string.coach_settings_key_hint)
+                : getString(R.string.coach_selected_key, selectedKey.number()));
+    }
+
+    private void chooseKey() {
+        List<CoachSettings.SavedKey> saved = CoachSettings.savedKeys(this, vendor());
+        if (saved.isEmpty()) {
+            result.setText(R.string.coach_no_saved_keys);
+            key.requestFocus();
+            return;
+        }
+        String[] names = new String[saved.size()];
+        for (int i = 0; i < names.length; i++) {
+            CoachSettings.SavedKey item = saved.get(i);
+            names[i] = getString(item.active() ? R.string.coach_key_active_entry : R.string.coach_key_entry,
+                    item.number(), item.model());
+        }
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.coach_saved_keys)
+                .setItems(names, (dialog, index) -> {
+                    key.setText("");
+                    restoreSelection(saved.get(index));
+                }).show();
     }
 
     private void list() {
         CoachModels.Vendor target = vendor();
         String secret = draftKey(target);
         if (secret == null) {
-            key.setError(getString(R.string.coach_settings_key_missing));
+            if (selectedKey == null) key.setError(getString(R.string.coach_settings_key_missing));
+            else result.setText(R.string.coach_key_unavailable);
             return;
         }
         if (!secret.matches("[\\x21-\\x7e]{8,512}")) {
@@ -349,7 +436,8 @@ public final class CoachSettingsActivity extends Activity {
             return;
         }
         if (secret == null) {
-            key.setError(getString(R.string.coach_settings_key_missing));
+            if (selectedKey == null) key.setError(getString(R.string.coach_settings_key_missing));
+            else result.setText(R.string.coach_key_unavailable);
             return;
         }
         if (!consent.isChecked()) {
@@ -362,13 +450,19 @@ public final class CoachSettingsActivity extends Activity {
             return;
         }
         try {
-            CoachSettings.save(this, target, choice.id(), level, choice.efforts(), choice.adaptive(), secret);
+            boolean useSelection = key.getText().toString().trim().isEmpty() || replaceKey.isChecked();
+            CoachSettings.save(this, target, choice.id(), level, choice.efforts(), choice.adaptive(), secret,
+                    useSelection ? selectedKey : null);
+        } catch (IllegalArgumentException | IllegalStateException conflict) {
+            result.setText(R.string.coach_key_conflict);
+            return;
         } catch (Exception failure) {
             result.setText(R.string.coach_settings_save_failed);
             showStatus();
             return;
         }
         key.setText("");
+        selectActiveKey();
         // Clearing the field invalidated the draft list; keep the saved choice selectable.
         models.add(choice);
         showModels(choice.id(), level);
@@ -384,12 +478,34 @@ public final class CoachSettingsActivity extends Activity {
             // Nothing is sent from now on in this process, but the device did not store the opt-out.
             result.setText(R.string.coach_settings_revoke_failed);
         }
+        if (selectedKey != null && selectedKey.active()) selectActiveKey();
         consent.setChecked(false);
         showStatus();
     }
 
+    private void confirmDeleteKey() {
+        CoachSettings.SavedKey target = selectedKey;
+        if (target == null) return;
+        new android.app.AlertDialog.Builder(this)
+                .setMessage(getString(target.active() ? R.string.coach_delete_active : R.string.coach_delete_saved,
+                        target.number()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.coach_delete_selected, (dialog, which) -> {
+                    if (CoachSettings.deleteSelected(this, target)) {
+                        key.setText("");
+                        selectActiveKey();
+                        invalidate();
+                        result.setText(R.string.coach_key_removed);
+                    } else {
+                        result.setText(R.string.coach_delete_selected_failed);
+                    }
+                    showStatus();
+                }).show();
+    }
+
     private void delete() {
         boolean removed = CoachSettings.delete(this);
+        selectActiveKey();
         key.setText("");
         invalidate();
         result.setText(removed ? R.string.coach_settings_deleted : R.string.coach_settings_delete_failed);

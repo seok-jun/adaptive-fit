@@ -40,8 +40,8 @@
     <string name="coach_settings_revoke">전송 동의 철회</string>
     <string name="coach_settings_revoked_done">동의를 철회했어요. 이제 운동 기록을 보내지 않아요.</string>
     <string name="coach_settings_revoke_failed">동의 철회를 기기에 저장하지 못했어요. 앱이 실행 중인 동안에는 보내지 않지만, 앱을 다시 열면 이전 동의가 남아 있을 수 있어요. 동의 철회나 키 삭제를 다시 눌러 주세요.</string>
-    <string name="coach_settings_delete">키 삭제</string>
-    <string name="coach_settings_deleted">키와 연결 정보를 삭제했어요.</string>
+    <string name="coach_settings_delete">저장된 키 전체 삭제</string>
+    <string name="coach_settings_deleted">저장된 키와 연결 정보를 모두 삭제했어요.</string>
     <string name="coach_settings_delete_failed">저장된 키를 기기에서 지우지 못했어요. 앱이 실행 중인 동안에는 이 연결로 보내지 않아요. 키 삭제를 다시 눌러 주세요.</string>
     <string name="coach_error_auth">API 키 인증에 실패했어요. 연결 설정에서 키와 권한을 확인하세요.</string>
     <string name="coach_error_rate">공급자 호출 한도를 넘었거나 크레딧이 부족해요. 잠시 후 다시 시도하세요.</string>
@@ -57,4 +57,19 @@
     <string name="daily_coach_target_changed">질문 뒤에 오늘 목표가 바뀌었어요. 새로 질문해 주세요.</string>
     <string name="coach_key_expiry_openai">키 만료일은 이 개인 키로 조회할 수 없어요. OpenAI 대시보드의 API keys에서 확인하세요.</string>
     <string name="coach_key_expiry_anthropic">키 만료일은 이 개인 키로 조회할 수 없어요. Claude Console의 API keys에서 확인하세요.</string>
+    <string name="coach_saved_keys">이 공급자의 저장된 키 선택</string>
+    <string name="coach_selected_key">키 #%1$d 선택됨 · 새 키 입력 가능</string>
+    <string name="coach_key_entry">키 #%1$d · %2$s</string>
+    <string name="coach_key_count">이 공급자의 저장된 키 %1$d개 보기</string>
+    <string name="coach_key_active_entry">키 #%1$d · %2$s · 현재 설정</string>
+    <string name="coach_key_unavailable">선택한 키를 불러올 수 없어요. 저장된 키를 다시 선택하거나 새 키를 입력하세요.</string>
+    <string name="coach_no_saved_keys">이 공급자의 저장된 키가 없어요. 새 키를 입력하세요.</string>
+    <string name="coach_replace_key">새 키를 추가하는 대신 키 #%1$d 교체</string>
+    <string name="coach_delete_selected">삭제</string>
+    <string name="coach_delete_number">키 #%1$d 삭제</string>
+    <string name="coach_delete_saved">이 기기에서 키 #%1$d을(를) 삭제할까요?</string>
+    <string name="coach_delete_active">키 #%1$d을(를) 삭제할까요? 현재 코칭 연결이 해제됩니다.</string>
+    <string name="coach_key_removed">선택한 키를 삭제했어요.</string>
+    <string name="coach_delete_selected_failed">키를 삭제하지 못했어요. 저장된 키를 확인하고 다시 시도하세요.</string>
+    <string name="coach_key_conflict">이미 저장된 키이거나 선택한 항목이 변경됐어요. 저장된 키 목록을 확인하세요.</string>
 </resources>

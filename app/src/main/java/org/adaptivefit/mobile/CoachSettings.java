@@ -10,6 +10,7 @@ import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ final class CoachSettings {
     static final Object LOCK = new Object();
     private static final String PREFS = "coach_connection", ACTIVE = "active", CLEARED = "cleared";
     private static final String TOMBSTONES = "coach_revoked", ALIAS = "adaptivefit_coach_key";
+    private static final String SAVED = "saved.";
     private static final String KEYSTORE = "AndroidKeyStore";
     // Only the generation on disk can come back, so a few recent tombstones are enough.
     private static final int MAX_TOMBSTONES = 16;
@@ -89,7 +91,7 @@ final class CoachSettings {
     static Connection active(Context context) {
         synchronized (LOCK) {
             if (!loaded) {
-                cached = read(context);
+                cached = read(context, prefs(context).getString(ACTIVE, null));
                 loaded = true;
             }
             return cached;
@@ -108,23 +110,49 @@ final class CoachSettings {
 
     static void save(Context context, CoachModels.Vendor vendor, String model, String effort,
                      List<String> efforts, boolean adaptive, String key) throws GeneralSecurityException {
+        save(context, vendor, model, effort, efforts, adaptive, key, null);
+    }
+
+    static void save(Context context, CoachModels.Vendor vendor, String model, String effort,
+                     List<String> efforts, boolean adaptive, String key, SavedKey replace) throws GeneralSecurityException {
         if (vendor == null || model == null || model.isEmpty() || key == null || key.isEmpty()
                 || !CoachModels.selectable(efforts, effort)) {
             throw new IllegalArgumentException("Incomplete connection");
         }
         try {
             synchronized (LOCK) {
+                List<SavedKey> saved = savedKeys(context, null);
+                if (replace != null && (replace.vendor != vendor || !saved.contains(replace))) {
+                    throw new IllegalStateException("Selection changed");
+                }
+                SavedKey match = replace;
+                for (SavedKey other : saved) {
+                    if (other.vendor != vendor || other.equals(replace)) continue;
+                    Connection existing = read(context, other.snapshot);
+                    if (existing != null && existing.key.equals(key)) {
+                        if (replace != null) throw new IllegalArgumentException("Key already saved");
+                        match = other;
+                        break;
+                    }
+                }
                 String old = storedGeneration(context);
-                // The old generation stops here, before the Keystore or the disk can fail.
                 cached = null;
                 loaded = true;
                 if (old != null) blocked.add(old);
                 try {
                     write(context, new Connection(UUID.randomUUID().toString(), vendor, model, effort, efforts,
-                            adaptive, true, key));
+                            adaptive, true, key), saved, match);
                 } catch (GeneralSecurityException failed) {
-                    // The screen reports "not connected"; keep that true after a restart as well.
-                    if (old != null) tombstone(context, old);
+                    if (old != null && !tombstone(context, old)) {
+                        // If only the independent opt-out failed, try the original sealed snapshot too.
+                        SharedPreferences prefs = prefs(context);
+                        try {
+                            JSONObject prior = new JSONObject(prefs.getString(ACTIVE, null));
+                            prefs.edit().putString(ACTIVE, prior.put("consented", false).toString()).commit();
+                        } catch (JSONException unreadable) {
+                            // The generation check above already excludes an unreadable snapshot.
+                        }
+                    }
                     throw failed;
                 }
             }
@@ -180,7 +208,7 @@ final class CoachSettings {
             }
             // A fresh marker forces a disk write even if an earlier failed commit already dropped the
             // snapshot from the in-memory copy of these preferences.
-            removed = prefs(context).edit().remove(ACTIVE).putString(CLEARED, UUID.randomUUID().toString()).commit();
+            removed = prefs(context).edit().clear().putString(CLEARED, UUID.randomUUID().toString()).commit();
             try {
                 KeyStore store = KeyStore.getInstance(KEYSTORE);
                 store.load(null);
@@ -190,6 +218,30 @@ final class CoachSettings {
             }
         }
         CoachLink.cancelStale(context);
+        return removed;
+    }
+
+    static boolean deleteSelected(Context context, SavedKey selected) {
+        boolean removed;
+        synchronized (LOCK) {
+            String slot = selected.active ? ACTIVE : SAVED + selected.number;
+            String current = prefs(context).getString(slot, null);
+            if (!selected.snapshot.equals(current)) return false;
+            if (selected.active) {
+                String generation = generationOf(current);
+                if (cached != null) blocked.add(cached.generation);
+                if (generation != null) {
+                    blocked.add(generation);
+                    tombstone(context, generation);
+                }
+                cached = null;
+                loaded = true;
+            }
+            Map<String, String> edits = new HashMap<>();
+            edits.put(slot, null);
+            removed = commitSlots(prefs(context), edits);
+        }
+        if (selected.active) CoachLink.cancelStale(context);
         return removed;
     }
 
@@ -230,7 +282,45 @@ final class CoachSettings {
         return blocked.contains(generation) || tombstones(context).contains(generation);
     }
 
-    private static void write(Context context, Connection connection) throws GeneralSecurityException {
+    record SavedKey(int number, CoachModels.Vendor vendor, String model, String snapshot, boolean active) {
+        Connection unlock(Context context) {
+            synchronized (LOCK) {
+                String current = prefs(context).getString(active ? ACTIVE : SAVED + number, null);
+                return snapshot.equals(current) ? read(context, snapshot) : null;
+            }
+        }
+
+        @Override public String toString() {
+            return vendor + " #" + number;
+        }
+    }
+
+    static List<SavedKey> savedKeys(Context context, CoachModels.Vendor vendor) {
+        synchronized (LOCK) {
+            List<SavedKey> keys = new ArrayList<>();
+            for (Map.Entry<String, ?> entry : prefs(context).getAll().entrySet()) {
+                boolean active = ACTIVE.equals(entry.getKey());
+                if (!active && !entry.getKey().startsWith(SAVED)) continue;
+                if (!(entry.getValue() instanceof String snapshot)) continue;
+                try {
+                    JSONObject json = new JSONObject(snapshot);
+                    CoachModels.Vendor owner = CoachModels.Vendor.valueOf(json.getString("vendor"));
+                    int number = json.has("number") ? json.getInt("number") : 1;
+                    if (number <= 0 || (!active && !entry.getKey().equals(SAVED + number))) continue;
+                    if (vendor == null || vendor == owner) {
+                        keys.add(new SavedKey(number, owner, json.getString("model"), snapshot, active));
+                    }
+                } catch (JSONException | IllegalArgumentException ignored) {
+                    // An unreadable entry cannot be selected.
+                }
+            }
+            keys.sort((a, b) -> Integer.compare(a.number, b.number));
+            return keys;
+        }
+    }
+
+    private static void write(Context context, Connection connection, List<SavedKey> saved, SavedKey match)
+            throws GeneralSecurityException {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, secret());
@@ -247,10 +337,30 @@ final class CoachSettings {
                     .put("consented", connection.consented)
                     .put("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                     .put("key", Base64.encodeToString(sealed, Base64.NO_WRAP));
-            // Make the old generation invalid before the write can fail half-way.
-            cached = null;
-            loaded = true;
-            if (!prefs(context).edit().putString(ACTIVE, json.toString()).commit()) {
+            SharedPreferences prefs = prefs(context);
+            Map<String, String> edits = new HashMap<>();
+            int highest = 0;
+            for (SavedKey item : saved) {
+                highest = Math.max(highest, item.number);
+                if (item.active && !item.equals(match)) {
+                    if (prefs.contains(SAVED + item.number)) {
+                        throw new GeneralSecurityException("Conflicting key number");
+                    }
+                    edits.put(SAVED + item.number, item.snapshot);
+                }
+            }
+            int number;
+            if (match != null) {
+                number = match.number;
+                if (!match.active) edits.put(SAVED + number, null);
+            } else {
+                do {
+                    if (highest == Integer.MAX_VALUE) throw new GeneralSecurityException("No key number available");
+                    number = ++highest;
+                } while (prefs.contains(SAVED + number));
+            }
+            edits.put(ACTIVE, json.put("number", number).toString());
+            if (!commitSlots(prefs, edits)) {
                 throw new GeneralSecurityException("Settings were not stored");
             }
             cached = connection;
@@ -259,8 +369,23 @@ final class CoachSettings {
         }
     }
 
-    private static Connection read(Context context) {
-        String stored = prefs(context).getString(ACTIVE, null);
+    /** A failed SharedPreferences commit still mutates the live map. Undo only the slots we edited
+     * under LOCK, so a later successful edit cannot flush a failed save or deletion to disk. */
+    private static boolean commitSlots(SharedPreferences prefs, Map<String, String> edits) {
+        SharedPreferences.Editor forward = prefs.edit();
+        SharedPreferences.Editor rollback = prefs.edit();
+        for (Map.Entry<String, String> entry : edits.entrySet()) {
+            String slot = entry.getKey();
+            // SharedPreferences treats a null string as removal.
+            rollback.putString(slot, prefs.getString(slot, null));
+            forward.putString(slot, entry.getValue());
+        }
+        if (forward.commit()) return true;
+        rollback.commit();
+        return false;
+    }
+
+    private static Connection read(Context context, String stored) {
         if (stored == null) return null;
         try {
             JSONObject json = new JSONObject(stored);
