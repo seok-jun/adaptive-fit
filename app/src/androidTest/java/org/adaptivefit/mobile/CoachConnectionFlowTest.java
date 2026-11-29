@@ -79,7 +79,11 @@ public final class CoachConnectionFlowTest extends Instrumentation {
             // Unexpected requests fail like a network error; every step asserts the number of opened exchanges.
             http = new FakeHttp(exchange -> FakeHttp.Answer.fail(new IOException("unexpected request")));
             CoachHttp.connector = http;
-            if ("afterRestart".equals(phase)) {
+            if ("prepareFailedSave".equals(phase)) {
+                prepareFailedSave();
+            } else if ("checkFailedSave".equals(phase)) {
+                checkFailedSaveAfterRestart();
+            } else if ("afterRestart".equals(phase)) {
                 open();
                 checkAfterRestart();
             } else {
@@ -90,6 +94,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
                 open();
                 seed();
                 checkConsentGating();
+                checkSavedKeySelection();
                 checkAutomaticOpenAi();
                 checkDailyCapAfterFailure();
                 checkClaimsAcrossClockJumps();
@@ -275,6 +280,78 @@ public final class CoachConnectionFlowTest extends Instrumentation {
                 "disconnected entry hides settings or blocks set input");
         close();
         check(http.opened.isEmpty(), "disconnected entry sent a request");
+    }
+
+    private void checkSavedKeySelection() throws Exception {
+        stage = "legacy key and two new keys survive restart and can be selected independently";
+        connectOpenAi();
+        SharedPreferences prefs = context.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
+        CoachSettings.revoke(context);
+        JSONObject legacy = new JSONObject(prefs.getString("active", null));
+        legacy.remove("number");
+        check(prefs.edit().putString("active", legacy.toString()).commit(), "legacy fixture");
+        CoachSettings.reload();
+        check(CoachSettings.generation(context) == null && CoachSettings.active(context) != null,
+                "legacy revoked key acquired consent");
+        CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", "low", SIXTH, false, KEY + "-second");
+        connectClaude();
+        CoachSettings.reload();
+        List<CoachSettings.SavedKey> saved = CoachSettings.savedKeys(context, CoachModels.Vendor.OPENAI);
+        check(saved.size() == 2 && KEY.equals(saved.get(0).unlock(context).key())
+                && (KEY + "-second").equals(saved.get(1).unlock(context).key()), "OpenAI archive");
+        page = launch(new Intent(context, CoachSettingsActivity.class));
+        check(ui(() -> context.getString(R.string.coach_key_count, 1)
+                .contentEquals(((TextView) tagged("settings_saved_keys")).getText())), "Claude saved count");
+        select("settings_vendor", 0);
+        check(ui(() -> context.getString(R.string.coach_key_count, 2)
+                .contentEquals(((TextView) tagged("settings_saved_keys")).getText())), "OpenAI saved count");
+        click("settings_saved_keys");
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_HOME);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER);
+        waitForIdleSync();
+        check(ui(() -> keyText().isEmpty() && ((Spinner) tagged("settings_model")).getCount() == 1
+                && !((CheckBox) tagged("settings_consent")).isChecked()), "saved key draft");
+        check(CoachSettings.active(context).vendor == CoachModels.Vendor.ANTHROPIC, "selection switched early");
+        ui(() -> { ((CheckBox) tagged("settings_consent")).setChecked(true); return null; });
+        click("settings_save");
+        check(KEY.equals(CoachSettings.active(context).key()), "selected key did not activate");
+        checkExpiryHint(R.string.coach_key_expiry_openai);
+        click("settings_delete_selected");
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        waitForIdleSync();
+        check(KEY.equals(CoachSettings.active(context).key()), "cancel removed the selected key");
+        http.script(this::models);
+        click("settings_list");
+        awaitScreen(context.getString(R.string.coach_settings_listed, 1));
+        check(ownKey(http.last()), "restored entry used a different credential");
+        http.opened.clear();
+        check(CoachSettings.savedKeys(context, CoachModels.Vendor.OPENAI).size() == 2
+                && CoachSettings.savedKeys(context, CoachModels.Vendor.ANTHROPIC).size() == 1, "save duplicated key");
+        close();
+        stage = "rotate archived key and delete only the requested connection";
+        saved = CoachSettings.savedKeys(context, CoachModels.Vendor.OPENAI);
+        CoachSettings.SavedKey original = saved.get(1);
+        try {
+            CoachSettings.save(context, original.vendor(), "gpt-6.2-sol", "low", SIXTH, false, KEY, original);
+            throw new AssertionError("duplicate replacement accepted");
+        } catch (IllegalArgumentException expected) {
+            check(KEY.equals(CoachSettings.active(context).key()), "duplicate affected active key");
+        }
+        CoachSettings.save(context, original.vendor(), "gpt-6.2-sol", "low", SIXTH, false, KEY + "-rotated", original);
+        CoachSettings.reload();
+        saved = CoachSettings.savedKeys(context, original.vendor());
+        check(saved.size() == 2 && saved.get(1).active() && saved.get(1).number() == original.number()
+                && (KEY + "-rotated").equals(CoachSettings.active(context).key()), "rotation lost key identity");
+        check(!CoachSettings.deleteSelected(context, original), "stale deletion accepted");
+        String generation = CoachSettings.generation(context);
+        check(CoachSettings.deleteSelected(context, saved.get(0)) && CoachSettings.isCurrent(context, generation),
+                "archived deletion affected active key");
+        check(CoachSettings.deleteSelected(context, saved.get(1)), "active deletion failed");
+        CoachSettings.reload();
+        check(CoachSettings.active(context) == null && CoachSettings.savedKeys(context, original.vendor()).isEmpty()
+                && CoachSettings.savedKeys(context, CoachModels.Vendor.ANTHROPIC).size() == 1, "deletion scope");
+        check(CoachSettings.delete(context) && CoachSettings.savedKeys(context, null).isEmpty(), "clear archive");
     }
 
     private void checkAutomaticOpenAi() throws Exception {
@@ -965,7 +1042,8 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(context.getSharedPreferences(FIXTURE, Context.MODE_PRIVATE).edit().putString("tombstoned", consented)
                 .commit(), "fixture stash for the restart phase");
 
-        stage = "connection left for the restart phase";
+        stage = "connection and two saved OpenAI keys left for the restart phase";
+        CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", "low", SIXTH, false, KEY + "-second");
         connectClaude();
     }
 
@@ -988,6 +1066,37 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(CoachSettings.generation(context) != null, "restored connection");
     }
 
+    // Run on synthetic storage, then force-stop before checkFailedSaveAfterRestart.
+    private void prepareFailedSave() throws Exception {
+        stage = "failed preferences writes cannot leak into the next successful commit";
+        connectClaude();
+        connectOpenAi();
+        CoachSettings.SavedKey archived = CoachSettings.savedKeys(context, CoachModels.Vendor.ANTHROPIC).get(0);
+        String generation = CoachSettings.generation(context);
+        File dir = preferences();
+        try {
+            check(dir.setWritable(false, false), "make preferences read-only");
+            check(!CoachSettings.deleteSelected(context, archived), "delete reported success on read-only storage");
+            check(CoachSettings.isCurrent(context, generation), "archived deletion failure stopped active key");
+            try {
+                CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", "low", SIXTH, false, KEY + "-failed");
+                throw new AssertionError("save reported success on read-only storage");
+            } catch (java.security.GeneralSecurityException expected) {
+                check(CoachLink.connect(context) == null, "failed save allowed coaching");
+            }
+        } finally {
+            check(dir.setWritable(true, true), "restore preferences");
+        }
+        check(CoachSettings.deleteSelected(context, archived), "could not retry archived deletion");
+    }
+
+    private void checkFailedSaveAfterRestart() {
+        stage = "independent cold read after a failed save and unrelated successful delete";
+        List<CoachSettings.SavedKey> keys = CoachSettings.savedKeys(context, null);
+        check(keys.size() == 1 && keys.get(0).active() && keys.get(0).vendor() == CoachModels.Vendor.OPENAI
+                && KEY.equals(keys.get(0).unlock(context).key()), "uncommitted key persisted");
+    }
+
     private void checkAfterRestart() throws Exception {
         stage = "cold start keeps the connection, capabilities and the daily cap";
         CoachSettings.Connection saved = CoachSettings.active(context);
@@ -999,6 +1108,10 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(bind(BENCH).state.get().status() == DefaultCoach.Status.READY, "saved goal after restart");
         check(goals.target(BENCH, today).kg().compareTo(new BigDecimal("50")) == 0, "applied goal lost");
         check(CoachAttempts.claimed(context, CLOCK, today.plusDays(40)), "a claim of a later day was lost");
+        List<CoachSettings.SavedKey> openAi = CoachSettings.savedKeys(context, CoachModels.Vendor.OPENAI);
+        check(openAi.size() == 2 && KEY.equals(openAi.get(0).unlock(context).key())
+                && (KEY + "-second").equals(openAi.get(1).unlock(context).key())
+                && "low".equals(openAi.get(1).unlock(context).effort), "cold start lost saved keys or settings");
         checkRevocationAfterRestart();
         check(http.opened.isEmpty(), "restart sent a request");
     }
