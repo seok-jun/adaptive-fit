@@ -1,9 +1,11 @@
 package org.adaptivefit.mobile;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -17,14 +19,15 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.SystemClock;
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.text.Layout;
+import android.text.TextUtils;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inspector.WindowInspector;
 import android.widget.Button;
 import android.widget.DatePicker;
@@ -60,6 +63,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import static org.adaptivefit.mobile.BodyProfileInput.Field;
@@ -372,22 +376,26 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         page = openFromMy(launchHome());
         tap(row(currentYear).findViewById(R.id.profile_row_edit));
         tap(row(priorYear).findViewById(R.id.profile_row_compare));
-        assertDates(currentYear, "1월 8일", priorYear, "2026년 1월 8일", "-1.3");
+        assertDates(currentYear, "1월 8일", "79.2", priorYear, "2026년 1월 8일", "80.5", "-1.3");
         tap(row(priorYear).findViewById(R.id.profile_row_edit));
         tap(row(currentYear).findViewById(R.id.profile_row_compare));
-        assertDates(priorYear, "2026년 1월 8일", currentYear, "1월 8일", "+1.3");
+        assertDates(priorYear, "2026년 1월 8일", "80.5", currentYear, "1월 8일", "79.2", "+1.3");
         check(CoachingStore.readWeights(app, today).keySet().equals(Set.of(priorYear, currentYear)), "ISO database keys");
     }
 
-    private void assertDates(LocalDate selected, String selectedLabel, LocalDate baseline, String baselineLabel,
-                             String difference) {
+    private void assertDates(LocalDate selected, String selectedLabel, String selectedWeight,
+                             LocalDate baseline, String baselineLabel, String baselineWeight, String difference) {
+        String comparison = text(page.findViewById(R.id.profile_comparison));
+        signal("PROFILE_COMPARISON selected=" + selected + " baseline=" + baseline + "\n" + comparison);
         check(text(page.findViewById(R.id.profile_selected)).equals(app.getString(R.string.record_date, selectedLabel))
                 && text(page.findViewById(R.id.profile_baseline)).equals(app.getString(R.string.reference_date, baselineLabel)),
                 "Korean date controls");
-        String comparison = text(page.findViewById(R.id.profile_comparison));
-        check(comparison.contains(app.getString(R.string.record_date, selectedLabel))
-                && comparison.contains(app.getString(R.string.reference_date, baselineLabel))
-                && comparison.contains(difference), "Korean date comparison and sign");
+        String expected = app.getString(R.string.weight_comparison,
+                baselineLabel, app.getString(R.string.value_kg, baselineWeight),
+                selectedLabel, app.getString(R.string.value_kg, selectedWeight),
+                app.getString(R.string.value_kg, difference));
+        check(expected.equals(comparison), "Korean date comparison and sign; expected:\n" + expected
+                + "\nactual:\n" + comparison);
         check(find(row(selected), view -> text(view).equals(selectedLabel)) != null
                 && find(row(baseline), view -> text(view).equals(baselineLabel)) != null, "Korean history dates");
         Bundle bundle = saved();
@@ -436,6 +444,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private void display() throws Exception {
         String theme = args.getString("theme", "light");
         float font = "large".equals(args.getString("font")) ? 2f : 1f;
+        configureAccessibility();
         DashboardActivity home = launchHome();
         page = openFromMy(home);
         Configuration setup = page.getResources().getConfiguration();
@@ -554,12 +563,9 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void assertAccessibility() throws Exception {
-        var automation = getUiAutomation();
-        configureAccessibility();
         View heading = page.findViewById(R.id.profile_heading);
         reveal(heading);
-        var headingNodes = automation.getRootInActiveWindow()
-                .findAccessibilityNodeInfosByViewId(app.getResources().getResourceName(R.id.profile_heading));
+        var headingNodes = awaitWindowNodes(R.id.profile_heading);
         check(headingNodes.size() == 1 && headingNodes.get(0).isHeading()
                 && app.getString(R.string.my_personal).contentEquals(headingNodes.get(0).getText()),
                 "profile window accessible heading");
@@ -569,9 +575,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         for (int index = 0; index < INPUTS.length; index++) {
             View editor = page.findViewById(INPUTS[index]);
             reveal(editor);
-            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
-            check(root != null, "profile window accessibility root");
-            var nodes = root.findAccessibilityNodeInfosByViewId(app.getResources().getResourceName(INPUTS[index]));
+            var nodes = awaitWindowNodes(INPUTS[index]);
             check(nodes.size() == 1, "one node for input " + index);
             var node = nodes.get(0);
             var label = node.getLabeledBy();
@@ -589,8 +593,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         }
         View selected = findText(page, app.getString(R.string.goal_growth));
         reveal(selected);
-        AccessibilityNodeInfo radio = automation.getRootInActiveWindow()
-                .findAccessibilityNodeInfosByText(app.getString(R.string.goal_growth)).stream()
+        String goal = app.getString(R.string.goal_growth);
+        AccessibilityNodeInfo radio = awaitWindowNodes(goal, root -> root.findAccessibilityNodeInfosByText(goal)).stream()
                 .filter(node -> RadioButton.class.getName().contentEquals(node.getClassName())).findFirst().orElse(null);
         check(radio != null && radio.isCheckable() && radio.isChecked(), "selected goal accessibility role and state");
         checkTarget(selected);
@@ -600,7 +604,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         View edit = row(today).findViewById(R.id.profile_row_edit);
         reveal(edit);
         String action = app.getString(R.string.profile_edit_date, ExerciseRecordsDates.format(today, today));
-        check(automation.getRootInActiveWindow().findAccessibilityNodeInfosByText(action).stream()
+        check(awaitWindowNodes(action, root -> root.findAccessibilityNodeInfosByText(action)).stream()
                 .anyMatch(node -> node.isClickable() && action.contentEquals(node.getText())), "dated record action");
     }
 
@@ -610,10 +614,43 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void configureAccessibility() {
-        var automation = getUiAutomation();
+        UiAutomation automation = getUiAutomation();
         var info = automation.getServiceInfo();
-        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         automation.setServiceInfo(info);
+    }
+
+    private List<AccessibilityNodeInfo> awaitWindowNodes(int id) {
+        String name = app.getResources().getResourceName(id);
+        return awaitWindowNodes(name, root -> root.findAccessibilityNodeInfosByViewId(name));
+    }
+
+    private List<AccessibilityNodeInfo> awaitWindowNodes(String target,
+            Function<AccessibilityNodeInfo, List<AccessibilityNodeInfo>> findNodes) {
+        UiAutomation automation = getUiAutomation();
+        long end = SystemClock.uptimeMillis() + WAIT;
+        CharSequence activePackage;
+        do {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            activePackage = root == null ? null : root.getPackageName();
+            var nodes = findAppWindowNodes(root, findNodes);
+            if (!nodes.isEmpty()) return nodes;
+            for (AccessibilityWindowInfo window : automation.getWindows()) {
+                if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !window.isFocused()) continue;
+                nodes = findAppWindowNodes(window.getRoot(), findNodes);
+                if (!nodes.isEmpty()) return nodes;
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < end);
+        throw new AssertionError("Timed out waiting for app accessibility node " + target
+                + "; active package=" + activePackage);
+    }
+
+    private List<AccessibilityNodeInfo> findAppWindowNodes(AccessibilityNodeInfo root,
+            Function<AccessibilityNodeInfo, List<AccessibilityNodeInfo>> findNodes) {
+        return root != null && TextUtils.equals(app.getPackageName(), root.getPackageName())
+                ? findNodes.apply(root) : List.of();
     }
 
     private void assertTextLayout(TextView label) {
@@ -1016,10 +1053,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         View personal = my.findViewById(R.id.my_personal);
         if ("display".equals(args.getString("phase"))) {
             reveal(personal);
-            configureAccessibility();
-            var root = getUiAutomation().getRootInActiveWindow();
-            check(root != null, "My window accessibility root");
-            var nodes = root.findAccessibilityNodeInfosByViewId(app.getResources().getResourceName(R.id.my_personal));
+            var nodes = awaitWindowNodes(R.id.my_personal);
             check(nodes.size() == 1 && nodes.get(0).isClickable() && nodes.get(0).isFocusable()
                     && Button.class.getName().contentEquals(nodes.get(0).getClassName())
                     && app.getString(R.string.my_personal).contentEquals(nodes.get(0).getContentDescription()),
