@@ -2,8 +2,6 @@ package org.adaptivefit.mobile;
 
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import org.json.JSONArray;
-import org.json.JSONException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -45,17 +43,8 @@ final class DailyGoals {
                 + " FROM daily_goal WHERE day=? AND kind=? AND exercise=?", new String[]{day.toString(),
                 exercise == null ? "cardio" : "weight", exercise == null ? "" : exercise})) {
             if (!row.moveToFirst()) return null;
-            List<String> citations = new ArrayList<>();
-            if (!row.isNull(5)) {
-                try {
-                    JSONArray json = new JSONArray(row.getString(5));
-                    for (int i = 0; i < json.length(); i++) citations.add(json.getString(i));
-                } catch (JSONException e) {
-                    throw new IllegalStateException("Invalid daily coaching evidence", e);
-                }
-            }
             return new DefaultCoach.State(DefaultCoach.Status.READY, targetFrom(row), row.getString(4),
-                    Collections.unmodifiableList(citations));
+                    CoachCardCitations.read(row.getString(5)).texts());
         }
     }
 
@@ -92,10 +81,7 @@ final class DailyGoals {
         if (!response.valid(request) || response.proposal() == null) {
             throw new IllegalArgumentException("Invalid default coaching response");
         }
-        JSONArray citations = new JSONArray();
-        for (DailyCoach.Evidence item : request.evidence()) {
-            if (response.refs().contains(item.ref())) citations.put(item.text());
-        }
+        String citations = CoachCardCitations.write(request.evidence(), response.refs());
         String exercise = request.exercise();
         DailyCoach.Target target = response.proposal();
         SQLiteDatabase db = workouts.getWritableDatabase();
@@ -108,7 +94,7 @@ final class DailyGoals {
                         new Object[]{request.day().toString(), exercise == null ? "cardio" : "weight",
                                 exercise == null ? "" : exercise,
                                 target.kg() == null ? null : target.kg().toPlainString(), target.reps(),
-                                target.sets(), target.minutes(), response.feedback(), citations.toString(),
+                                target.sets(), target.minutes(), response.feedback(), citations,
                                 nextRevision(db)});
             }
             db.setTransactionSuccessful();

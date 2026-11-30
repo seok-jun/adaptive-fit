@@ -25,10 +25,13 @@ import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.StringJoiner;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,12 +45,15 @@ public final class ExerciseRecordsActivity extends Activity {
     private static final String PART = "part";
     private static final String COACHED_AT = "coachedAt";
     private static final String CITATIONS = "citations";
+    private static final String CARDIO_WEEKS = "cardioEvidenceWeeks";
 
     private static Category lastCategory = Category.WEIGHT;
     private static ExerciseBodyPart lastPart;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Set<Long> evidence = new HashSet<>();
+    private final Set<LocalDate> cardioWeeks = new TreeSet<>(Comparator.reverseOrder());
+    private final Set<LocalDate> cardioEvidenceDates = new HashSet<>();
     private ExerciseRecordsRepository repository;
     private ExerciseRecordsData data;
     private Category category;
@@ -71,9 +77,9 @@ public final class ExerciseRecordsActivity extends Activity {
         return intent(context).putExtra(PART, part.name());
     }
 
-    public static Intent evidenceIntent(Context context, String exercise, LocalDate coachedAt, long[] citedSetIds) {
+    public static Intent evidenceIntent(Context context, String exercise, LocalDate coachedAt, long[] citedIds) {
         return intent(context).putExtra(EXERCISE, exercise)
-                .putExtra(COACHED_AT, coachedAt.toString()).putExtra(CITATIONS, citedSetIds.clone());
+                .putExtra(COACHED_AT, coachedAt.toString()).putExtra(CITATIONS, citedIds.clone());
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -94,8 +100,13 @@ public final class ExerciseRecordsActivity extends Activity {
                 period = Period.valueOf(state.getString("period", Period.EIGHT.name()));
                 expanded = state.getBoolean("expanded");
                 chooseEvidencePeriod = state.getBoolean("chooseEvidencePeriod");
+                ArrayList<String> weeks = state.getStringArrayList(CARDIO_WEEKS);
+                if (weeks != null) for (String week : weeks) cardioWeeks.add(LocalDate.parse(week));
                 listScroll = state.getInt("listScroll");
                 restoreScroll = state.getInt("scroll");
+            } else if (intent.hasExtra(COACHED_AT) && exercise == null) {
+                category = Category.cardio(null);
+                chooseEvidencePeriod = !evidence.isEmpty();
             } else if (intent.hasExtra(PART) || exercise != null) {
                 category = Category.WEIGHT;
                 part = part(input.getString(PART));
@@ -133,6 +144,9 @@ public final class ExerciseRecordsActivity extends Activity {
         int index = 0;
         for (long id : evidence) ids[index++] = id;
         state.putLongArray(CITATIONS, ids);
+        ArrayList<String> weeks = new ArrayList<>();
+        for (LocalDate week : cardioWeeks) weeks.add(week.toString());
+        state.putStringArrayList(CARDIO_WEEKS, weeks);
         state.putString("period", period.name());
         state.putBoolean("expanded", expanded);
         state.putBoolean("chooseEvidencePeriod", chooseEvidencePeriod);
@@ -171,9 +185,11 @@ public final class ExerciseRecordsActivity extends Activity {
         label(column, R.style.FitBody, getString(R.string.records_loading), "records_loading");
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
+        Set<Long> cardioIds = category.weights() ? Collections.emptySet() : new HashSet<>(evidence);
         worker.execute(() -> {
             try {
-                ExerciseRecordsData result = repository.read(today, zone);
+                ExerciseRecordsData result = cardioIds.isEmpty() ? repository.read(today, zone)
+                        : repository.read(today, zone, cardioIds);
                 runOnUiThread(() -> {
                     if (request != generation || isFinishing()) return;
                     bind(result);
@@ -194,7 +210,10 @@ public final class ExerciseRecordsActivity extends Activity {
         if (!result.categories.isEmpty() && !result.categories.contains(category)) category = result.categories.get(0);
         if (!result.bodyParts().contains(part)) part = null;
         ExerciseRecordsData.Exercise selected = result.exercise(exercise);
-        if (selected == null || !category.weights()) {
+        if (!category.weights()) {
+            exercise = null;
+            bindCardioEvidence(result);
+        } else if (selected == null) {
             exercise = null;
             evidence.clear();
         } else {
@@ -215,6 +234,22 @@ public final class ExerciseRecordsActivity extends Activity {
         renderAt(position);
     }
 
+    private void bindCardioEvidence(ExerciseRecordsData result) {
+        evidence.removeIf(id -> {
+            LocalDate date = result.cardioCitationDates().get(id);
+            return date == null || date.isAfter(result.today);
+        });
+        cardioEvidenceDates.clear();
+        for (long id : evidence) {
+            LocalDate date = result.cardioCitationDates().get(id);
+            cardioEvidenceDates.add(date);
+        }
+        if (chooseEvidencePeriod || !cardioEvidenceDates.isEmpty()) {
+            cardioWeeks.clear();
+            for (LocalDate date : cardioEvidenceDates) cardioWeeks.add(ExerciseRecordsData.mondayOf(date));
+        }
+    }
+
     private void renderAt(int y) {
         layout(R.string.records_title);
         if (data.categories.isEmpty()) {
@@ -224,7 +259,11 @@ public final class ExerciseRecordsActivity extends Activity {
         } else {
             showCategories();
             if (category.weights()) showList();
-            else showCardio(data.cardio(category));
+            else {
+                if (!cardioEvidenceDates.isEmpty()) showCardioEvidence();
+                if (cardioWeeks.isEmpty()) showCardio(data.monday);
+                else for (LocalDate week : cardioWeeks) showCardio(week);
+            }
         }
         ScrollView screen = scroll;
         if (y > 0) screen.post(() -> screen.scrollTo(0, y));
@@ -258,6 +297,12 @@ public final class ExerciseRecordsActivity extends Activity {
                     : tab.cardioType() == null ? getString(R.string.records_cardio) : tab.cardioType();
             choice(tabs, title, tab.weights() ? "records_weight" : "records_cardio", tab.equals(category),
                     null, () -> {
+                        if (!category.equals(tab)) {
+                            evidence.clear();
+                            coachedAt = null;
+                            cardioEvidenceDates.clear();
+                            cardioWeeks.clear();
+                        }
                         category = tab;
                         lastCategory = tab;
                         renderAt(0);
@@ -463,20 +508,41 @@ public final class ExerciseRecordsActivity extends Activity {
         });
     }
 
-    private void showCardio(ExerciseRecordsData.Cardio report) {
-        LinearLayout cardio = card(column, R.string.records_cardio_week);
+    private void showCardioEvidence() {
+        LinearLayout banner = card(column, R.string.records_evidence);
+        banner.setTag("records_evidence_banner");
+        if (coachedAt != null) label(banner, R.style.FitBody,
+                getString(R.string.records_coached_at, date(LocalDate.parse(coachedAt))), null);
+        action(banner, R.string.records_clear_evidence, "records_clear", () -> {
+            evidence.clear();
+            cardioEvidenceDates.clear();
+            coachedAt = null;
+            renderAt(scroll.getScrollY());
+        });
+    }
+
+    private void showCardio(LocalDate week) {
+        ExerciseRecordsData.Cardio report = data.cardio(category, week);
+        LinearLayout cardio = card(column, week.equals(data.monday)
+                ? R.string.records_cardio_week : R.string.coach_card_cardio_week);
+        if (!cardioWeeks.isEmpty()) {
+            label(cardio, R.style.FitLabel, date(week) + " – " + date(week.plusDays(6)), "records_cardio_period");
+        }
         label(cardio, R.style.FitMetric, getString(R.string.records_cardio_total, number(report.total())), "records_cardio_total");
         label(cardio, R.style.FitMetric, report.average() == null ? getString(R.string.records_cardio_no_average)
                 : getString(R.string.records_cardio_average, number(report.average())), "records_cardio_average");
         label(cardio, R.style.FitMetric, getString(R.string.records_cardio_streak, report.streak()), "records_cardio_streak");
-        List<TargetBarChart.Bar> bars = new ArrayList<>();
+        ArrayList<TargetBarChart.Bar> bars = new ArrayList<>();
         for (ExerciseRecordsData.CardioDay day : report.days()) {
-            bars.add(new TargetBarChart.Bar(date(day.date()), day.minutes(),
+            String label = date(day.date());
+            if (cardioEvidenceDates.contains(day.date())) label = getString(R.string.coach_card_cited_day, label);
+            bars.add(new TargetBarChart.Bar(label, day.minutes(),
                     day.target() == null ? null : day.target().doubleValue()));
         }
         TargetBarChart chart = new TargetBarChart(this);
         chart.setTag("records_cardio_chart");
         chart.setData(getString(R.string.records_cardio_days), getString(R.string.records_unit_min), R.color.chart_cardio, bars);
+        CoachCardEvidence.highlight(chart, report.days(), cardioEvidenceDates);
         cardio.addView(chart);
     }
 

@@ -15,6 +15,7 @@ import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 final class ExerciseRecordsRepository {
     interface Goals {
@@ -46,21 +47,27 @@ final class ExerciseRecordsRepository {
     }
 
     ExerciseRecordsData read(LocalDate today, ZoneId zone) {
+        return read(today, zone, Collections.emptySet());
+    }
+
+    ExerciseRecordsData read(LocalDate today, ZoneId zone, Set<Long> cardioEvidence) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             throw new IllegalStateException("Exercise records reads require a worker thread");
         }
         DashboardDateRange week = DashboardDateRange.week(today, zone);
         Map<Long, Long> sessionIds = new HashMap<>();
         Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions = new HashMap<>();
-        WorkoutSnapshot workouts = readWorkouts(week, sessionIds, cardioSessions);
+        Map<Long, LocalDate> citedDates = new HashMap<>();
+        WorkoutSnapshot workouts = readWorkouts(week, sessionIds, cardioSessions, cardioEvidence, citedDates);
         DashboardAggregation.Snapshot snapshot = workouts.aggregation();
         return new ExerciseRecordsData(today, snapshot, sessionIds, cardioSessions,
                 ExerciseBodyPart.forCatalog(context.getResources()), goals.read(snapshot, today),
-                workouts.hasDailyPlans());
+                workouts.hasDailyPlans(), citedDates);
     }
 
     private WorkoutSnapshot readWorkouts(DashboardDateRange week, Map<Long, Long> sessionIds,
-            Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions) {
+            Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
+            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates) {
         DashboardDateRange fallback = new DashboardDateRange(week.start().minusWeeks(11), week.end(), week.zone());
         File path = new File(context.getDataDir(), "databases/workouts.db");
         if (!path.exists()) return new WorkoutSnapshot(new DashboardAggregation.Builder(fallback).build(), false);
@@ -69,7 +76,7 @@ final class ExerciseRecordsRepository {
             if (Build.VERSION.SDK_INT >= 35) {
                 db.beginTransactionReadOnly();
                 try {
-                    WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions);
+                    WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions, cardioEvidence, citedDates);
                     db.setTransactionSuccessful();
                     return snapshot;
                 } finally {
@@ -79,14 +86,15 @@ final class ExerciseRecordsRepository {
             // Keep all cursors and window refills on the private read-only connection.
             db.disableWriteAheadLogging();
             db.execSQL("SAVEPOINT records_read");
-            WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions);
+            WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions, cardioEvidence, citedDates);
             db.execSQL("RELEASE SAVEPOINT records_read");
             return snapshot;
         }
     }
 
     private WorkoutSnapshot query(SQLiteDatabase db, DashboardDateRange fallback,
-            Map<Long, Long> sessionIds, Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions) {
+            Map<Long, Long> sessionIds, Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
+            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates) {
         int version = db.getVersion();
         if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
         boolean hasSessions = version >= 2;
@@ -106,12 +114,15 @@ final class ExerciseRecordsRepository {
             }
         }
         if (hasSessions) {
-            try (Cursor cardio = db.rawQuery("SELECT ended_at,cardio_minutes FROM workout_session"
+            try (Cursor cardio = db.rawQuery("SELECT ended_at,cardio_minutes,id FROM workout_session"
                     + " WHERE kind='cardio' AND ended_at>=? AND ended_at<?", times)) {
                 while (cardio.moveToNext()) {
                     long endedAt = cardio.getLong(0), minutes = cardio.getLong(1);
                     result.cardio(endedAt, minutes);
-                    cardioSessions.merge(range.date(endedAt), new ExerciseRecordsData.CardioSessions(minutes, 1),
+                    LocalDate date = range.date(endedAt);
+                    long id = cardio.getLong(2);
+                    if (cardioEvidence.contains(id)) citedDates.put(id, date);
+                    cardioSessions.merge(date, new ExerciseRecordsData.CardioSessions(minutes, 1),
                             (first, next) -> new ExerciseRecordsData.CardioSessions(
                                     first.minutes() + next.minutes(), first.count() + next.count()));
                 }
