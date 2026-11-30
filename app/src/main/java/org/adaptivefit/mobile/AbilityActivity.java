@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.NumberFormat;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.EnumSet;
@@ -53,6 +54,10 @@ public final class AbilityActivity extends Activity {
     private boolean loading = true;
     private AbilityStore.History history;
     private AbilityCatalog.Snapshot catalog;
+    private DashboardDateRange requestedWeek;
+    private DashboardDateRange catalogWeek;
+    private TextView estimateLabel;
+    private Clock clock = Clock.systemUTC();
     private LocalDate today;
     private boolean destroyed;
 
@@ -67,22 +72,55 @@ public final class AbilityActivity extends Activity {
         }
         int y = state == null ? 0 : state.getInt("scroll");
         ZoneId zone = ZoneId.systemDefault();
-        today = LocalDate.now(zone);
+        LocalDate date = LocalDate.now(clock.withZone(zone));
+        today = date;
+        DashboardDateRange week = DashboardDateRange.week(date, zone);
+        requestedWeek = week;
         render(y);
         TopLevelTabs.registerBack(this, this::back);
         Context context = getApplicationContext();
         worker.execute(() -> {
-            AbilityCatalog.Snapshot options = AbilityCatalog.read(context, today, zone);
+            AbilityCatalog.Snapshot options = AbilityCatalog.read(context, date, zone);
             AbilityStore.History entries = readHistory(context);
             runOnUiThread(() -> {
                 if (destroyed) return;
                 catalog = options;
+                catalogWeek = week;
                 history = entries;
                 loading = false;
                 render(y);
             });
         });
         if (pendingSave != null) observeSave(context, pendingSave);
+    }
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshEstimateWeek();
+    }
+
+    private void refreshEstimateWeek() {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate date = LocalDate.now(clock.withZone(zone));
+        today = date;
+        DashboardDateRange week = DashboardDateRange.week(date, zone);
+        if (week.equals(requestedWeek)) return;
+        requestedWeek = week;
+        updateEstimate();
+        Context context = getApplicationContext();
+        worker.execute(() -> {
+            AbilityCatalog.Snapshot options = AbilityCatalog.read(context, date, zone);
+            runOnUiThread(() -> {
+                if (destroyed || requestedWeek != week) return;
+                catalog = options;
+                catalogWeek = week;
+                updateEstimate();
+            });
+        });
     }
 
     private void restore(Bundle state) {
@@ -153,6 +191,7 @@ public final class AbilityActivity extends Activity {
         first = null;
         second = null;
         error = null;
+        estimateLabel = null;
         scroll = new ScrollView(this);
         scroll.setTag("ability_scroll");
         scroll.setFillViewport(true);
@@ -202,6 +241,7 @@ public final class AbilityActivity extends Activity {
                 () -> chooseCategory(false));
         Button aerobic = action(getString(R.string.ability_cardio), "ability_cardio", cardio,
                 () -> chooseCategory(true));
+        linkAccessibilityOrder(weights, aerobic);
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
         left.setMarginEnd(Foundation.size(this, R.dimen.space_small));
         tabs.addView(weights, left);
@@ -279,23 +319,26 @@ public final class AbilityActivity extends Activity {
             text(section, amount(latest), "ability_latest:" + metric.key, R.style.FitHeading);
             text(section, date(latest), "ability_date:" + metric.key, R.style.FitLabel);
         }
-        button(section, getString(latest == null ? R.string.ability_add : R.string.ability_edit),
-                "ability_edit:" + metric.key, false, () -> openEditor(metric, latest))
-                .setContentDescription(getString(latest == null ? R.string.ability_add_named
-                        : R.string.ability_edit_named, getString(title(metric))));
+        Button edit = button(section, getString(latest == null ? R.string.ability_add : R.string.ability_edit),
+                "ability_edit:" + metric.key, false, () -> openEditor(metric, latest));
+        edit.setContentDescription(getString(latest == null ? R.string.ability_add_named
+                : R.string.ability_edit_named, getString(title(metric))));
         if (records.size() < 2) return;
         boolean visible = expanded.contains(metric);
-        button(section, getString(visible ? R.string.ability_hide_history : R.string.ability_show_history),
+        Button toggle = button(section, getString(visible ? R.string.ability_hide_history : R.string.ability_show_history),
                 "ability_history:" + metric.key, false, () -> {
                     if (!expanded.remove(metric)) expanded.add(metric);
                     render(scroll.getScrollY());
-                }).setContentDescription(getString(visible ? R.string.ability_hide_history_named
-                        : R.string.ability_show_history_named, getString(title(metric))));
+                });
+        toggle.setContentDescription(getString(visible ? R.string.ability_hide_history_named
+                : R.string.ability_show_history_named, getString(title(metric))));
+        linkAccessibilityOrder(edit, toggle);
         if (visible) {
             for (int i = 1; i < records.size(); i++) {
                 AbilityEntry earlier = records.get(i);
-                text(section, getString(R.string.ability_history_row, amount(earlier), date(earlier)),
-                        "ability_previous:" + metric.key + ":" + i, R.style.FitBody);
+                String tag = "ability_previous:" + metric.key + ":" + i;
+                text(section, amount(earlier), tag, R.style.FitBody);
+                text(section, date(earlier), tag + ":date", R.style.FitLabel);
             }
         }
     }
@@ -303,6 +346,16 @@ public final class AbilityActivity extends Activity {
     private void estimate() {
         LinearLayout section = card(page, "ability_estimates");
         heading(section, getString(R.string.ability_estimates), "ability_estimate_heading", R.style.FitHeading);
+        estimateLabel = text(section, "", "ability_estimate", R.style.FitBody);
+        updateEstimate();
+    }
+
+    private void updateEstimate() {
+        if (estimateLabel == null) return;
+        if (!requestedWeek.equals(catalogWeek)) {
+            estimateLabel.setText(R.string.ability_loading);
+            return;
+        }
         Number estimate = cardio ? catalog.cardioAverage() : catalog.weightEstimate(exercise);
         String label;
         if (catalog.records() == null) {
@@ -315,7 +368,7 @@ public final class AbilityActivity extends Activity {
             label = getString(cardio ? R.string.ability_cardio_average : R.string.ability_estimated_max,
                     number.format(estimate));
         }
-        text(section, label, "ability_estimate", R.style.FitBody);
+        estimateLabel.setText(label);
     }
 
     private void openEditor(Metric metric, AbilityEntry latest) {
@@ -400,7 +453,8 @@ public final class AbilityActivity extends Activity {
         captureDraft();
         AbilityEntry entry;
         try {
-            entry = AbilityEntry.parse(editing, subject(), firstDraft, secondDraft, LocalDate.now());
+            entry = AbilityEntry.parse(editing, subject(), firstDraft, secondDraft,
+                    LocalDate.now(clock.withZone(ZoneId.systemDefault())));
         } catch (AbilityEntry.InvalidInput invalid) {
             showError(switch (invalid.problem) {
                 case WEIGHT -> R.string.ability_invalid_kg;
@@ -450,7 +504,7 @@ public final class AbilityActivity extends Activity {
         pendingSave = null;
         if (saved) {
             history = entries;
-            today = LocalDate.now();
+            refreshEstimateWeek();
             closeEditor();
         } else {
             errorMessage = R.string.ability_save_failed;
@@ -539,6 +593,11 @@ public final class AbilityActivity extends Activity {
         Button button = action(label, tag, active, click);
         Foundation.add(parent, button, R.dimen.space_small);
         return button;
+    }
+
+    private static void linkAccessibilityOrder(View first, View second) {
+        first.setId(View.generateViewId());
+        second.setAccessibilityTraversalAfter(first.getId());
     }
 
     private Button action(String label, String tag, boolean active, Runnable click) {

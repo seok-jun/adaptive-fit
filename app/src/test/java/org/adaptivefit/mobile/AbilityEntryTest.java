@@ -42,13 +42,24 @@ public class AbilityEntryTest {
         }
     }
 
-    @Test public void decimalsAcceptThirtyTwoCharactersButRejectThirtyThree() {
-        String boundary = "0.123456789012345678901234567891";
-        assertEquals(32, boundary.length());
+    @Test public void decimalsCountTheSameDigitsWithOrWithoutTheOptionalZero() {
+        String boundary = "0.1234567890123456789012345678912";
+        assertEquals(33, boundary.length());
         assertEquals(boundary, parse(MAXIMUM, boundary, "").value());
+        assertEquals(boundary, parse(MAXIMUM, boundary.substring(1), "").value());
         assertEquals(boundary, parse(DISTANCE, boundary, "").value());
         assertInvalid(MAXIMUM, boundary + "1", "", Problem.WEIGHT);
+        assertInvalid(MAXIMUM, boundary.substring(1) + "1", "", Problem.WEIGHT);
         assertInvalid(DISTANCE, boundary + "1", "", Problem.DISTANCE);
+        assertInvalid(MAXIMUM, "1".repeat(33), "", Problem.WEIGHT);
+    }
+
+    @Test public void onlyRepetitionsCanChangeWhenEditingTheLongestWorkingFraction() {
+        String input = "." + "1".repeat(31);
+        AbilityEntry saved = parse(WORKING, input, "8");
+        assertEquals("0" + input, saved.value());
+        assertEquals(new AbilityEntry(WORKING, EXERCISE, saved.value(), 9, DATE),
+                parse(WORKING, saved.value(), "9"));
     }
 
     @Test public void repetitionsRejectMissingFractionalNonPositiveAndOutOfRangeValues() {

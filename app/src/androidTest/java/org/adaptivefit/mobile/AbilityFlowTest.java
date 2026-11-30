@@ -33,6 +33,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -56,6 +57,7 @@ public final class AbilityFlowTest extends Instrumentation {
     private Context app;
     private volatile Activity resumed;
     private volatile AbilityActivity ability;
+    private volatile Clock openingClock;
     private String theme;
     private boolean large;
     private boolean changedTheme;
@@ -73,6 +75,14 @@ public final class AbilityFlowTest extends Instrumentation {
         super.callActivityOnResume(activity);
         resumed = activity;
         if (activity instanceof AbilityActivity screen) ability = screen;
+    }
+
+    @Override public Activity newActivity(ClassLoader loader, String className, Intent intent)
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        Activity activity = super.newActivity(loader, className, intent);
+        Clock clock = openingClock;
+        if (activity instanceof AbilityActivity screen && clock != null) screen.setClock(clock);
+        return activity;
     }
 
     @Override public void onStart() {
@@ -103,11 +113,13 @@ public final class AbilityFlowTest extends Instrumentation {
             verifyRecreation();
             verifyScreensAndAccessibility();
             verifyExistingRead();
+            verifyBoundaryEdit();
+            verifyWeekRollover();
             check(external.equals(externalStores()), "ability writes touched unrelated stores");
             check(coachingBefore.equals(coachingPayloads()), "ability values changed a provider payload");
             check(providerRequests.get() == 0, "opening, editing, or saving ability called a provider");
-            report.putString("stream", "PASS ability navigation, validation, current values and history, "
-                    + "v1-v5 read-only snapshots, estimates, zero provider requests, rotation, night mode, "
+            report.putString("stream", "PASS ability navigation, validation, boundary edit, current values and history, "
+                    + "v1-v5 read-only snapshots, weekly estimate rollover, zero provider requests, rotation, night mode, "
                     + "contrast, and accessibility. Screenshots in cache/ability/.\n");
             result = Activity.RESULT_OK;
         } catch (Throwable failure) {
@@ -192,10 +204,11 @@ public final class AbilityFlowTest extends Instrumentation {
         tap(view("save"));
         complete("latest:working", "68.5 kg × 8회");
         tap(view("history:working"));
-        complete("previous:working:1", "67.25 kg × 9회 · " + date);
+        completeHistory("working", "67.25 kg × 9회", date);
 
         String oldKey = "ability-flow-prior-max";
-        AbilityEntry earlier = AbilityEntry.parse(AbilityEntry.Metric.MAXIMUM, exercise, "95", "", today.minusYears(1));
+        LocalDate oldDate = LocalDate.of(today.getYear() - 1, 11, 30);
+        AbilityEntry earlier = AbilityEntry.parse(AbilityEntry.Metric.MAXIMUM, exercise, "95", "", oldDate);
         AbilityStore.append(app, earlier, oldKey);
         AbilityStore.append(app, earlier, oldKey);
         closeAbility();
@@ -203,7 +216,7 @@ public final class AbilityFlowTest extends Instrumentation {
         tap(view("exercise:" + exercise));
         complete("latest:maximum", "95 kg × 1회");
         String previousDate = app.getString(R.string.ability_date,
-                ExerciseRecordsDates.format(today.minusYears(1), today));
+                ExerciseRecordsDates.format(oldDate, today));
         complete("date:maximum", previousDate);
         check(ui(() -> find("history:maximum") == null), "same save request created duplicate history");
         tap(view("edit:maximum"));
@@ -217,7 +230,7 @@ public final class AbilityFlowTest extends Instrumentation {
         tap(view("save"));
         complete("latest:maximum", "101.25 kg × 1회");
         tap(view("history:maximum"));
-        complete("previous:maximum:1", "95 kg × 1회 · " + previousDate);
+        completeHistory("maximum", "95 kg × 1회", previousDate);
         complete("estimate", "추정 1RM 80 kg");
 
         tap(view("back"));
@@ -232,14 +245,14 @@ public final class AbilityFlowTest extends Instrumentation {
         edit("time", "30", null);
         complete("latest:time", "30분");
         tap(view("history:time"));
-        complete("previous:time:1", "25분 · " + date);
+        completeHistory("time", "25분", date);
         invalid("distance", "0", R.string.ability_invalid_km);
         edit("distance", "4.75", null);
         complete("latest:distance", "4.75 km");
         edit("distance", "5", null);
         complete("latest:distance", "5 km");
         tap(view("history:distance"));
-        complete("previous:distance:1", "4.75 km · " + date);
+        completeHistory("distance", "4.75 km", date);
         complete("estimate", "이번 주 실제 세션 평균 18분");
         check(abilityCount() == 8, "one appended row per save history entry");
     }
@@ -302,8 +315,8 @@ public final class AbilityFlowTest extends Instrumentation {
         assertInputLabel("second", R.string.ability_input_reps);
         screenshot("editor", "editor");
         tap(view("cancel"));
-        complete("previous:working:1", "67.25 kg × 9회 · "
-                + app.getString(R.string.ability_date, ExerciseRecordsDates.format(today, today)));
+        completeHistory("working", "67.25 kg × 9회",
+                app.getString(R.string.ability_date, ExerciseRecordsDates.format(today, today)));
         check(before.equals(fingerprint()), "rotation, theme change, or cancel persisted the draft");
     }
 
@@ -312,20 +325,25 @@ public final class AbilityFlowTest extends Instrumentation {
         View weights = view("weights");
         View cardio = view("cardio");
         reveal((View) weights.getParent());
+        String weightsName = app.getString(R.string.ability_weights);
+        String cardioName = app.getString(R.string.ability_cardio);
         ui(() -> {
-            buttonNode(weights, app.getString(R.string.ability_weights), true);
-            buttonNode(cardio, app.getString(R.string.ability_cardio), false);
+            buttonNode(weights, weightsName, true);
+            buttonNode(cardio, cardioName, false);
             check(!Rect.intersects(fullBounds(weights), fullBounds(cardio)), "tab targets overlap");
             check(fullBounds(weights).left < fullBounds(cardio).left, "tab visual order");
             return null;
         });
+        assertWindowTraversal(weightsName, cardioName);
         screenshot("card:working", "working");
         View edit = view("edit:working");
         View history = view("history:working");
+        String metric = app.getString(R.string.ability_working);
+        String editName = app.getString(R.string.ability_edit_named, metric);
+        String historyName = app.getString(R.string.ability_hide_history_named, metric);
         ui(() -> {
-            String metric = app.getString(R.string.ability_working);
-            buttonNode(edit, app.getString(R.string.ability_edit_named, metric), false);
-            buttonNode(history, app.getString(R.string.ability_hide_history_named, metric), false);
+            buttonNode(edit, editName, false);
+            buttonNode(history, historyName, false);
             check(fullBounds(edit).bottom <= fullBounds(history).top, "edit and history targets overlap or are out of order");
             TextView heading = (TextView) find("metric:working");
             AccessibilityNodeInfo node = heading.createAccessibilityNodeInfo();
@@ -333,6 +351,7 @@ public final class AbilityFlowTest extends Instrumentation {
                     "metric accessibility heading");
             return null;
         });
+        assertWindowTraversal(editName, historyName);
         screenshot("card:maximum", "maximum");
         screenshot("estimates", "estimate");
         tap(cardio);
@@ -352,6 +371,55 @@ public final class AbilityFlowTest extends Instrumentation {
         complete("latest:time", "30분");
         complete("latest:distance", "5 km");
         check(before.equals(fingerprint()), "reopening populated ability changed files");
+        closeAbility();
+    }
+
+    private void verifyBoundaryEdit() throws Exception {
+        openAbility();
+        tap(view("exercise:" + CONFIGURED));
+        String input = "." + "1".repeat(31);
+        String normalized = "0" + input;
+        edit("working", input, "8");
+        complete("latest:working", normalized + " kg × 8회");
+        tap(view("edit:working"));
+        assertFields(normalized, "8");
+        EditText repetitions = (EditText) view("second");
+        runOnMainSync(() -> repetitions.setText("9"));
+        tap(view("save"));
+        complete("latest:working", normalized + " kg × 9회");
+        List<AbilityEntry> entries = AbilityStore.read(app).entries(AbilityEntry.Metric.WORKING, CONFIGURED);
+        check(entries.equals(List.of(
+                new AbilityEntry(AbilityEntry.Metric.WORKING, CONFIGURED, normalized, 9, today),
+                new AbilityEntry(AbilityEntry.Metric.WORKING, CONFIGURED, normalized, 8, today))),
+                "boundary weight remains identical in the latest record and history");
+        closeAbility();
+    }
+
+    private void verifyWeekRollover() throws Exception {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate monday = DashboardDateRange.week(today, zone).end();
+        openingClock = Clock.fixed(monday.minusDays(1).atTime(23, 59).atZone(zone).toInstant(), zone);
+        try {
+            openAbility();
+        } finally {
+            openingClock = null;
+        }
+        tap(view("cardio"));
+        complete("estimate", "이번 주 실제 세션 평균 18분");
+        AbilityActivity screen = ability;
+        runOnMainSync(() -> screen.startActivity(new Intent(screen, MyPageActivity.class)));
+        MyPageActivity cover = await(() -> resumed instanceof MyPageActivity my && my.hasWindowFocus() ? my : null,
+                "another activity covers the Sunday ability screen");
+        runOnMainSync(() -> {
+            screen.setClock(Clock.fixed(monday.atTime(0, 1).atZone(zone).toInstant(), zone));
+            cover.finish();
+        });
+        await(() -> resumed == screen && screen.hasWindowFocus() ? screen : null, "same activity resumed on Monday");
+        String empty = app.getString(R.string.ability_no_estimate);
+        await(() -> find("estimate") instanceof TextView text && empty.contentEquals(text.getText()) ? text : null,
+                "Monday estimate clears Sunday's session average");
+        complete("estimate", empty);
+        complete("latest:time", "30분");
         closeAbility();
     }
 
@@ -551,10 +619,37 @@ public final class AbilityFlowTest extends Instrumentation {
     private void buttonNode(View view, String name, boolean selected) {
         checkTouch(view);
         AccessibilityNodeInfo node = view.createAccessibilityNodeInfo();
-        CharSequence spoken = node.getContentDescription() == null ? node.getText() : node.getContentDescription();
         check(node.isVisibleToUser() && node.isClickable() && node.isSelected() == selected
-                && Button.class.getName().contentEquals(node.getClassName()) && name.contentEquals(spoken),
+                && Button.class.getName().contentEquals(node.getClassName()) && name.contentEquals(nodeName(node)),
                 "attached accessible button " + name);
+    }
+
+    private void assertWindowTraversal(String first, String second) {
+        AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+        check(root != null && app.getPackageName().contentEquals(root.getPackageName()),
+                "active accessibility window is the app");
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        collectTraversalButtons(root, first, second, nodes);
+        check(nodes.size() == 2 && first.contentEquals(nodeName(nodes.get(0)))
+                && second.contentEquals(nodeName(nodes.get(1))), "window node order " + first + " → " + second);
+        check(nodes.get(0).equals(nodes.get(1).getTraversalAfter()), "window traversal " + first + " → " + second);
+    }
+
+    private static void collectTraversalButtons(AccessibilityNodeInfo node, String first, String second,
+            List<AccessibilityNodeInfo> nodes) {
+        CharSequence name = nodeName(node);
+        if (name != null && (first.contentEquals(name) || second.contentEquals(name))
+                && node.isVisibleToUser() && Button.class.getName().contentEquals(node.getClassName())) {
+            nodes.add(node);
+        }
+        for (int child = 0; child < node.getChildCount(); child++) {
+            AccessibilityNodeInfo next = node.getChild(child);
+            if (next != null) collectTraversalButtons(next, first, second, nodes);
+        }
+    }
+
+    private static CharSequence nodeName(AccessibilityNodeInfo node) {
+        return node.getContentDescription() == null ? node.getText() : node.getContentDescription();
     }
 
     private View find(String tag) {
@@ -583,6 +678,19 @@ public final class AbilityFlowTest extends Instrumentation {
         reveal(text);
         ui(() -> {
             verifyLayout(text, expected);
+            return null;
+        });
+    }
+
+    private void completeHistory(String metric, String amount, String date) throws Exception {
+        String tag = "previous:" + metric + ":1";
+        complete(tag, amount);
+        complete(tag + ":date", date);
+        ui(() -> {
+            View value = find(tag);
+            TextView recorded = (TextView) find(tag + ":date");
+            check(value.getBottom() <= recorded.getTop() && recorded.getLineCount() == 1,
+                    "history date fits together below the amount: " + date);
             return null;
         });
     }

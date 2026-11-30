@@ -40,7 +40,9 @@ record AbilityEntry(Metric metric, String subject, String value, Integer repetit
 
     private static String decimal(String input, Problem problem) {
         String normalized = digits(input).replace(',', '.').replace('٫', '.');
-        if (normalized.length() > 32 || !normalized.matches("(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)")) {
+        // The leading zero in a fraction is optional on input and added by toPlainString().
+        int length = normalized.startsWith("0.") ? normalized.length() - 1 : normalized.length();
+        if (length > 32 || !normalized.matches("(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)")) {
             throw new InvalidInput(problem);
         }
         BigDecimal value = new BigDecimal(normalized);
