@@ -76,12 +76,9 @@ final class DashboardHomeView extends ScrollView {
         }
 
         setBackgroundColor(context.getColor(R.color.canvas));
+        setId(R.id.home_dashboard);
+        setSaveEnabled(false);
         setFillViewport(true);
-        setOnApplyWindowInsetsListener((view, insets) -> {
-            setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         page = column();
         Foundation.pad(page, R.dimen.page_margin);
         addView(page);
@@ -119,6 +116,15 @@ final class DashboardHomeView extends ScrollView {
         if (selectedDay != null) state.putString("homeDay", selectedDay.toString());
         if (selectedWeek != null) state.putString("homeWeek", selectedWeek.toString());
         state.putInt("homeScroll", initialScroll != 0 ? initialScroll : getScrollY());
+    }
+
+    void resetNavigation() {
+        initialScroll = 0;
+        selectedDay = null;
+        selectedWeek = null;
+        if (selectedVolume != null && weekly != null) updateSelectedDay();
+        if (recent != null && dateRows != null) showWeek();
+        scrollTo(0, 0);
     }
 
     private static LocalDate restoreDate(Bundle state, String key) {

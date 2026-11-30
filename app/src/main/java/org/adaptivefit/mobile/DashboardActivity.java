@@ -1,5 +1,6 @@
 package org.adaptivefit.mobile;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -37,7 +38,7 @@ public final class DashboardActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         home = new DashboardHomeView(this, state,
-                () -> startActivity(MainActivity.forRecording(this)),
+                () -> TopLevelTabs.open(this, TopLevelTabs.Tab.WORKOUT, true),
                 day -> startActivity(FeedbackActivity.forDay(this, day)),
                 () -> startActivity(ExerciseRecordsActivity.intent(this)),
                 part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh,
@@ -45,8 +46,22 @@ public final class DashboardActivity extends Activity {
                 () -> startActivity(new Intent(this, CoachSettingsActivity.class)),
                 coaching -> startActivity(ExerciseRecordsActivity.evidenceIntent(this, coaching.exercise(),
                         coaching.date(), coaching.ids().stream().mapToLong(Long::longValue).toArray())));
-        setContentView(home);
-        Foundation.applySystemBars(getWindow(), home, true);
+        TopLevelTabs.show(this, home, TopLevelTabs.Tab.HOME, home::resetNavigation);
+        TopLevelTabs.registerBack(this, this::backFromHome);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (TopLevelTabs.firstScreen(intent)) home.resetNavigation();
+    }
+
+    @SuppressLint("GestureBackNavigation") // API 33+ gestures use the registered platform callback.
+    @Override public void onBackPressed() {
+        backFromHome();
+    }
+
+    private void backFromHome() {
+        TopLevelTabs.back(this, TopLevelTabs.Tab.HOME, false, null);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {

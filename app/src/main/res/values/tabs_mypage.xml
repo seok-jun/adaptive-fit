@@ -1,0 +1,31 @@
+<resources>
+    <string name="tab_home">홈</string>
+    <string name="tab_workout">운동</string>
+    <string name="tab_my">마이</string>
+    <string name="my_profile">프로필 요약</string>
+    <string name="my_goal_label">운동 목적</string>
+    <string name="my_weight_label">최근 체중</string>
+    <string name="my_goal_empty">저장된 운동 목적이 없어요.</string>
+    <string name="my_weight_empty">저장된 체중 기록이 없어요.</string>
+    <string name="my_weight_value">%1$s · %2$s</string>
+    <string name="my_loading">불러오는 중…</string>
+    <string name="my_read_failed">저장된 정보를 불러오지 못했어요.</string>
+    <string name="my_personal">내 정보·신체</string>
+    <string name="my_ability">운동 능력</string>
+    <string name="my_exercises">종목·유산소 종류</string>
+    <string name="my_settings">설정</string>
+    <string name="my_unavailable">준비 중</string>
+    <string name="my_menu_accessibility">%1$s, %2$s</string>
+    <item type="id" name="top_level_tabs" />
+    <item type="id" name="tab_home" />
+    <item type="id" name="tab_workout" />
+    <item type="id" name="tab_my" />
+    <item type="id" name="home_dashboard" />
+    <item type="id" name="my_profile" />
+    <item type="id" name="my_goal" />
+    <item type="id" name="my_weight" />
+    <item type="id" name="my_personal" />
+    <item type="id" name="my_ability" />
+    <item type="id" name="my_exercises" />
+    <item type="id" name="my_settings" />
+</resources>

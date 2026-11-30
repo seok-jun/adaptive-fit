@@ -30,8 +30,12 @@
         <activity android:name=".DailyCoachActivity" android:exported="false" />
         <activity android:name=".CoachingActivity" android:exported="false" />
         <activity android:name=".CoachSettingsActivity" android:exported="false" />
-        <activity android:name=".MainActivity" android:exported="false" />
-        <activity android:name=".DashboardActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="false"
+            android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
+        <activity android:name=".MyPageActivity" android:exported="false"
+            android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
+        <activity android:name=".DashboardActivity" android:exported="true"
+            android:enableOnBackInvokedCallback="true" tools:targetApi="33">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
