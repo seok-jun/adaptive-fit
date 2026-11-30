@@ -95,7 +95,10 @@ public final class ExerciseRecordsActivity extends Activity {
             long[] ids = input.getLongArray(CITATIONS);
             if (ids != null) for (long id : ids) if (id > 0) evidence.add(id);
             if (state != null) {
-                category = state.getBoolean("weight") ? Category.WEIGHT : Category.cardio(state.getString("cardioType"));
+                if (state.getBoolean("weight")) category = Category.WEIGHT;
+                else if (state.getBoolean("cardioUnspecified")) category = Category.CARDIO_UNSPECIFIED;
+                else category = state.containsKey("cardioTypeId")
+                        ? Category.cardio(state.getLong("cardioTypeId")) : Category.CARDIO_ALL;
                 part = part(state.getString(PART));
                 period = Period.valueOf(state.getString("period", Period.EIGHT.name()));
                 expanded = state.getBoolean("expanded");
@@ -105,7 +108,7 @@ public final class ExerciseRecordsActivity extends Activity {
                 listScroll = state.getInt("listScroll");
                 restoreScroll = state.getInt("scroll");
             } else if (intent.hasExtra(COACHED_AT) && exercise == null) {
-                category = Category.cardio(null);
+                category = Category.CARDIO_ALL;
                 chooseEvidencePeriod = !evidence.isEmpty();
             } else if (intent.hasExtra(PART) || exercise != null) {
                 category = Category.WEIGHT;
@@ -136,7 +139,8 @@ public final class ExerciseRecordsActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("weight", category.weights());
-        state.putString("cardioType", category.cardioType());
+        state.putBoolean("cardioUnspecified", category.unspecified());
+        if (category.cardioType() != null) state.putLong("cardioTypeId", category.cardioType());
         state.putString(PART, part == null ? null : part.name());
         state.putString(EXERCISE, exercise);
         state.putString(COACHED_AT, coachedAt);
@@ -185,7 +189,7 @@ public final class ExerciseRecordsActivity extends Activity {
         label(column, R.style.FitBody, getString(R.string.records_loading), "records_loading");
         ZoneId zone = ZoneId.systemDefault();
         LocalDate today = LocalDate.now(zone);
-        Set<Long> cardioIds = category.weights() ? Collections.emptySet() : new HashSet<>(evidence);
+        Set<Long> cardioIds = Category.CARDIO_ALL.equals(category) ? new HashSet<>(evidence) : Collections.emptySet();
         worker.execute(() -> {
             try {
                 ExerciseRecordsData result = cardioIds.isEmpty() ? repository.read(today, zone)
@@ -207,7 +211,10 @@ public final class ExerciseRecordsActivity extends Activity {
 
     private void bind(ExerciseRecordsData result) {
         data = result;
-        if (!result.categories.isEmpty() && !result.categories.contains(category)) category = result.categories.get(0);
+        if (!result.categories.isEmpty() && !result.categories.contains(category)) {
+            category = !category.weights() && result.categories.contains(Category.CARDIO_ALL)
+                    ? Category.CARDIO_ALL : result.categories.get(0);
+        }
         if (!result.bodyParts().contains(part)) part = null;
         ExerciseRecordsData.Exercise selected = result.exercise(exercise);
         if (!category.weights()) {
@@ -260,9 +267,11 @@ public final class ExerciseRecordsActivity extends Activity {
             showCategories();
             if (category.weights()) showList();
             else {
-                if (!cardioEvidenceDates.isEmpty()) showCardioEvidence();
-                showGoalProgress(data.cardioProgress, true);
-                if (cardioWeeks.isEmpty()) showCardio(data.monday);
+                if (Category.CARDIO_ALL.equals(category)) {
+                    if (!cardioEvidenceDates.isEmpty()) showCardioEvidence();
+                    showGoalProgress(data.cardioProgress, true);
+                }
+                if (cardioWeeks.isEmpty()) showCardio(data.cardioStart(category));
                 else for (LocalDate week : cardioWeeks) showCardio(week);
             }
         }
@@ -294,9 +303,22 @@ public final class ExerciseRecordsActivity extends Activity {
     private void showCategories() {
         LinearLayout tabs = controls(column);
         for (Category tab : data.categories) {
-            String title = tab.weights() ? getString(R.string.records_weight)
-                    : tab.cardioType() == null ? getString(R.string.records_cardio) : tab.cardioType();
-            choice(tabs, title, tab.weights() ? "records_weight" : "records_cardio", tab.equals(category),
+            String title;
+            String tag;
+            if (tab.weights()) {
+                title = getString(R.string.records_weight);
+                tag = "records_weight";
+            } else if (Category.CARDIO_ALL.equals(tab)) {
+                title = getString(R.string.records_cardio);
+                tag = "records_cardio";
+            } else if (tab.unspecified()) {
+                title = getString(R.string.catalog_unspecified_cardio);
+                tag = "records_cardio_unspecified";
+            } else {
+                title = data.cardioTypeName(tab);
+                tag = "records_cardio_type_" + tab.cardioType();
+            }
+            choice(tabs, title, tag, tab.equals(category),
                     null, () -> {
                         if (!category.equals(tab)) {
                             evidence.clear();
@@ -549,7 +571,7 @@ public final class ExerciseRecordsActivity extends Activity {
         ExerciseRecordsData.Cardio report = data.cardio(category, week);
         LinearLayout cardio = card(column, week.equals(data.monday)
                 ? R.string.records_cardio_week : R.string.coach_card_cardio_week);
-        if (!cardioWeeks.isEmpty()) {
+        if (!cardioWeeks.isEmpty() || !week.equals(data.monday)) {
             label(cardio, R.style.FitLabel, date(week) + " – " + date(week.plusDays(6)), "records_cardio_period");
         }
         label(cardio, R.style.FitMetric, getString(R.string.records_cardio_total, number(report.total())), "records_cardio_total");
@@ -568,6 +590,7 @@ public final class ExerciseRecordsActivity extends Activity {
         chart.setData(getString(R.string.records_cardio_days), getString(R.string.records_unit_min), R.color.chart_cardio, bars);
         CoachCardEvidence.highlight(chart, report.days(), cardioEvidenceDates);
         cardio.addView(chart);
+        if (!Category.CARDIO_ALL.equals(category)) return;
         for (ExerciseRecordsData.CardioDay row : report.days()) {
             ExerciseRecordsData.GoalDay goal = data.cardioProgress.days().get(row.date());
             if (goal != null) {

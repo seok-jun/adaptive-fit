@@ -279,7 +279,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             }
         } finally {
             try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
-                db.setVersion(5);
+                db.setVersion(6);
             }
         }
     }
@@ -344,9 +344,9 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 if (id == R.id.my_personal) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
                             && name.contentEquals(node.getContentDescription()), "Personal is an accessible entry");
-                } else if (id == R.id.my_settings) {
+                } else if (id == R.id.my_exercises || id == R.id.my_settings) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
-                            && name.contentEquals(node.getContentDescription()), "Settings is an accessible entry");
+                            && name.contentEquals(node.getContentDescription()), "active My menu is an accessible entry");
                 } else if (opensAbility) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
                             && name.contentEquals(node.getContentDescription()), "ability menu accessible and available");
@@ -375,6 +375,10 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 });
                 back();
                 require(screen(MyPageActivity.class) == my, "Personal Back returns to My");
+            } else if (id == R.id.my_exercises) {
+                screen(ExerciseCatalogActivity.class);
+                back();
+                require(screen(MyPageActivity.class) == my, "Catalog Back returns to My");
             } else if (id == R.id.my_settings) {
                 screen(SettingsActivity.class);
                 back();

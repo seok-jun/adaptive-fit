@@ -25,11 +25,11 @@ public enum ExerciseBodyPart {
 
     /** Maps all catalog names. A caller can retain an unknown historical name without classifying it. */
     public static Map<String, ExerciseBodyPart> forCatalog(Resources resources) {
-        String[] names = resources.getStringArray(R.array.exercises);
-        String[] parts = resources.getStringArray(R.array.chart_exercise_body_parts);
-        if (names.length != parts.length) throw new IllegalStateException("Exercise body part mapping is incomplete");
         Map<String, ExerciseBodyPart> result = new LinkedHashMap<>();
-        for (int i = 0; i < names.length; i++) result.put(names[i], valueOf(parts[i]));
+        result.put(resources.getString(R.string.exercise_leg_press), LOWER);
+        result.put(resources.getString(R.string.exercise_bench_press), CHEST);
+        result.put(resources.getString(R.string.exercise_lat_pulldown), BACK);
+        result.put(resources.getString(R.string.exercise_squat), LOWER);
         return Collections.unmodifiableMap(result);
     }
 }

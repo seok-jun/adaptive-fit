@@ -19,7 +19,7 @@ record WorkoutTabStatus(long openWeight, String cardioDraft, long weightReceipt,
                 damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read workout actions"); })) {
             int version = db.getVersion();
             if (version == 1) return EMPTY;
-            if (version < 2 || version > 5) throw new SQLiteException("Unsupported workout database schema");
+            if (version < 2 || version > WorkoutStore.VERSION) throw new SQLiteException("Unsupported workout database schema");
             try (Cursor row = db.rawQuery("SELECT"
                     + " (SELECT id FROM workout_session WHERE kind='weight' AND ended_at IS NULL),"
                     + " (SELECT request_key FROM cardio_draft WHERE slot=1 AND receipt_id IS NULL),"

@@ -123,7 +123,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
     }
 
-    private void seed() {
+    private void seed() throws Exception {
         stage = "create synthetic rows and migrate v2";
         workouts.configure(EXERCISE, new BigDecimal("40"), 8);
         workouts.configure(OTHER, new BigDecimal("99"), 4);
@@ -135,16 +135,16 @@ public final class DailyCoachFlowTest extends Instrumentation {
         for (int i = 0; i < 11; i++) insertSet(EXERCISE, 6, 0, start + i);
         String key = workouts.newCardio();
         workouts.editCardio(key, "16");
+        workouts.selectCardioType(key, 1);
         long id = workouts.finishCardio(key);
         SQLiteDatabase db = workouts.getWritableDatabase();
         db.execSQL("UPDATE workout_session SET ended_at=? WHERE id=?", new Object[]{previousStart, id});
-        // Removing the only v3 addition creates the preceding v2 schema in this fresh test DB.
-        db.execSQL("DROP TABLE daily_goal");
-        db.setVersion(2);
         workouts.close();
+        LegacyWorkoutFixture.project(getTargetContext(), 2);
         workouts = new WorkoutStore(getTargetContext());
         goals = new DailyGoals(workouts);
-        check(number("PRAGMA user_version") == 5, "v2 migration did not run");
+        workouts.getWritableDatabase();
+        check(number("PRAGMA user_version") == 6, "v2 migration did not run");
         check(number("SELECT count(*) FROM actual") == 14, "migration lost sets");
         check(workouts.latestReceipt("cardio") == id, "migration lost receipt");
         goals.save(EXERCISE, yesterday, new DailyCoach.Target(new BigDecimal("45"), 10, 4, 0));
@@ -156,19 +156,16 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 + " VALUES(?, '40', ?, ?, ?)", new Object[]{exercise, reps, partial, timestamp});
     }
 
-    private void checkV3Migration() {
+    private void checkV3Migration() throws Exception {
         stage = "retain v3 daily goals, facts and receipts after upgrade";
         String before = actuals();
         long receipt = workouts.latestReceipt("cardio");
-        SQLiteDatabase db = workouts.getWritableDatabase();
-        db.execSQL("ALTER TABLE daily_goal DROP COLUMN feedback");
-        db.execSQL("ALTER TABLE daily_goal DROP COLUMN citations");
-        db.execSQL("ALTER TABLE daily_goal DROP COLUMN revision");
-        db.setVersion(3);
         workouts.close();
+        LegacyWorkoutFixture.project(getTargetContext(), 3);
         workouts = new WorkoutStore(getTargetContext());
         goals = new DailyGoals(workouts);
-        check(number("PRAGMA user_version") == 5, "v3 upgrade missing");
+        workouts.getWritableDatabase();
+        check(number("PRAGMA user_version") == 6, "v3 upgrade missing");
         DailyCoach.Target old = goals.target(EXERCISE, yesterday);
         check(old.kg().compareTo(new BigDecimal("45")) == 0 && old.reps() == 10 && old.sets() == 4,
                 "v3 weight goal lost");
@@ -177,17 +174,17 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(actuals().equals(before) && workouts.latestReceipt("cardio") == receipt, "upgrade changed actuals");
     }
 
-    private void checkV4Migration() {
+    private void checkV4Migration() throws Exception {
         stage = "retain v4 daily goals, feedback and actuals when goal revisions are added";
         String before = actuals();
         SQLiteDatabase db = workouts.getWritableDatabase();
         db.execSQL("UPDATE daily_goal SET feedback='v4 합성 답변', citations='[\"근거\"]' WHERE kind='cardio'");
-        db.execSQL("ALTER TABLE daily_goal DROP COLUMN revision");
-        db.setVersion(4);
         workouts.close();
+        LegacyWorkoutFixture.project(getTargetContext(), 4);
         workouts = new WorkoutStore(getTargetContext());
         goals = new DailyGoals(workouts);
-        check(number("PRAGMA user_version") == 5, "v4 upgrade missing");
+        workouts.getWritableDatabase();
+        check(number("PRAGMA user_version") == 6, "v4 upgrade missing");
         check(number("SELECT count(*) FROM daily_goal WHERE revision=0") == 2, "migrated goals need a base revision");
         DailyCoach.Target old = goals.target(EXERCISE, yesterday);
         check(old.kg().compareTo(new BigDecimal("45")) == 0 && old.reps() == 10 && old.sets() == 4, "v4 weight goal lost");
@@ -317,6 +314,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         openCardio(key);
         awaitFeedback(CoachingStore.GROWTH);
         check(calls.get() == 1, "duplicate cardio request on reentry");
+        CardioTypesFlowTest.select(this, page, 1);
         click("feedback_finish_cardio");
         check(number("SELECT SUM(cardio_minutes) FROM workout_session WHERE kind='cardio'") == 29,
                 "auto target replaced actual minutes on write");
@@ -538,6 +536,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         waitForIdleSync();
         check(ui(() -> ((TextView) tagged("feedback_minutes")).getText().length() == 0), "prefilled actual cardio");
         edit("feedback_minutes", "19");
+        CardioTypesFlowTest.select(this, page, 1);
         click("feedback_finish_cardio");
         check(number("SELECT SUM(cardio_minutes) FROM workout_session WHERE kind='cardio'") == 35, "wrong actual minutes");
         closeCoach();

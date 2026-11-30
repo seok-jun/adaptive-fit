@@ -56,7 +56,7 @@ record CoachCardData(CoachSettings.CardConnection connection, Coaching latest, b
 
     private static Coaching latest(SQLiteDatabase db, LocalDate today, ZoneId zone) {
         int version = db.getVersion();
-        if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
+        if (version < 1 || version > WorkoutStore.VERSION) throw new SQLiteException("Unsupported workout database schema");
         if (version < 4) return null;
         String revision = version >= 5 ? "revision DESC," : "";
         try (Cursor row = db.rawQuery("SELECT day,kind,exercise,citations FROM daily_goal"

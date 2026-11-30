@@ -157,11 +157,12 @@ public final class MainActivity extends Activity {
         TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
     }
 
-    private void button(String text, Runnable action) {
+    private Button button(String text, Runnable action) {
         Button button = new Button(this);
         button.setText(text);
         button.setOnClickListener(v -> action.run());
         Foundation.add(page, button, R.dimen.space_small);
+        return button;
     }
 
     private void coachingButton() {
@@ -174,8 +175,22 @@ public final class MainActivity extends Activity {
         exercise = null;
         if (!inWorkoutTab()) getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
         page(R.string.choose_exercise);
-        for (String name : getResources().getStringArray(R.array.exercises)) {
-            button(name, () -> selectExercise(name));
+        try {
+            for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
+                if (!entry.hidden()) {
+                    button(entry.name(), () -> selectExercise(entry.name())).setAllCaps(false);
+                } else if (tabDraft != null && entry.name().equals(draftExercise)) {
+                    Button resume = button(getString(R.string.catalog_resume_set, entry.name()),
+                            () -> selectExercise(entry.name()));
+                    resume.setAllCaps(false);
+                    resume.setTag("catalog_resume_set");
+                }
+            }
+        } catch (RuntimeException failure) {
+            TextView error = Foundation.text(this, R.style.FitBody, false);
+            error.setText(R.string.coaching_read_failed);
+            page.addView(error);
+            button(getString(R.string.feedback_retry), this::choose);
         }
         button(getString(R.string.camera_entry), () -> {
             if (awaitingCameraSelection) return;
@@ -296,6 +311,10 @@ public final class MainActivity extends Activity {
             if (draft != null) setInput.restoreDraft(draft);
             bindDefault();
         } catch (RuntimeException failure) {
+            if (draft != null && setInput != null) {
+                page.removeView(setInput);
+                setInput = null;
+            }
             button(getString(R.string.feedback_retry), this::openExerciseWithDraft);
             Toast.makeText(this, R.string.coaching_read_failed, Toast.LENGTH_LONG).show();
         }

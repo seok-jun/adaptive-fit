@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
-import android.database.Cursor;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,12 +15,18 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.Spinner;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 public final class FeedbackActivity extends Activity {
     static Intent forDay(Context context, LocalDate day) {
@@ -164,6 +169,10 @@ public final class FeedbackActivity extends Activity {
                     ? R.string.feedback_weight : R.string.feedback_cardio;
             label(getString(title), true);
             if (period) controls();
+            if ("cardio".equals(result.kind())) {
+                label(result.cardioType() == null ? getString(R.string.catalog_unspecified_cardio) : result.cardioType(),
+                        false).setTag("feedback_cardio_receipt_type");
+            }
             label(format.goal(result.goal()), false).setTag("feedback_goal");
             label(getString(R.string.feedback_local), false);
             SessionSummaryView summary = new SessionSummaryView(this);
@@ -198,27 +207,14 @@ public final class FeedbackActivity extends Activity {
     }
 
     private boolean openCardio() {
-        String input;
-        try (Cursor draft = workouts.cardioDraft()) {
-            if (!draft.moveToFirst() || (key != null && !key.equals(draft.getString(0)))) {
-                if (key != null) {
-                    long prior = workouts.cardioReceipt(key);
-                    if (prior != 0) {
-                        id = prior;
-                        mode = "receipt";
-                        return false;
-                    }
-                }
-                throw new IllegalStateException("Expired cardio draft");
-            }
-            key = draft.getString(0);
-            if (!draft.isNull(2)) {
-                id = draft.getLong(2);
-                mode = "receipt";
-                return false;
-            }
-            input = draft.getString(1);
+        WorkoutStore.CardioInput draft = workouts.cardioInput(key);
+        key = draft.key();
+        if (draft.receipt() != 0) {
+            id = draft.receipt();
+            mode = "receipt";
+            return false;
         }
+        String input = draft.minutes();
         layout();
         label(getString(R.string.feedback_finish_cardio), true);
         DefaultCoachView daily = new DefaultCoachView(this, true);
@@ -226,6 +222,52 @@ public final class FeedbackActivity extends Activity {
         defaultCoach.bind(null, daily::show);
         button("daily_entry", getString(R.string.default_coach_change), () -> startActivity(
                 new Intent(this, DailyCoachActivity.class).putExtra("cardio", true)));
+        TextView typeLabel = label(getString(R.string.catalog_cardio_name), false);
+        Spinner type = new Spinner(this);
+        type.setId(View.generateViewId());
+        type.setTag("feedback_cardio_type");
+        type.setContentDescription(typeLabel.getText());
+        typeLabel.setLabelFor(type.getId());
+        type.setMinimumHeight(Foundation.size(this, R.dimen.touch));
+        List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.catalog_choose_cardio));
+        int initial = 0;
+        List<CardioTypes.Type> types = draft.types();
+        for (CardioTypes.Type choice : types) {
+            labels.add(choice.name());
+            if (Objects.equals(draft.type(), choice.id())) initial = labels.size() - 1;
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        type.setAdapter(adapter);
+        type.setSelection(initial);
+        column.addView(type);
+        TextView typeError = label("", false);
+        typeError.setTag("feedback_cardio_type_error");
+        typeError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        typeError.setVisibility(View.GONE);
+        type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            private int committed = type.getSelectedItemPosition();
+
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position == committed) return;
+                if (position == 0) {
+                    type.setSelection(committed);
+                    return;
+                }
+                try {
+                    workouts.selectCardioType(draft.key(), types.get(position - 1).id());
+                    committed = position;
+                    typeError.setVisibility(View.GONE);
+                } catch (RuntimeException failure) {
+                    type.setSelection(committed);
+                    typeError.setText(R.string.coaching_save_failed);
+                    typeError.setVisibility(View.VISIBLE);
+                }
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         TextView caption = label(getString(R.string.feedback_minutes), false);
         EditText minutes = new EditText(this);
         minutes.setTag("feedback_minutes");
@@ -251,10 +293,24 @@ public final class FeedbackActivity extends Activity {
         });
         button("feedback_finish_cardio", getString(R.string.feedback_finish_cardio), () -> {
             try {
-                if (unsaved != null) workouts.editCardio(key, unsaved);
-                id = workouts.finishCardio(key);
+                int selected = type.getSelectedItemPosition();
+                Long selectedId = selected < 1 ? null : types.get(selected - 1).id();
+                id = workouts.finishCardio(key, unsaved, selectedId);
                 unsaved = null;
                 mode = "receipt";
+            } catch (WorkoutStore.CardioSelectionRequired missing) {
+                typeError.setText(R.string.catalog_choose_cardio);
+                typeError.setVisibility(View.VISIBLE);
+                type.requestFocus();
+                return;
+            } catch (WorkoutStore.CardioSelectionChanged changed) {
+                refresh();
+                TextView status = column.findViewWithTag("feedback_cardio_type_error");
+                if (status != null) {
+                    status.setText(R.string.catalog_cardio_changed);
+                    status.setVisibility(View.VISIBLE);
+                }
+                return;
             } catch (NumberFormatException invalid) {
                 minutes.setError(getString(R.string.feedback_invalid_minutes));
                 return;

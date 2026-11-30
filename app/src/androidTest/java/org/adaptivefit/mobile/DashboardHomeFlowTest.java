@@ -209,7 +209,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 waitForIdleSync();
                 dashboard = null;
             }
-            setWorkoutVersion(5);
+            setWorkoutVersion(6);
         }
     }
 

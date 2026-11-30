@@ -149,6 +149,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         }
         String key = workouts.newCardio();
         workouts.editCardio(key, "20");
+        workouts.selectCardioType(key, 1);
         long id = workouts.finishCardio(key);
         workouts.getWritableDatabase().execSQL("UPDATE workout_session SET ended_at=? WHERE id=?",
                 new Object[]{before, id});
