@@ -188,6 +188,7 @@ public final class AbilityFlowTest extends Instrumentation {
         tap(view("edit:working"));
         assertFields("67.25", "9");
         setFields("68.5", "8");
+        verifySaveFailure();
         tap(view("save"));
         complete("latest:working", "68.5 kg × 8회");
         tap(view("history:working"));
@@ -241,6 +242,23 @@ public final class AbilityFlowTest extends Instrumentation {
         complete("previous:distance:1", "4.75 km · " + date);
         complete("estimate", "이번 주 실제 세션 평균 18분");
         check(abilityCount() == 8, "one appended row per save history entry");
+    }
+
+    private void verifySaveFailure() throws Exception {
+        int before = abilityCount();
+        String path = app.getDatabasePath("ability.db").getPath();
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE)) {
+            db.execSQL("CREATE TRIGGER ability_test_reject_save BEFORE INSERT ON ability_entry "
+                    + "BEGIN SELECT RAISE(ABORT, 'synthetic save failure'); END");
+            try {
+                tap(view("save"));
+                complete("error", app.getString(R.string.ability_save_failed));
+                assertFields("68.5", "8");
+            } finally {
+                db.execSQL("DROP TRIGGER ability_test_reject_save");
+            }
+        }
+        check(abilityCount() == before, "failed save appended history");
     }
 
     private void verifyRecreation() throws Exception {
@@ -559,7 +577,9 @@ public final class AbilityFlowTest extends Instrumentation {
     }
 
     private void complete(String tag, String expected) throws Exception {
-        TextView text = (TextView) view(tag);
+        TextView text = await(() -> find(tag) instanceof TextView candidate && candidate.isShown()
+                && candidate.isLaidOut() && !candidate.isLayoutRequested() && candidate.getLayout() != null
+                ? candidate : null, "laid-out text " + tag);
         reveal(text);
         ui(() -> {
             verifyLayout(text, expected);
@@ -577,10 +597,14 @@ public final class AbilityFlowTest extends Instrumentation {
         check(layout.getLineEnd(last) == expected.length() && layout.getLineBottom(last)
                 <= view.getHeight() - view.getCompoundPaddingTop() - view.getCompoundPaddingBottom(),
                 "last character fits " + expected);
+        int availableWidth = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
         for (int line = 0; line <= last; line++) {
-            check(layout.getEllipsisCount(line) == 0 && layout.getLineWidth(line)
-                    <= view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight() + 1,
-                    "unclipped line " + expected);
+            check(layout.getEllipsisCount(line) == 0, "ellipsis on line " + line + " of " + expected);
+            // A soft wrap can retain trailing spaces in the line width even though they are not drawn.
+            float visibleWidth = layout.getLineMax(line);
+            check(visibleWidth <= availableWidth + 1,
+                    "unclipped line " + line + " of " + expected + " (visible width " + visibleWidth
+                            + ", available " + availableWidth + ")");
         }
     }
 
