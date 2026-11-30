@@ -21,6 +21,7 @@
     <instrumentation android:name="org.adaptivefit.mobile.DashboardHomeFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.TabsMyPageFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.SettingsFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.AbilityFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CoachCardFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.GoalAchievementFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.ExerciseRecordsScreenTest" android:targetPackage="org.adaptivefit.mobile" />

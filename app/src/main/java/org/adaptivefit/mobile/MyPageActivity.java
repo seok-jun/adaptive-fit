@@ -147,6 +147,10 @@ public final class MyPageActivity extends Activity {
             row.setContentDescription(getString(title));
             row.setFocusable(true);
             row.setOnClickListener(view -> startActivity(new Intent(this, SettingsActivity.class)));
+        } else if (id == R.id.my_ability) {
+            row.setContentDescription(getString(title));
+            row.setFocusable(true);
+            row.setOnClickListener(view -> startActivity(new Intent(this, AbilityActivity.class)));
         } else {
             row.setContentDescription(getString(R.string.my_menu_accessibility,
                     getString(title), getString(R.string.my_unavailable)));
