@@ -140,14 +140,20 @@ public final class MyPageActivity extends Activity {
         Foundation.card(row);
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if (Build.VERSION.SDK_INT >= 28) row.setScreenReaderFocusable(true);
-        row.setContentDescription(getString(R.string.my_menu_accessibility,
-                getString(title), getString(R.string.my_unavailable)));
         TextView name = label(R.style.FitBody, title, false);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(name);
-        TextView status = label(R.style.FitLabel, R.string.my_unavailable, false);
-        status.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(status);
+        if (id == R.id.my_settings) {
+            row.setContentDescription(getString(title));
+            row.setFocusable(true);
+            row.setOnClickListener(view -> startActivity(new Intent(this, SettingsActivity.class)));
+        } else {
+            row.setContentDescription(getString(R.string.my_menu_accessibility,
+                    getString(title), getString(R.string.my_unavailable)));
+            TextView status = label(R.style.FitLabel, R.string.my_unavailable, false);
+            status.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(status);
+        }
         Foundation.add(page, row, R.dimen.space_small);
     }
 }
