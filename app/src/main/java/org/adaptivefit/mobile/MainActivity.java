@@ -165,7 +165,7 @@ public final class MainActivity extends Activity {
     }
 
     private void coachingButton() {
-        button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, CoachingActivity.class)));
+        button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, BodyProfileActivity.class)));
         button(getString(R.string.coach_settings_title),
                 () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
     }
@@ -182,7 +182,6 @@ public final class MainActivity extends Activity {
             awaitingCameraSelection = true;
             startActivityForResult(new Intent(this, CameraSelectionActivity.class), REQUEST_CAMERA_SELECTION);
         });
-        button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, CoachingActivity.class)));
         addFeedbackActions();
     }
 

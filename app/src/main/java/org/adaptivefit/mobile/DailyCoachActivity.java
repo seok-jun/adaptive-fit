@@ -242,7 +242,7 @@ public final class DailyCoachActivity extends Activity {
         }
         if (request.goal() == null) {
             button(details, R.string.daily_coach_pick_goal, "daily_pick_goal",
-                    () -> startActivity(new Intent(this, CoachingActivity.class)));
+                    () -> startActivity(new Intent(this, BodyProfileActivity.class)));
         }
         if (request.todayTarget() != null)
             label(details, getString(R.string.daily_coach_today, targetText(request.todayTarget())), false);

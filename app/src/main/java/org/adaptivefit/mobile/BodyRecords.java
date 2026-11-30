@@ -56,7 +56,7 @@ final class BodyRecords {
     private final BigDecimal goal;
 
     static BodyRecords read(Context context, LocalDate today) {
-        return read(context, today, last -> Extras.EMPTY);
+        return read(context, today, last -> CoachingStore.readProfileExtras(context, last));
     }
 
     static BodyRecords read(Context context, LocalDate today, OptionalSource source) {

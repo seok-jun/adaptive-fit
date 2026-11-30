@@ -132,7 +132,7 @@ public class DarkThemeScreenshotTest extends Instrumentation {
                 "workout-summary", R.string.feedback_weight);
         captureActivity(intent(FeedbackActivity.class).putExtra("mode", "period").putExtra("day", today.toString()),
                 "history-summary", R.string.feedback_period);
-        captureActivity(intent(CoachingActivity.class), "coaching", R.string.coaching_title);
+        captureActivity(intent(BodyProfileActivity.class), "coaching", R.string.my_personal);
         captureActivity(intent(DailyCoachActivity.class).putExtra("exercise", exercise),
                 "daily-coaching", R.string.daily_coach_title);
     }

@@ -143,7 +143,18 @@ public final class MyPageActivity extends Activity {
         TextView name = label(R.style.FitBody, title, false);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(name);
-        if (id == R.id.my_settings) {
+        if (id == R.id.my_personal) {
+            row.setContentDescription(getString(title));
+            row.setFocusable(true);
+            row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host,
+                        android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(android.widget.Button.class.getName());
+                }
+            });
+            row.setOnClickListener(view -> startActivity(new Intent(this, BodyProfileActivity.class)));
+        } else if (id == R.id.my_settings) {
             row.setContentDescription(getString(title));
             row.setFocusable(true);
             row.setOnClickListener(view -> startActivity(new Intent(this, SettingsActivity.class)));

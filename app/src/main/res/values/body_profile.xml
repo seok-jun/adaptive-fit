@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_fat">체지방률 (%)</string>
+    <string name="profile_muscle">골격근량 (kg)</string>
+    <string name="profile_height">키 (cm)</string>
+    <string name="profile_goal_weight">목표 체중 (kg)</string>
+    <string name="profile_daily">선택일 입력</string>
+    <string name="profile_scalars">키와 목표 체중</string>
+    <string name="profile_save_fat">체지방률 저장</string>
+    <string name="profile_save_muscle">골격근량 저장</string>
+    <string name="profile_save_height">키 저장</string>
+    <string name="profile_save_goal_weight">목표 체중 저장</string>
+    <string name="profile_history">날짜별 기록</string>
+    <string name="profile_item">%1$s %2$s</string>
+    <string name="profile_no_history">저장된 날짜별 기록이 없습니다.</string>
+    <string name="profile_bad_number">0보다 큰 값을 숫자로 입력하세요.</string>
+    <string name="profile_bad_precision">소수점 아래 %1$d자리까지 입력하세요.</string>
+    <string name="profile_bad_range">%1$d~%2$d 범위로 입력하세요.</string>
+    <string name="profile_future">미래 날짜에는 새 기록을 저장할 수 없습니다.</string>
+    <string name="profile_retry">기록 다시 읽기</string>
+    <string name="profile_edit_date">%1$s 편집</string>
+    <string name="profile_compare_date">%1$s 비교일로 사용</string>
+    <string name="profile_delete_date">%1$s 체중 삭제</string>
+    <string name="profile_delete_message">%1$s에 저장된 체중을 삭제할까요?</string>
+    <string name="profile_delete">삭제</string>
+    <string name="profile_delete_done">체중을 삭제했습니다.</string>
+    <string name="profile_delete_failed">삭제하지 못했습니다. 목록에서 다시 시도하세요.</string>
+    <string name="profile_delete_unavailable">삭제할 수 있는 미래 체중 기록이 없습니다.</string>
+    <string name="profile_current">저장된 값 · %1$s</string>
+    <item type="id" name="profile_heading" />
+    <item type="id" name="profile_selected" />
+    <item type="id" name="profile_baseline" />
+    <item type="id" name="profile_comparison" />
+    <item type="id" name="profile_weight" />
+    <item type="id" name="profile_fat" />
+    <item type="id" name="profile_muscle" />
+    <item type="id" name="profile_height" />
+    <item type="id" name="profile_goal_weight" />
+    <item type="id" name="profile_records" />
+    <item type="id" name="profile_row_edit" />
+    <item type="id" name="profile_row_compare" />
+    <item type="id" name="profile_row_delete" />
+</resources>

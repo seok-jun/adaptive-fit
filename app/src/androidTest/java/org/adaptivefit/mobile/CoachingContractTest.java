@@ -45,7 +45,9 @@ public final class CoachingContractTest extends Instrumentation {
             EMPTY.toString(), BAD.toString()};
     private static final String TRIGGER = "test_coaching_reject_write";
     private MainActivity main;
-    private CoachingActivity page;
+    private BodyProfileActivity page;
+    private MyPageActivity my;
+    private boolean selectedExercise;
     private CoachingStore store;
     private WorkoutStore workouts;
     private SharedPreferences legacy;
@@ -79,6 +81,7 @@ public final class CoachingContractTest extends Instrumentation {
                 require(legacy.getInt(BAD.toString(), 0) == 73);
                 ownsFixture = true;
                 stage = "process restart restoration";
+                selectedExercise = true;
                 launchMain();
                 openCoaching();
                 pick(true, LATE);
@@ -263,15 +266,15 @@ public final class CoachingContractTest extends Instrumentation {
                 parcel.recycle();
             }
         });
-        ActivityMonitor recreation = addMonitor(CoachingActivity.class.getName(), null, false);
+        ActivityMonitor recreation = addMonitor(BodyProfileActivity.class.getName(), null, false);
         ui(page::recreate);
-        page = (CoachingActivity) waitForMonitorWithTimeout(recreation, 7000);
+        page = (BodyProfileActivity) waitForMonitorWithTimeout(recreation, 7000);
         removeMonitor(recreation);
         require(page != null);
         waitForIdleSync();
         ui(() -> {
             require(checked(R.string.goal_maintain));
-            require("79.2".contentEquals(input().getText()));
+            require("72.55".contentEquals(input().getText()));
             result(EARLY, "80.5", LATE, "79.2", "-1.3");
         });
         require(CoachingStore.positiveDecimal("79,250", ',').compareTo(new BigDecimal("79.25")) == 0);
@@ -279,6 +282,7 @@ public final class CoachingContractTest extends Instrumentation {
         backToMain();
         workouts.configure(exercise, new BigDecimal("100"), 8);
         ui(() -> button(main, exercise).performClick());
+        selectedExercise = true;
         openCoaching();
         ui(() -> require(checked(R.string.goal_maintain)));
         stage = "selected exercise return";
@@ -358,24 +362,42 @@ public final class CoachingContractTest extends Instrumentation {
     }
 
     private void launchMain() {
-        main = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+        Intent intent = selectedExercise ? new Intent(getTargetContext(), MainActivity.class)
+                : MainActivity.forRecording(getTargetContext());
+        main = (MainActivity) startActivitySync(intent
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         waitForIdleSync();
     }
 
     private void openCoaching() throws Exception {
-        ActivityMonitor monitor = addMonitor(CoachingActivity.class.getName(), null, false);
-        ui(() -> click(main, R.string.coaching_title));
-        page = (CoachingActivity) waitForMonitorWithTimeout(monitor, 7000);
+        if (!selectedExercise) {
+            ActivityMonitor menu = addMonitor(MyPageActivity.class.getName(), null, false);
+            ui(() -> main.findViewById(R.id.tab_my).performClick());
+            my = (MyPageActivity) waitForMonitorWithTimeout(menu, 7000);
+            removeMonitor(menu);
+            require(my != null);
+        }
+        ActivityMonitor monitor = addMonitor(BodyProfileActivity.class.getName(), null, false);
+        if (selectedExercise) ui(() -> click(main, R.string.coaching_title));
+        else ui(() -> my.findViewById(R.id.my_personal).performClick());
+        page = (BodyProfileActivity) waitForMonitorWithTimeout(monitor, 7000);
         removeMonitor(monitor);
         require(page != null);
         waitForIdleSync();
     }
 
     private void backToMain() throws Exception {
+        if (!selectedExercise) {
+            ActivityMonitor menu = addMonitor(MyPageActivity.class.getName(), null, false);
+            ui(page::onBackPressed);
+            require(waitForMonitorWithTimeout(menu, 7000) == my);
+            removeMonitor(menu);
+        }
         ActivityMonitor resumed = addMonitor(MainActivity.class.getName(), null, false);
-        ui(page::onBackPressed);
+        if (selectedExercise) ui(page::onBackPressed);
+        else ui(() -> my.findViewById(R.id.tab_workout).performClick());
         require(waitForMonitorWithTimeout(resumed, 7000) == main);
+        removeMonitor(resumed);
         waitForIdleSync();
     }
 
@@ -403,7 +425,7 @@ public final class CoachingContractTest extends Instrumentation {
     }
 
     private EditText input() {
-        return find(root(page), EditText.class);
+        return page.findViewById(R.id.profile_weight);
     }
 
     private boolean checked(int label) {
@@ -412,8 +434,10 @@ public final class CoachingContractTest extends Instrumentation {
 
     private void result(LocalDate before, String beforeValue, LocalDate after, String afterValue, String difference) {
         String change = difference == null ? page.getString(R.string.no_comparison) : page.getString(R.string.value_kg, difference);
+        LocalDate today = LocalDate.now();
         require(containsText(root(page), page.getString(R.string.weight_comparison,
-                before, display(beforeValue), after, display(afterValue), change)));
+                ExerciseRecordsDates.format(before, today), display(beforeValue),
+                ExerciseRecordsDates.format(after, today), display(afterValue), change)));
     }
 
     private String display(String value) {
