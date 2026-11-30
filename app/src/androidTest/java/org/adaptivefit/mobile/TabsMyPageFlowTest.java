@@ -329,29 +329,42 @@ public final class TabsMyPageFlowTest extends Instrumentation {
 
     private void verifyMenus(MyPageActivity my) throws Exception {
         for (int i = 0; i < MENU_IDS.length; i++) {
-            ViewGroup row = my.findViewById(MENU_IDS[i]);
+            int id = MENU_IDS[i];
+            ViewGroup row = my.findViewById(id);
             reveal(row);
             String name = app.getString(MENU_TITLES[i]);
             ui(() -> {
                 require(row.isAttachedToWindow() && row.getHeight() >= Foundation.size(my, R.dimen.touch)
                         && row.getWidth() >= Foundation.size(my, R.dimen.touch), "menu target at least 48dp");
                 TextView label = (TextView) row.getChildAt(0);
-                TextView status = (TextView) row.getChildAt(1);
-                String unavailable = app.getString(R.string.my_unavailable);
-                require(name.contentEquals(label.getText()) && unavailable.contentEquals(status.getText()), "menu copy");
+                require(name.contentEquals(label.getText()), "menu name");
                 verifyText(label);
-                verifyText(status);
                 AccessibilityNodeInfo node = row.createAccessibilityNodeInfo();
-                require(node.isVisibleToUser() && !node.isClickable()
-                        && app.getString(R.string.my_menu_accessibility, name, unavailable)
-                        .contentEquals(node.getContentDescription()), "menu accessible name and availability");
+                if (id == R.id.my_settings) {
+                    require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
+                            && name.contentEquals(node.getContentDescription()), "Settings is an accessible entry");
+                } else {
+                    TextView status = (TextView) row.getChildAt(1);
+                    String unavailable = app.getString(R.string.my_unavailable);
+                    require(unavailable.contentEquals(status.getText()), "menu availability");
+                    verifyText(status);
+                    require(node.isVisibleToUser() && !node.isClickable()
+                            && app.getString(R.string.my_menu_accessibility, name, unavailable)
+                            .contentEquals(node.getContentDescription()), "menu accessible name and availability");
+                }
                 ViewGroup parent = (ViewGroup) row.getParent();
                 int index = parent.indexOfChild(row);
                 require(parent.getChildAt(index - 1).getBottom() <= row.getTop(), "menu targets do not overlap");
                 return null;
             });
             tap(row);
-            require(screen(MyPageActivity.class) == my, "placeholder must not launch another screen");
+            if (id == R.id.my_settings) {
+                screen(SettingsActivity.class);
+                back();
+                require(screen(MyPageActivity.class) == my, "Settings Back returns to My");
+            } else {
+                require(screen(MyPageActivity.class) == my, "placeholder must not launch another screen");
+            }
         }
     }
 

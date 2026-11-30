@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_model_inference">AI 모델·추론</string>
+    <string name="settings_theme">화면 테마</string>
+    <item type="id" name="settings_title" />
+    <item type="id" name="settings_connection" />
+    <item type="id" name="settings_provider" />
+    <item type="id" name="settings_model" />
+    <item type="id" name="settings_status" />
+    <item type="id" name="settings_model_inference" />
+    <item type="id" name="settings_theme" />
+</resources>

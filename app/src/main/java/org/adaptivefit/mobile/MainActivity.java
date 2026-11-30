@@ -182,7 +182,7 @@ public final class MainActivity extends Activity {
             awaitingCameraSelection = true;
             startActivityForResult(new Intent(this, CameraSelectionActivity.class), REQUEST_CAMERA_SELECTION);
         });
-        coachingButton();
+        button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, CoachingActivity.class)));
         addFeedbackActions();
     }
 

@@ -30,6 +30,7 @@
         <activity android:name=".DailyCoachActivity" android:exported="false" />
         <activity android:name=".CoachingActivity" android:exported="false" />
         <activity android:name=".CoachSettingsActivity" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="false"
             android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
         <activity android:name=".MyPageActivity" android:exported="false"
