@@ -92,6 +92,11 @@ public final class DashboardActivity extends Activity {
             } catch (Exception failure) {
                 publish(loading, home::showGoalError);
             }
+            load(loading, R.id.home_goal_slot, () -> {
+                DashboardAggregation.Snapshot goals = new ExerciseRecordsRepository(getApplicationContext())
+                        .readGoalWindow(dates.today(), dates.zone());
+                return GoalAchievement.calculate(goals, dates.today()).recentWeeks(dates.monday());
+            }, home::showAchievement);
             try {
                 BodyRecords body = BodyRecords.read(getApplicationContext(), dates.today());
                 publish(loading, () -> home.showBody(body));

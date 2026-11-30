@@ -29,6 +29,7 @@ final class DashboardHomeView extends ScrollView {
     private final LinearLayout page;
     private final TextView date;
     private final TextView goal;
+    private final GoalAchievementCard achievement;
     private final Card volume;
     private final Card consistency;
     private final Card balance;
@@ -97,7 +98,8 @@ final class DashboardHomeView extends ScrollView {
         recordButton.setId(R.id.home_record);
         Foundation.add(page, recordButton, R.dimen.space_medium);
 
-        reserve(page, R.id.home_goal_slot);
+        achievement = new GoalAchievementCard(context, retry);
+        Foundation.add(page, achievement, R.dimen.space_medium);
         volume = new Card(R.id.home_volume, R.string.home_volume);
         consistency = new Card(R.id.home_consistency, R.string.home_consistency);
         balance = new Card(R.id.home_balance, R.string.home_balance);
@@ -127,6 +129,7 @@ final class DashboardHomeView extends ScrollView {
     void showDate(DashboardHomeData.Dates value) {
         if (dates != null && !dates.equals(value)) {
             // Activity labels and controls must refer to the same range as their data.
+            achievement.loading();
             weekly = null;
             recent = null;
             for (Card card : new Card[]{volume, consistency, balance}) card.loading();
@@ -150,6 +153,8 @@ final class DashboardHomeView extends ScrollView {
 
     void showGoalError() { goal.setText(R.string.home_goal_error); }
 
+    void showAchievement(List<GoalAchievement.Week> weeks) { achievement.show(weeks, dates.today()); }
+
     void showBody(BodyRecords records) { body.bind(records); }
 
     void showBodyError() { body.showError(); }
@@ -161,6 +166,10 @@ final class DashboardHomeView extends ScrollView {
     }
 
     void showError(int cardId) {
+        if (cardId == R.id.home_goal_slot) {
+            achievement.error();
+            return;
+        }
         Card card;
         if (cardId == R.id.home_volume) card = volume;
         else if (cardId == R.id.home_consistency) card = consistency;

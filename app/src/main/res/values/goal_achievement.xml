@@ -1,0 +1,38 @@
+<resources>
+    <item type="id" name="goal_achievement_overview" />
+    <dimen name="goal_achievement_bar_height">16dp</dimen>
+    <dimen name="goal_achievement_bar_stroke">8dp</dimen>
+    <dimen name="goal_achievement_trend_height">80dp</dimen>
+    <dimen name="goal_achievement_point">4dp</dimen>
+    <dimen name="goal_achievement_line_stroke">2dp</dimen>
+    <dimen name="goal_achievement_trend_label">14sp</dimen>
+    <color name="goal_achievement_current">@color/active</color>
+    <color name="goal_achievement_past">#507E69</color>
+
+    <string name="goal_achievement_title">이번 주 목표 달성률</string>
+    <string name="goal_achievement_error">목표 달성률을 불러오지 못했습니다.</string>
+    <string name="goal_achievement_empty">날짜·종목별 목표(무게·횟수·세트 또는 분)가 생기면 달성률이 표시돼요. 운동 목적만으로는 달성률이 생기지 않아요.</string>
+    <string name="goal_achievement_percent">%1$d%%</string>
+    <string name="goal_achievement_spoken">이번 주 목표 달성률 %1$s</string>
+    <string name="goal_achievement_count">날짜·종목별 목표 %1$d건의 평균</string>
+    <string name="goal_achievement_complete">완전 달성 %1$d건</string>
+    <string name="goal_achievement_partial">부분 달성 %1$d건</string>
+    <string name="goal_achievement_missed">미수행 %1$d건</string>
+    <string name="goal_achievement_today">진행 중(오늘) %1$d건</string>
+    <string name="goal_achievement_spoken_today">진행 중 %1$d건</string>
+    <string name="goal_achievement_in_progress">진행 중</string>
+    <string name="goal_achievement_change">지난주 대비 %1$+d%%p</string>
+    <string name="goal_achievement_sets">%1$d/%2$d세트</string>
+    <string name="goal_achievement_minutes">%1$d/%2$d분</string>
+    <string name="goal_achievement_row">목표 충족 %1$s · %2$s</string>
+    <string name="goal_achievement_trend">주별 평균 달성률 · 최근 12주</string>
+    <string name="goal_achievement_previous">지난주 %1$s</string>
+    <string name="goal_achievement_current">이번 주 %1$s · 진행 중</string>
+    <string name="goal_achievement_week_label">%1$s 시작 주 %2$s</string>
+    <string name="goal_achievement_gap">목표 없음</string>
+    <string name="goal_achievement_extra_sets">+%1$d세트</string>
+    <string name="goal_achievement_extra_minutes">+%1$d분</string>
+    <string name="goal_achievement_judgment">%1$s · %2$s</string>
+    <string name="goal_achievement_partial_reps">구간 반복 포함</string>
+    <string name="goal_achievement_cardio_week">목표 충족 %1$d/%2$d분 · %3$s</string>
+</resources>
