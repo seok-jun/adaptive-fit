@@ -2,6 +2,7 @@ package org.adaptivefit.mobile;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,10 +37,29 @@ final class ExerciseRecordsData {
         static Category cardio(String type) { return new Category(false, type); }
     }
 
-    record WeekGoal(long met, long planned, double percent) {}
-    record GoalDay(Verdict verdict, Set<Long> matchingSetIds) {}
-    record GoalProgress(WeekGoal week, Map<LocalDate, GoalDay> days) {
-        static final GoalProgress EMPTY = new GoalProgress(null, Collections.emptyMap());
+    record WeekGoal(long met, long planned, double percent, int roundedPercent) {
+        WeekGoal(long met, long planned, double percent) {
+            this(met, planned, percent, BigDecimal.valueOf(percent).setScale(0, RoundingMode.HALF_UP).intValue());
+        }
+
+        WeekGoal(GoalAchievement.Amount amount) {
+            this(amount.met(), amount.target(), amount.ratio());
+        }
+
+        private WeekGoal(long met, long planned, GoalAchievement.Ratio ratio) {
+            this(met, planned, ratio.doubleValue() * 100, ratio.percent());
+        }
+    }
+    record GoalDay(Verdict verdict, Set<Long> matchingSetIds, GoalAchievement.Day achievement) {
+        GoalDay(Verdict verdict, Set<Long> matchingSetIds) { this(verdict, matchingSetIds, null); }
+    }
+    record GoalProgress(WeekGoal week, Map<LocalDate, GoalDay> days, boolean supplied) {
+        static final GoalProgress EMPTY = new GoalProgress(null, Collections.emptyMap(), false);
+        static final GoalProgress NO_GOALS = new GoalProgress(null, Collections.emptyMap(), true);
+
+        GoalProgress(WeekGoal week, Map<LocalDate, GoalDay> days) { this(week, days, week != null); }
+
+        boolean hasNoWeekGoals() { return supplied && week == null; }
     }
 
     record Weekly(LocalDate monday, BigDecimal actual, BigDecimal planned) {}
@@ -69,6 +89,7 @@ final class ExerciseRecordsData {
     final boolean dailyPlansAvailable;
     final List<Exercise> exercises;
     final List<Category> categories;
+    final GoalProgress cardioProgress;
     private final Map<Category, Cardio> cardioReports;
     private final Map<LocalDate, DashboardAggregation.Day> days;
     private final Map<LocalDate, CardioSessions> cardioSessions;
@@ -118,6 +139,7 @@ final class ExerciseRecordsData {
         days.forEach((date, day) -> {
             if (!date.isAfter(today) && day.cardioMinutes() > 0) activeCardioWeeks.add(mondayOf(date));
         });
+        cardioProgress = goals.getOrDefault(GoalAchievement.CARDIO, GoalProgress.EMPTY);
         // Future cardio types can populate this map without routing through an exercise list.
         cardioReports = activeCardioWeeks.isEmpty() ? Collections.emptyMap()
                 : Collections.singletonMap(UNTYPED_CARDIO, cardioWeek(monday));

@@ -24,7 +24,7 @@ final class ExerciseRecordsRepository {
 
     private record WorkoutSnapshot(DashboardAggregation.Snapshot aggregation, boolean hasDailyPlans) {}
 
-    // #32 supplies the published fulfillment results here when its read contract is available.
+    // A caller can read records without a fulfillment provider.
     private static final Goals NO_GOAL_RESULTS = (snapshot, today) -> Collections.emptyMap();
 
     private final Context context;
@@ -58,17 +58,29 @@ final class ExerciseRecordsRepository {
         Map<Long, Long> sessionIds = new HashMap<>();
         Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions = new HashMap<>();
         Map<Long, LocalDate> citedDates = new HashMap<>();
-        WorkoutSnapshot workouts = readWorkouts(week, sessionIds, cardioSessions, cardioEvidence, citedDates);
+        WorkoutSnapshot workouts = readWorkouts(goalRange(week), sessionIds, cardioSessions,
+                cardioEvidence, citedDates, true);
         DashboardAggregation.Snapshot snapshot = workouts.aggregation();
         return new ExerciseRecordsData(today, snapshot, sessionIds, cardioSessions,
                 ExerciseBodyPart.forCatalog(context.getResources()), goals.read(snapshot, today),
                 workouts.hasDailyPlans(), citedDates);
     }
 
-    private WorkoutSnapshot readWorkouts(DashboardDateRange week, Map<Long, Long> sessionIds,
+    DashboardAggregation.Snapshot readGoalWindow(LocalDate today, ZoneId zone) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IllegalStateException("Goal reads require a worker thread");
+        }
+        return readWorkouts(goalRange(DashboardDateRange.week(today, zone)),
+                new HashMap<>(), new HashMap<>(), Collections.emptySet(), new HashMap<>(), false).aggregation();
+    }
+
+    private static DashboardDateRange goalRange(DashboardDateRange week) {
+        return new DashboardDateRange(week.start().minusWeeks(GoalAchievement.WEEKS - 1L), week.end(), week.zone());
+    }
+
+    private WorkoutSnapshot readWorkouts(DashboardDateRange fallback, Map<Long, Long> sessionIds,
             Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
-            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates) {
-        DashboardDateRange fallback = new DashboardDateRange(week.start().minusWeeks(11), week.end(), week.zone());
+            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates, boolean includeHistory) {
         File path = new File(context.getDataDir(), "databases/workouts.db");
         if (!path.exists()) return new WorkoutSnapshot(new DashboardAggregation.Builder(fallback).build(), false);
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
@@ -76,7 +88,8 @@ final class ExerciseRecordsRepository {
             if (Build.VERSION.SDK_INT >= 35) {
                 db.beginTransactionReadOnly();
                 try {
-                    WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions, cardioEvidence, citedDates);
+                    WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions,
+                            cardioEvidence, citedDates, includeHistory);
                     db.setTransactionSuccessful();
                     return snapshot;
                 } finally {
@@ -86,7 +99,8 @@ final class ExerciseRecordsRepository {
             // Keep all cursors and window refills on the private read-only connection.
             db.disableWriteAheadLogging();
             db.execSQL("SAVEPOINT records_read");
-            WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions, cardioEvidence, citedDates);
+            WorkoutSnapshot snapshot = query(db, fallback, sessionIds, cardioSessions,
+                    cardioEvidence, citedDates, includeHistory);
             db.execSQL("RELEASE SAVEPOINT records_read");
             return snapshot;
         }
@@ -94,12 +108,12 @@ final class ExerciseRecordsRepository {
 
     private WorkoutSnapshot query(SQLiteDatabase db, DashboardDateRange fallback,
             Map<Long, Long> sessionIds, Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
-            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates) {
+            Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates, boolean includeHistory) {
         int version = db.getVersion();
         if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
         boolean hasSessions = version >= 2;
         boolean hasPlans = version >= 3;
-        DashboardDateRange range = historyRange(db, fallback, hasSessions, hasPlans);
+        DashboardDateRange range = includeHistory ? historyRange(db, fallback, hasSessions, hasPlans) : fallback;
         if (afterRangeRead != null) afterRangeRead.run();
         DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
         String[] times = {Long.toString(range.from()), Long.toString(range.until())};

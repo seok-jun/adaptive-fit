@@ -84,7 +84,7 @@ public final class ExerciseRecordsActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (repository == null) repository = new ExerciseRecordsRepository(this);
+        if (repository == null) repository = new ExerciseRecordsRepository(this, new GoalAchievementRecords());
         Intent intent = getIntent();
         Bundle input = state != null ? state : intent.getExtras();
         category = lastCategory;
@@ -261,6 +261,7 @@ public final class ExerciseRecordsActivity extends Activity {
             if (category.weights()) showList();
             else {
                 if (!cardioEvidenceDates.isEmpty()) showCardioEvidence();
+                showGoalProgress(data.cardioProgress, true);
                 if (cardioWeeks.isEmpty()) showCardio(data.monday);
                 else for (LocalDate week : cardioWeeks) showCardio(week);
             }
@@ -360,11 +361,7 @@ public final class ExerciseRecordsActivity extends Activity {
         label(column, R.style.FitTitle, selected.name, "records_report");
         ExerciseRecordsData.Report report = selected.report(period, evidence);
         if (!evidence.isEmpty()) showEvidence(selected);
-        LinearLayout goal = card(column, R.string.records_this_week_goal);
-        ExerciseRecordsData.WeekGoal thisWeek = selected.progress.week();
-        String goalSummary = thisWeek == null ? getString(R.string.records_goal_unavailable)
-                : getString(R.string.records_goal_met, thisWeek.met(), thisWeek.planned(), percent(thisWeek.percent() / 100));
-        label(goal, R.style.FitMetric, goalSummary, "records_week_goal");
+        showGoalProgress(selected.progress, false);
 
         LinearLayout core = card(column, R.string.records_key_numbers);
         ExerciseRecordsData.KeyNumbers key = selected.key;
@@ -448,7 +445,8 @@ public final class ExerciseRecordsActivity extends Activity {
         for (ExerciseRecordsData.Session row : report.sessions()) {
             int status = row.verdict() == null && data.dailyPlansAvailable && !report.exercise().hasPlan(row.date())
                     ? R.string.records_no_goal : verdict(row.verdict());
-            String title = date(row.date()) + " · " + getString(status);
+            ExerciseRecordsData.GoalDay goal = report.exercise().progress.days().get(row.date());
+            String title = date(row.date()) + " · " + goalJudgment(status, goal, false);
             if (!row.sets().isEmpty()) title += "\n" + setSummary(row.sets(), false);
             Button button = button(title, row.evidence() ? "records_evidence_session" : "records_session",
                     () -> openDaySummary(row.date()));
@@ -472,6 +470,32 @@ public final class ExerciseRecordsActivity extends Activity {
                 sessions.addView(badge, placement);
             }
         }
+    }
+
+    private void showGoalProgress(ExerciseRecordsData.GoalProgress progress, boolean cardio) {
+        ExerciseRecordsData.WeekGoal week = progress.week();
+        if (progress.hasNoWeekGoals() || (week == null && cardio)) return;
+        LinearLayout goal = card(column, R.string.records_this_week_goal);
+        String summary = week == null ? getString(R.string.records_goal_unavailable)
+                : getString(cardio ? R.string.goal_achievement_cardio_week : R.string.records_goal_met,
+                        week.met(), week.planned(),
+                        getString(R.string.goal_achievement_percent, week.roundedPercent()));
+        label(goal, R.style.FitMetric, summary, "records_week_goal");
+    }
+
+    private String goalJudgment(int status, ExerciseRecordsData.GoalDay goal, boolean cardio) {
+        GoalAchievement.Day day = goal == null ? null : goal.achievement();
+        if (day == null) return getString(status);
+        String verdict = getString(day.state() == GoalAchievement.State.IN_PROGRESS
+                ? R.string.goal_achievement_in_progress : status);
+        if (day.excess() > 0) {
+            verdict += " " + getString(cardio ? R.string.goal_achievement_extra_minutes
+                    : R.string.goal_achievement_extra_sets, day.excess());
+        }
+        String amount = getString(cardio ? R.string.goal_achievement_minutes : R.string.goal_achievement_sets,
+                day.met(), day.target());
+        return getString(R.string.goal_achievement_judgment, verdict, amount)
+                + (day.includesPartialReps() ? "\n" + getString(R.string.goal_achievement_partial_reps) : "");
     }
 
     private static int verdict(ExerciseRecordsData.Verdict verdict) {
@@ -544,6 +568,13 @@ public final class ExerciseRecordsActivity extends Activity {
         chart.setData(getString(R.string.records_cardio_days), getString(R.string.records_unit_min), R.color.chart_cardio, bars);
         CoachCardEvidence.highlight(chart, report.days(), cardioEvidenceDates);
         cardio.addView(chart);
+        for (ExerciseRecordsData.CardioDay row : report.days()) {
+            ExerciseRecordsData.GoalDay goal = data.cardioProgress.days().get(row.date());
+            if (goal != null) {
+                label(cardio, R.style.FitBody, date(row.date()) + " · "
+                        + goalJudgment(verdict(goal.verdict()), goal, true), "records_cardio_goal_day");
+            }
+        }
     }
 
     private String setSummary(List<SetPoint> sets, boolean spoken) {

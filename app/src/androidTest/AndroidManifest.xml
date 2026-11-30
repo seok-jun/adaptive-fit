@@ -20,6 +20,7 @@
     <instrumentation android:name="org.adaptivefit.mobile.DashboardRepositoryInstrumentationTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DashboardHomeFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CoachCardFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.GoalAchievementFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.ExerciseRecordsScreenTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.BodyRecordsScreenTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DarkThemeResourcesTest" android:targetPackage="org.adaptivefit.mobile" />

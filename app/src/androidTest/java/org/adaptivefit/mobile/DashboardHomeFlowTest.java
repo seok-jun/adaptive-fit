@@ -545,6 +545,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         List<Stop> visualOrder = new ArrayList<>(List.of(
                 new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
                 new Stop(target.getString(R.string.home_record), true),
+                new Stop(target.getString(R.string.goal_achievement_title), false),
                 new Stop(target.getString(R.string.home_volume), false),
                 new Stop("2/7", false), new Stop(number(1300) + " kg×회", false), new Stop("30 분", false)));
         visualOrder.add(new Stop(date.format(MONDAY) + " · 가슴", true));
