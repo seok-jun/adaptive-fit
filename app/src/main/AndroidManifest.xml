@@ -26,6 +26,7 @@
         <activity android:name=".CameraSelectionActivity" android:exported="false" />
         <activity android:name=".FeedbackActivity" android:exported="false" />
         <activity android:name=".ExerciseRecordsActivity" android:exported="false" />
+        <activity android:name=".BodyDetailActivity" android:exported="false" />
         <activity android:name=".DailyCoachActivity" android:exported="false" />
         <activity android:name=".CoachingActivity" android:exported="false" />
         <activity android:name=".CoachSettingsActivity" android:exported="false" />

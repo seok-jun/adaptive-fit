@@ -562,6 +562,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         visualOrder.add(new Stop("하체 50%", true));
         for (int i = 1; i < 4; i++) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " · ", false));
         visualOrder.add(new Stop(target.getString(R.string.records_open), true));
+        visualOrder.add(new Stop(target.getString(R.string.body_title), true));
         DashboardHomeAccessibility.verify(getUiAutomation(), target, visualOrder, a11yOrderName());
     }
 

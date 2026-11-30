@@ -32,6 +32,7 @@ final class DashboardHomeView extends ScrollView {
     private final Card volume;
     private final Card consistency;
     private final Card balance;
+    private final BodyCard body;
     private final Consumer<LocalDate> showDay;
     private final Runnable showRecords;
     private final Consumer<ExerciseBodyPart> showBodyPart;
@@ -53,7 +54,8 @@ final class DashboardHomeView extends ScrollView {
     private Button next;
 
     DashboardHomeView(Context context, Bundle state, Runnable record, Consumer<LocalDate> showDay,
-                      Runnable showRecords, Consumer<ExerciseBodyPart> showBodyPart, Runnable retry) {
+                      Runnable showRecords, Consumer<ExerciseBodyPart> showBodyPart, Runnable retry,
+                      Runnable showBody) {
         super(context);
         this.showDay = showDay;
         this.showRecords = showRecords;
@@ -97,7 +99,8 @@ final class DashboardHomeView extends ScrollView {
         volume = new Card(R.id.home_volume, R.string.home_volume);
         consistency = new Card(R.id.home_consistency, R.string.home_consistency);
         balance = new Card(R.id.home_balance, R.string.home_balance);
-        reserve(page, R.id.home_body_slot);
+        body = new BodyCard(context, showBody, retry);
+        Foundation.add(page, body, R.dimen.space_medium);
         reserve(page, R.id.home_coach_slot);
     }
 
@@ -137,6 +140,10 @@ final class DashboardHomeView extends ScrollView {
     }
 
     void showGoalError() { goal.setText(R.string.home_goal_error); }
+
+    void showBody(BodyRecords records) { body.bind(records); }
+
+    void showBodyError() { body.showError(); }
 
     void showReadError() {
         showError(R.id.home_volume);

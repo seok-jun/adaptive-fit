@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="body_title">신체 스펙</string>
+    <string name="body_detail">신체 상세</string>
+    <string name="body_open_detail">신체 상세 보기</string>
+    <string name="body_weight">체중</string>
+    <string name="body_empty">체중을 기록하면 변화가 표시됩니다</string>
+    <string name="body_loading">신체 기록을 불러오는 중</string>
+    <string name="body_error">신체 기록을 불러오지 못했습니다</string>
+    <string name="body_retry">다시 시도</string>
+    <string name="body_30_days">30일</string>
+    <string name="body_90_days">90일</string>
+    <string name="body_year">1년</string>
+    <string name="body_cm">%1$s cm</string>
+    <string name="body_weight_amount">%1$s kg</string>
+    <string name="body_percent">%1$s%%</string>
+    <string name="body_height_value">키 %1$s</string>
+    <string name="body_bmi_value">BMI %1$s</string>
+    <string name="body_fat_value">체지방률 %1$s</string>
+    <string name="body_muscle_value">골격근량 %1$s</string>
+    <string name="body_goal_value">목표 체중 %1$s</string>
+    <string name="body_remaining">목표까지 %1$s</string>
+    <string name="body_recent_a11y">최근 체중 %1$skg</string>
+    <string name="body_month_down">30일간 %1$skg 감소</string>
+    <string name="body_month_up">30일간 %1$skg 증가</string>
+    <string name="body_month_equal">30일간 체중 변화 없음</string>
+    <string name="body_goal_a11y">목표 %1$skg까지 %2$skg</string>
+    <string name="body_range">%1$s – %2$s</string>
+    <string name="body_scale">%1$s – %2$s</string>
+    <string name="body_weight_legend">체중 측정점</string>
+    <string name="body_mean_legend">7일 평균</string>
+    <string name="body_goal_legend">목표선 %1$s</string>
+    <string name="body_fat">체지방률</string>
+    <string name="body_muscle">골격근량</string>
+    <string name="body_chart_summary">%1$s, %2$d건, 최근 %3$s %4$s</string>
+    <string name="body_chart_empty">%1$s, 선택 기간에 기록 없음</string>
+    <string name="body_show_measurements">날짜별 측정값 보기</string>
+    <string name="body_hide_measurements">날짜별 측정값 접기</string>
+    <string name="body_measurement">%1$s · %2$s</string>
+    <dimen name="body_card_plot">88dp</dimen>
+    <dimen name="body_detail_plot">150dp</dimen>
+    <dimen name="body_touch">48dp</dimen>
+    <item type="id" name="body_status"/>
+    <item type="id" name="body_latest"/>
+    <item type="id" name="body_date"/>
+    <item type="id" name="body_month_change"/>
+    <item type="id" name="body_open_detail"/>
+    <item type="id" name="body_remaining"/>
+    <item type="id" name="body_height"/>
+    <item type="id" name="body_bmi"/>
+    <item type="id" name="body_fat"/>
+    <item type="id" name="body_muscle"/>
+    <item type="id" name="body_goal"/>
+    <item type="id" name="body_weight_chart"/>
+    <item type="id" name="body_fat_chart"/>
+    <item type="id" name="body_muscle_chart"/>
+    <item type="id" name="body_chart_panel"/>
+    <item type="id" name="body_chart_plot"/>
+    <item type="id" name="body_30_days"/>
+    <item type="id" name="body_90_days"/>
+    <item type="id" name="body_year"/>
+    <item type="id" name="body_measurements"/>
+    <item type="id" name="body_measurement_list"/>
+</resources>
