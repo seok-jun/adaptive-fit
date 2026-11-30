@@ -566,12 +566,13 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         visualOrder.add(new Stop(target.getString(R.string.body_title), true));
         visualOrder.add(new Stop("AI 코치 OpenAI dashboard-fixture, 추론 수준 기본값, 연결됨, 아직 코칭 기록이 없어요", false));
         visualOrder.add(new Stop(target.getString(R.string.coach_card_settings), true));
+        visualOrder.addAll(DashboardHomeAccessibility.tabs(target));
         DashboardHomeAccessibility.verify(getUiAutomation(), target, visualOrder, a11yOrderName());
     }
 
     private void saveScreenshot() throws IOException {
-        ViewGroup scroll = (ViewGroup) dashboard.findViewById(android.R.id.content);
-        View page = ((ViewGroup) scroll.getChildAt(0)).getChildAt(0);
+        ViewGroup scroll = dashboard.findViewById(R.id.home_dashboard);
+        View page = scroll.getChildAt(0);
         Bitmap capture = Bitmap.createBitmap(page.getWidth(), page.getHeight(), Bitmap.Config.ARGB_8888);
         try {
             Canvas canvas = new Canvas(capture);

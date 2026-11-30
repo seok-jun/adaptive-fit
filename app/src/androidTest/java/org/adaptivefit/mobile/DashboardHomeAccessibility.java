@@ -20,10 +20,21 @@ import java.util.Set;
 final class DashboardHomeAccessibility {
     private DashboardHomeAccessibility() {}
 
-    record Stop(String label, boolean clickable) {
-        boolean matches(Stop expected) {
-            return clickable == expected.clickable && label.startsWith(expected.label);
+    record Stop(String label, boolean clickable, boolean exact) {
+        Stop(String label, boolean clickable) {
+            this(label, clickable, false);
         }
+
+        boolean matches(Stop expected) {
+            return clickable == expected.clickable
+                    && (expected.exact ? label.equals(expected.label) : label.startsWith(expected.label));
+        }
+    }
+
+    static List<Stop> tabs(Context context) {
+        return List.of(new Stop(context.getString(R.string.tab_home), true, true),
+                new Stop(context.getString(R.string.tab_workout), true, true),
+                new Stop(context.getString(R.string.tab_my), true, true));
     }
 
     static void verify(UiAutomation automation, Context context, List<Stop> visualOrder, String filename)

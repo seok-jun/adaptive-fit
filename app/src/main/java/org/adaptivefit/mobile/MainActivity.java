@@ -1,5 +1,6 @@
 package org.adaptivefit.mobile;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
@@ -29,6 +30,8 @@ public final class MainActivity extends Activity {
     private String exercise;
     private LinearLayout feedbackActions;
     private boolean awaitingCameraSelection;
+    private String draftExercise;
+    private Bundle tabDraft;
 
     private DefaultCoach defaultCoach;
     private DefaultCoachView coachView;
@@ -53,29 +56,79 @@ public final class MainActivity extends Activity {
         if (state != null) {
             exercise = state.getString(ACTIVE_EXERCISE);
             awaitingCameraSelection = state.getBoolean(CAMERA_PENDING);
-        } else if (!getIntent().getBooleanExtra(RECORDING_ENTRY, false)) {
+            draftExercise = state.getString(DRAFT_EXERCISE);
+            tabDraft = state.getBundle(SET_DRAFT);
+        } else if (!inWorkoutTab()) {
             exercise = getPreferences(MODE_PRIVATE).getString("exercise", null);
         }
         if (exercise == null) {
             choose();
         } else {
-            Bundle draft = state != null && exercise.equals(state.getString(DRAFT_EXERCISE))
-                    ? state.getBundle(SET_DRAFT) : null;
-            openExercise(draft);
+            openExerciseWithDraft();
         }
+        if (inWorkoutTab()) TopLevelTabs.registerBack(this, this::backFromWorkout);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        boolean wasInTab = inWorkoutTab();
+        setIntent(intent);
+        if (!wasInTab && inWorkoutTab()) TopLevelTabs.registerBack(this, this::backFromWorkout);
+        if (TopLevelTabs.firstScreen(intent)) resetWorkoutTab();
+    }
+
+    @SuppressLint("GestureBackNavigation") // API 33+ gestures use the registered platform callback.
+    @Override public void onBackPressed() {
+        if (inWorkoutTab()) backFromWorkout();
+        else super.onBackPressed();
+    }
+
+    private boolean inWorkoutTab() {
+        return getIntent().getBooleanExtra(RECORDING_ENTRY, false);
+    }
+
+    private void backFromWorkout() {
+        TopLevelTabs.back(this, TopLevelTabs.Tab.WORKOUT, exercise != null, this::resetWorkoutTab);
+    }
+
+    private void resetWorkoutTab() {
+        rememberDraft();
+        choose();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString(ACTIVE_EXERCISE, exercise);
         state.putBoolean(CAMERA_PENDING, awaitingCameraSelection);
+        Bundle activeDraft = setInput == null ? null : setInput.saveDraft();
+        if (activeDraft != null) {
+            state.putString(DRAFT_EXERCISE, exercise);
+            state.putBundle(SET_DRAFT, activeDraft);
+        } else if (tabDraft != null) {
+            state.putString(DRAFT_EXERCISE, draftExercise);
+            state.putBundle(SET_DRAFT, tabDraft);
+        }
+    }
+
+    private void rememberDraft() {
         if (setInput != null) {
             Bundle draft = setInput.saveDraft();
             if (draft != null) {
-                state.putString(DRAFT_EXERCISE, exercise);
-                state.putBundle(SET_DRAFT, draft);
+                draftExercise = exercise;
+                tabDraft = draft;
             }
         }
+    }
+
+    private void openExerciseWithDraft() {
+        Bundle draft = exercise.equals(draftExercise) ? tabDraft : null;
+        openExercise(draft);
+        if (draft != null && setInput != null) clearTabDraft();
+    }
+
+    private void clearTabDraft() {
+        draftExercise = null;
+        tabDraft = null;
     }
 
     @Override protected void onDestroy() {
@@ -92,11 +145,6 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(getColor(R.color.canvas));
         scroll.setFillViewport(true);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         feedbackActions = null;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -106,8 +154,7 @@ public final class MainActivity extends Activity {
         TextView heading = Foundation.text(this, R.style.FitTitle, true);
         heading.setText(exercise == null ? getString(title) : exercise);
         page.addView(heading);
-        setContentView(scroll);
-        Foundation.applySystemBars(getWindow(), scroll, true);
+        TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
     }
 
     private void button(String text, Runnable action) {
@@ -125,7 +172,7 @@ public final class MainActivity extends Activity {
 
     private void choose() {
         exercise = null;
-        getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
+        if (!inWorkoutTab()) getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
         page(R.string.choose_exercise);
         for (String name : getResources().getStringArray(R.array.exercises)) {
             button(name, () -> selectExercise(name));
@@ -142,7 +189,7 @@ public final class MainActivity extends Activity {
     private void selectExercise(String name) {
         exercise = name;
         getPreferences(MODE_PRIVATE).edit().putString("exercise", name).apply();
-        openExercise();
+        openExerciseWithDraft();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -250,7 +297,7 @@ public final class MainActivity extends Activity {
             if (draft != null) setInput.restoreDraft(draft);
             bindDefault();
         } catch (RuntimeException failure) {
-            button(getString(R.string.feedback_retry), this::openExercise);
+            button(getString(R.string.feedback_retry), this::openExerciseWithDraft);
             Toast.makeText(this, R.string.coaching_read_failed, Toast.LENGTH_LONG).show();
         }
         addFeedbackActions();
@@ -336,18 +383,16 @@ public final class MainActivity extends Activity {
             }
         });
         try {
-            long open = store.openWeight();
+            WorkoutTabStatus status = WorkoutTabStatus.read(this);
+            long open = status.openWeight();
             if (open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
                     () -> startActivity(feedback("weight").putExtra("id", open)));
-            try (Cursor draft = store.cardioDraft()) {
-                if (draft.moveToFirst() && draft.isNull(2)) {
-                    String key = draft.getString(0);
-                    action("feedback_resume_cardio", R.string.feedback_resume_cardio,
-                            () -> openCardio(key));
-                }
+            if (status.cardioDraft() != null) {
+                action("feedback_resume_cardio", R.string.feedback_resume_cardio,
+                        () -> openCardio(status.cardioDraft()));
             }
-            latestReceipt("weight", R.string.feedback_latest_weight);
-            latestReceipt("cardio", R.string.feedback_latest_cardio);
+            latestReceipt("weight", R.string.feedback_latest_weight, status.weightReceipt());
+            latestReceipt("cardio", R.string.feedback_latest_cardio, status.cardioReceipt());
         } catch (RuntimeException failure) {
             TextView status = Foundation.text(this, R.style.FitBody, false);
             status.setText(R.string.coaching_read_failed);
@@ -356,15 +401,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void latestReceipt(String kind, int title) {
-        long id = store.latestReceipt(kind);
+    private void latestReceipt(String kind, int title, long id) {
         if (id != 0) action("feedback_latest_" + kind, title,
                 () -> startActivity(feedback("receipt").putExtra("id", id)));
     }
 
     private void openCardio(String key) {
+        boolean returnToHome = exercise == null && inWorkoutTab();
+        if (returnToHome) TopLevelTabs.open(this, TopLevelTabs.Tab.HOME, false);
         startActivity(feedback("cardio").putExtra("key", key));
-        if (exercise == null && getIntent().getBooleanExtra(RECORDING_ENTRY, false)) finish();
+        if (returnToHome && tabDraft == null) finish();
     }
 
     private static int[] choices(int goal) {

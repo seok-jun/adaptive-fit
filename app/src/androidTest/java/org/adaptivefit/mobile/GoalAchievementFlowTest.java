@@ -371,10 +371,12 @@ public final class GoalAchievementFlowTest extends Instrumentation {
             return overview.isAttachedToWindow() && node.isVisibleToUser() && node.isScreenReaderFocusable()
                     && expected.contentEquals(node.getContentDescription());
         }), "attached TalkBack summary");
-        DashboardHomeAccessibility.verify(getUiAutomation(), app, List.of(
+        List<DashboardHomeAccessibility.Stop> stops = new ArrayList<>(List.of(
                 new DashboardHomeAccessibility.Stop(home.getString(R.string.home_record), true),
                 new DashboardHomeAccessibility.Stop(expected, false),
-                new DashboardHomeAccessibility.Stop(home.getString(R.string.home_volume), false)),
+                new DashboardHomeAccessibility.Stop(home.getString(R.string.home_volume), false)));
+        stops.addAll(DashboardHomeAccessibility.tabs(app));
+        DashboardHomeAccessibility.verify(getUiAutomation(), app, stops,
                 "goal-achievement-order-" + theme + (large ? "-200" : "") + ".txt");
         reveal(id(home, R.id.home_exercise_reports_slot));
         require(ui(() -> ((DashboardHomeView) find(root(home), DashboardHomeView.class::isInstance)).getScrollY() > 0),
