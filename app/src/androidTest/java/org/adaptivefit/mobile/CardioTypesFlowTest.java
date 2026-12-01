@@ -7,13 +7,20 @@ import android.content.Intent;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
 import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.CheckedTextView;
 import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -21,9 +28,11 @@ import java.util.concurrent.TimeUnit;
 
 public final class CardioTypesFlowTest extends Instrumentation {
     private Activity page;
+    private CatalogScreenEvidence visual;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        visual = new CatalogScreenEvidence(this, args);
         start();
     }
 
@@ -37,10 +46,11 @@ public final class CardioTypesFlowTest extends Instrumentation {
             checkLegacy(store);
             checkManagement(store);
             checkCompletion(store);
-            result.putString("stream", "PASS v2–5, reserved names, type selection, completion and idempotency");
+            result.putString("stream", "PASS v2–5, reserved names, type selection, completion and idempotency"
+                    + visual.report());
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
-            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
+            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure) + visual.report());
         } finally {
             closePage();
         }
@@ -82,7 +92,8 @@ public final class CardioTypesFlowTest extends Instrumentation {
                 EditText field = (EditText) text("catalog_cardio_name");
                 field.setText(reserved);
                 page.getWindow().getDecorView().findViewWithTag("catalog_cardio_save").performClick();
-                check(getTargetContext().getString(R.string.catalog_reserved_cardio).contentEquals(field.getError()),
+                check(getTargetContext().getString(R.string.catalog_reserved_cardio)
+                                .contentEquals(field.createAccessibilityNodeInfo().getError()),
                         "reserved cardio name");
             });
         }
@@ -102,7 +113,8 @@ public final class CardioTypesFlowTest extends Instrumentation {
         openCardio(key);
         runOnMainSync(() -> page.getWindow().getDecorView().findViewWithTag("feedback_finish_cardio").performClick());
         check(store.cardioReceipt(key) == 0 && store.cardioInput(key).type() == null, "unselected completion accepted");
-        select(this, page, 6);
+        if (visual.enabled()) checkPickerWindow(store);
+        else select(this, page, 6);
         check(store.cardioInput(key).type() == 6L, "UI saves selected type");
         openCardio(key);
         runOnMainSync(() -> check(spinner(page).getSelectedItemPosition() == 6, "UI restores selected type"));
@@ -144,6 +156,89 @@ public final class CardioTypesFlowTest extends Instrumentation {
         } finally {
             writers.shutdownNow();
         }
+    }
+
+    private void checkPickerWindow(WorkoutStore store) throws Exception {
+        Context context = getTargetContext();
+        Spinner picker = spinner(page);
+        EditText minutes = (EditText) text("feedback_minutes");
+        Button finish = page.getWindow().getDecorView().findViewWithTag("feedback_finish_cardio");
+        String label = context.getString(R.string.catalog_cardio_name);
+        String minutesLabel = context.getString(R.string.feedback_minutes);
+        String finishLabel = context.getString(R.string.feedback_finish_cardio);
+        List<String> names = new ArrayList<>();
+        names.add(context.getString(R.string.catalog_choose_cardio));
+        for (CardioTypes.Type type : store.cardioTypesForScreen()) names.add(type.name());
+        String selected = "Recovery Ride";
+        visual.reveal(picker);
+        capturePicker("cardio-picker-unselected", label, names.get(0), picker);
+        for (boolean hasSelection : new boolean[]{false, true}) {
+            visual.tap(picker);
+            List<AccessibilityNodeInfo> nodes = visual.window(list -> option(list, names.get(0)) != null
+                    && option(list, selected) != null, "cardio options in the active popup window");
+            List<AccessibilityNodeInfo> rows = new ArrayList<>();
+            AccessibilityNodeInfo title = CatalogScreenEvidence.named(nodes, label);
+            check(title != null && title.isVisibleToUser() && TextView.class.getName().contentEquals(title.getClassName()),
+                    "named cardio choice dialog");
+            rows.add(title);
+            for (String name : names) {
+                AccessibilityNodeInfo node = option(nodes, name);
+                check(node != null && node.isVisibleToUser() && node.isEnabled() && node.isCheckable(),
+                        "visible and enabled cardio choice " + name);
+                check(node.isChecked() == (hasSelection ? name.equals(selected) : name.equals(names.get(0))),
+                        "checked cardio option " + name);
+                rows.add(node);
+            }
+            visual.order(hasSelection ? "selected cardio option list" : "initial cardio option list", nodes,
+                    rows.toArray(new AccessibilityNodeInfo[0]));
+            visual.captureDialog(page, hasSelection ? "cardio-options-selected" : "cardio-options-unselected", rows);
+            if (!hasSelection) {
+                check(option(nodes, selected).performAction(AccessibilityNodeInfo.ACTION_CLICK), "choose cardio option");
+                visual.await(() -> visual.ui(() -> picker.getSelectedItemPosition() == names.indexOf(selected) ? picker : null),
+                        "selected cardio value in picker");
+            } else {
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            }
+        }
+        capturePicker("cardio-picker-selected", label, selected, picker);
+        List<AccessibilityNodeInfo> nodes = visual.window(list -> pickerNode(list, label) != null,
+                "cardio form visible after closing the picker");
+        AccessibilityNodeInfo selector = pickerNode(nodes, label);
+        AccessibilityNodeInfo input = CatalogScreenEvidence.find(nodes, node -> EditText.class.getName()
+                .contentEquals(node.getClassName()) && CatalogScreenEvidence.labelled(node, minutesLabel));
+        AccessibilityNodeInfo done = CatalogScreenEvidence.find(nodes, node -> Button.class.getName()
+                .contentEquals(node.getClassName()) && finishLabel.contentEquals(CatalogScreenEvidence.nodeName(node)));
+        check(input != null && input.isEnabled() && done != null && done.isClickable() && done.isEnabled(),
+                "cardio minutes input and enabled finish button");
+        visual.order("cardio form", nodes, selector, input, done);
+        visual.reveal(minutes);
+        visual.capture(page, "cardio-minutes", minutes);
+        visual.reveal(finish);
+        visual.capture(page, "cardio-finish", finish);
+    }
+
+    private void capturePicker(String capture, String label, String value, Spinner picker) throws Exception {
+        visual.reveal(picker);
+        List<AccessibilityNodeInfo> nodes = visual.window(list -> pickerNode(list, label) != null,
+                "named cardio spinner in the active window");
+        AccessibilityNodeInfo node = pickerNode(nodes, label);
+        check(node.isClickable() && node.isEnabled() && value.equals(visual.ui(picker::getSelectedItem)),
+                "cardio picker state " + value);
+        View item = visual.ui(picker::getSelectedView);
+        check(item instanceof TextView, "visible cardio value");
+        visual.record(capture + " visible value=" + value);
+        visual.order(capture, nodes, node);
+        visual.capture(page, capture, (TextView) item);
+    }
+
+    private static AccessibilityNodeInfo pickerNode(List<AccessibilityNodeInfo> nodes, String label) {
+        return CatalogScreenEvidence.find(nodes, node -> node.isVisibleToUser() && Spinner.class.getName()
+                .contentEquals(node.getClassName()) && label.contentEquals(CatalogScreenEvidence.nodeName(node)));
+    }
+
+    private static AccessibilityNodeInfo option(List<AccessibilityNodeInfo> nodes, String name) {
+        return CatalogScreenEvidence.find(nodes, node -> CheckedTextView.class.getName()
+                .contentEquals(node.getClassName()) && name.contentEquals(CatalogScreenEvidence.nodeName(node)));
     }
 
     static void select(Instrumentation test, Activity page, int item) {

@@ -2,9 +2,13 @@ package org.adaptivefit.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Rect;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -50,11 +54,9 @@ public final class ExerciseCatalogActivity extends Activity {
 
         try {
             for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
-                String body = getString(entry.part() == null ? R.string.catalog_unclassified : entry.part().labelResource);
-                int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
-                Button item = button(getString(R.string.catalog_entry_action, entry.name(), body, getString(action)),
-                        () -> changeVisibility(entry));
+                Button item = button("", null);
                 item.setTag("catalog_item:" + entry.name());
+                bindVisibility(item, entry);
             }
         } catch (RuntimeException failure) {
             label(getString(R.string.coaching_read_failed), false);
@@ -164,6 +166,27 @@ public final class ExerciseCatalogActivity extends Activity {
         input.setText(initial);
         label.setLabelFor(input.getId());
         page.addView(input);
+        TextView validation = label("", false);
+        validation.setTag(tag + ":error");
+        validation.setTextColor(getColor(R.color.error));
+        validation.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        validation.setVisibility(View.GONE);
+        input.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (validation.getVisibility() == View.VISIBLE) {
+                    info.setContentInvalid(true);
+                    info.setError(validation.getText());
+                }
+            }
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                validation.setVisibility(View.GONE);
+            }
+            @Override public void afterTextChanged(Editable text) {}
+        });
         return input;
     }
 
@@ -172,22 +195,36 @@ public final class ExerciseCatalogActivity extends Activity {
         view.setText(text);
         view.setAllCaps(false);
         view.setMinHeight(Foundation.size(this, R.dimen.touch));
-        view.setOnClickListener(button -> action.run());
+        if (action != null) view.setOnClickListener(button -> action.run());
         Foundation.add(page, view, R.dimen.space_small);
         return view;
     }
 
-    private void changeVisibility(ExerciseCatalog.Entry entry) {
+    private void bindVisibility(Button item, ExerciseCatalog.Entry entry) {
+        String body = getString(entry.part() == null ? R.string.catalog_unclassified : entry.part().labelResource);
+        int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
+        item.setText(getString(R.string.catalog_entry_action, entry.name(), body, getString(action)));
+        item.setOnClickListener(view -> changeVisibility(item, entry));
+    }
+
+    private void changeVisibility(Button item, ExerciseCatalog.Entry entry) {
         int title = entry.hidden() ? R.string.catalog_show_prompt : R.string.catalog_hide_prompt;
         int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
-        confirm(title, entry.name(), action, () -> {
-            try {
-                store.setExerciseHidden(entry.name(), !entry.hidden());
-                render(draft());
-            } catch (RuntimeException failure) {
-                showSaveFailure();
-            }
-        });
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setMessage(entry.name())
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(action, (window, which) -> {
+                    try {
+                        boolean hidden = !entry.hidden();
+                        store.setExerciseHidden(entry.name(), hidden);
+                        bindVisibility(item, new ExerciseCatalog.Entry(entry.name(), entry.part(), hidden));
+                    } catch (RuntimeException failure) {
+                        showSaveFailure();
+                    }
+                }).create();
+        dialog.setOnDismissListener(window -> item.post(item::requestFocus));
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(getColor(R.color.active));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(getColor(R.color.active));
     }
 
     private void register() {
@@ -273,7 +310,11 @@ public final class ExerciseCatalogActivity extends Activity {
     }
 
     private void error(EditText input, int message) {
+        TextView validation = page.findViewWithTag(input.getTag() + ":error");
+        validation.setText(message);
+        validation.setVisibility(View.VISIBLE);
         input.requestFocus();
-        input.setError(getString(message));
+        validation.post(() -> validation.requestRectangleOnScreen(
+                new Rect(0, 0, validation.getWidth(), validation.getHeight())));
     }
 }

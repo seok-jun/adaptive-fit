@@ -7,11 +7,16 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.HorizontalScrollView;
+import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -21,7 +26,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -53,9 +60,9 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
             store.setWriteAheadLoggingEnabled(true);
             SQLiteDatabase writer = store.getWritableDatabase();
             checkTyped(context, store, writer);
-            checkSnapshot(context, writer);
+            String snapshot = checkSnapshot(context, writer);
             result.putString("stream", "PASS legacy reports, scoped cardio, category nodes, evidence and WAL snapshot"
-                    + " API " + android.os.Build.VERSION.SDK_INT);
+                    + " API " + Build.VERSION.SDK_INT + "\n" + snapshot);
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
@@ -136,7 +143,9 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         click("records_clear");
         runOnMainSync(() -> check(find("records_evidence_banner") == null && find("records_cardio").isSelected()
                 && find("records_cardio_period") != null, "clearing evidence preserves category and period"));
-        click("records_cardio_type_" + extra);
+        String typeTag = "records_cardio_type_" + extra;
+        scrollToAndTapType(typeTag);
+        assertVisibleType(typeTag);
         runOnMainSync(() -> check(find("records_cardio_type_" + extra).isSelected()
                 && find("records_cardio_goal_day") == null && find("records_evidence_banner") == null,
                 "scope has neither goal nor mixed evidence"));
@@ -148,15 +157,16 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
             Activity recreated = waitForMonitorWithTimeout(monitor, 5000);
             check(recreated instanceof ExerciseRecordsActivity && recreated != old, "expected recreated activity");
             page = (ExerciseRecordsActivity) recreated;
-            requireTag("records_cardio_type_" + extra);
-            runOnMainSync(() -> check(find("records_cardio_type_" + extra).isSelected(), "type selection restored"));
+            requireTag(typeTag);
+            assertVisibleType(typeTag);
+            capture("records-type-restored");
         } finally {
             removeMonitor(monitor);
         }
         closePage();
     }
 
-    private void checkSnapshot(Context context, SQLiteDatabase writer) {
+    private String checkSnapshot(Context context, SQLiteDatabase writer) {
         Set<Long> evidence = new HashSet<>(Arrays.asList(21L, 36L));
         AtomicBoolean committed = new AtomicBoolean();
         ExerciseRecordsRepository repository = new ExerciseRecordsRepository(context, new GoalAchievementRecords(), () -> {
@@ -185,11 +195,22 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 && todayTarget(before) == 25, "snapshot mixed updated cardio facts");
 
         ExerciseRecordsData after = repository.read(today, zone, evidence);
+        Map<Long, LocalDate> citations = new HashMap<>(before.cardioCitationDates());
+        citations.put(36L, today);
         check(after.exercise(WEIGHT).part == ExerciseBodyPart.CORE
                 && after.exercise(WEIGHT).latestSession.size() == 2, "next snapshot missed committed weight data");
         check(after.cardio(Category.CARDIO_ALL).total() == 34 && after.categories.contains(Category.cardio(19L))
-                && after.cardioCitationDates().get(36L).equals(today) && todayTarget(after) == 35,
+                && after.cardioCitationDates().equals(citations) && todayTarget(after) == 35,
                 "next snapshot missed committed cardio data");
+        String path = Build.VERSION.SDK_INT >= 35 ? "beginTransactionReadOnly" : "SAVEPOINT records_read";
+        return path + "\nBefore commit visible: " + facts(before) + "\nAfter commit visible: " + facts(after);
+    }
+
+    private String facts(ExerciseRecordsData data) {
+        ExerciseRecordsData.Exercise weight = data.exercise(WEIGHT);
+        return "part=" + weight.part + ", sets=" + weight.latestSession.size() + ", types=" + data.categories
+                + ", cardio minutes=" + data.cardio(Category.CARDIO_ALL).total() + ", target=" + todayTarget(data)
+                + ", cited dates=" + data.cardioCitationDates();
     }
 
     private int todayTarget(ExerciseRecordsData data) {
@@ -220,12 +241,83 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 "category touch size/order: " + name);
     }
 
+    private void scrollToAndTapType(String tag) {
+        Rect viewport = new Rect();
+        runOnMainSync(() -> visibleBounds((View) find(tag).getParent().getParent(), viewport));
+        check(!viewport.isEmpty(), "category viewport");
+        for (int attempt = 0; attempt < 6; attempt++) {
+            Rect visible = new Rect();
+            AtomicBoolean scrolled = new AtomicBoolean();
+            runOnMainSync(() -> {
+                View tab = find(tag);
+                HorizontalScrollView scroll = (HorizontalScrollView) tab.getParent().getParent();
+                scrolled.set(scroll.getScrollX() > 0);
+                visibleBounds(tab, visible);
+            });
+            if (attempt > 0 && scrolled.get() && visible.width() >= Foundation.size(page, R.dimen.touch)) {
+                long now = SystemClock.uptimeMillis();
+                pointer(now, MotionEvent.ACTION_DOWN, visible.centerX(), visible.centerY());
+                pointer(now, MotionEvent.ACTION_UP, visible.centerX(), visible.centerY());
+                waitForIdleSync();
+                return;
+            }
+            long down = SystemClock.uptimeMillis();
+            float start = viewport.right - viewport.width() * .10f;
+            float distance = viewport.width() * .72f;
+            pointer(down, MotionEvent.ACTION_DOWN, start, viewport.centerY());
+            for (int step = 1; step <= 12; step++) {
+                SystemClock.sleep(25);
+                pointer(down, MotionEvent.ACTION_MOVE, start - distance * step / 12, viewport.centerY());
+            }
+            pointer(down, MotionEvent.ACTION_UP, start - distance, viewport.centerY());
+            SystemClock.sleep(350);
+        }
+        throw new AssertionError("could not swipe to " + tag);
+    }
+
+    private void pointer(long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        try {
+            sendPointerSync(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private void assertVisibleType(String tag) {
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            TextView tab = (TextView) find(tag);
+            Rect visible = new Rect();
+            visibleBounds(tab, visible);
+            Rect viewport = new Rect();
+            visibleBounds((View) tab.getParent().getParent(), viewport);
+            AccessibilityNodeInfo node = tab.createAccessibilityNodeInfo();
+            check(tab.isSelected() && node.isSelected() && node.isVisibleToUser() && TYPE.contentEquals(node.getText())
+                    && viewport.contains(visible) && visible.width() == tab.getWidth()
+                    && visible.height() == tab.getHeight(), "selected type name must fit inside visible category viewport");
+            for (int line = 0; line < tab.getLayout().getLineCount(); line++) {
+                check(tab.getLayout().getEllipsisCount(line) == 0, "selected category name is ellipsized");
+            }
+        });
+    }
+
+    private static void visibleBounds(View view, Rect bounds) {
+        if (!view.getLocalVisibleRect(bounds)) {
+            bounds.setEmpty();
+            return;
+        }
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        bounds.offset(location[0], location[1]);
+    }
+
     private void capture(String name) throws Exception {
         if (theme.isEmpty()) return;
         Configuration config = page.getResources().getConfiguration();
         boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         check((dark ? "dark" : "light").equals(theme), "device theme argument");
-        if ("large".equals(font)) check(config.fontScale >= 1.95f, "expected 200% font");
+        check(Math.abs(config.fontScale - ("large".equals(font) ? 2f : 1f)) < .01f, "expected font scale");
         SystemClock.sleep(250);
         Bitmap bitmap = getUiAutomation().takeScreenshot();
         check(bitmap != null, "screenshot unavailable");

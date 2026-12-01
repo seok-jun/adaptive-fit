@@ -6,15 +6,21 @@ import android.app.UiAutomation;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
+import android.widget.TextView;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -29,9 +35,14 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
     private static final String NAME = "Cable Row";
     private static final String EQUAL_NAME = " CABLE\u00a0row ";
     private Activity screen;
+    private CatalogScreenEvidence visual;
+    private String phase;
+    private String cameraCandidate;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        visual = new CatalogScreenEvidence(this, args);
+        phase = args == null ? "" : args.getString("phase", "");
         start();
     }
 
@@ -41,24 +52,29 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
         Context context = getTargetContext();
         try (WorkoutStore store = new WorkoutStore(context)) {
             check(!ExerciseCatalog.hasDatabaseDirectory(context), "requires an empty synthetic installation");
+            if ("coachSelection".equals(phase)) {
+                checkCoachSelection(context, store);
+                result.putString("stream", "PASS coach catalog read failure, retry, question and original scope, "
+                        + "unique picker labels and three distinct first previews" + visual.report());
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             launch(ExerciseCatalogActivity.class, null);
             check(store.catalogForScreen().size() == 4 && !ExerciseCatalog.hasDatabaseDirectory(context),
                     "opening the catalog created storage");
             runOnMainSync(() -> {
-                EditText name = field("catalog_name");
                 check("10".contentEquals(field("catalog_goal").getText()), "initial repetition goal");
                 ((Spinner) tagged("catalog_part")).setSelection(ExerciseBodyPart.SHOULDER.ordinal() + 1);
                 field("catalog_weight").setText("40");
-                name.setText(" 유 산 소 ");
-                tagged("catalog_save").performClick();
-                check(name.getError() != null, "reserved name allowed");
-                AccessibilityNodeInfo invalid = name.createAccessibilityNodeInfo();
-                check(invalid.isContentInvalid() && invalid.getError() != null
-                        && "android.widget.EditText".contentEquals(invalid.getClassName()), "registration error accessibility");
+            });
+            checkRegistrationError(store, "유산소", "reserved-name");
+            checkRegistrationError(store, " 유 산 소 ", "reserved-name-spaced");
+            runOnMainSync(() -> {
+                EditText name = field("catalog_name");
                 name.setText(NAME);
                 field("catalog_goal").setText("101");
                 tagged("catalog_save").performClick();
-                check(field("catalog_goal").getError() != null, "invalid goal allowed");
+                check(field("catalog_goal").createAccessibilityNodeInfo().getError() != null, "invalid goal allowed");
                 field("catalog_goal").setText("10");
                 tagged("catalog_save").performClick();
             });
@@ -86,17 +102,249 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
                         "restore changed values");
             }
             check(store.openWeight() == session, "restore changed session");
+            if (visual.enabled()) checkHomePart();
             checkConcurrentRegistration(store);
             String hideDialog = checkDraft(store, session);
+            if (visual.enabled()) checkHiddenCamera(store);
             result.putString("stream", "PASS catalog entry, validation, concurrent registration, hidden draft and coach selection"
-                    + "\nHide dialog: " + hideDialog);
+                    + "\nHide dialog: " + hideDialog + visual.report());
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
-            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
+            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure) + visual.report());
         } finally {
             closeScreen();
         }
         finish(code, result);
+    }
+
+    private void checkCoachSelection(Context context, WorkoutStore store) throws Exception {
+        String migrated = context.getString(R.string.daily_coach_cardio);
+        String registered = context.getString(R.string.catalog_coach_weight_name, migrated);
+        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath("workouts.db"), null)) {
+            LegacyWorkoutFixture.create(db, 5);
+            db.execSQL("INSERT INTO exercise(name,weight,goal) VALUES(?, '31', 10)", new Object[]{migrated});
+        }
+        check(store.getWritableDatabase().getVersion() == 6, "migrated collision fixture");
+        check(store.registerExercise(registered, ExerciseBodyPart.ARM, BigDecimal.TEN, 8)
+                == ExerciseCatalog.Registration.SUCCESS, "register colliding display name as a different exercise");
+        LocalDate today = LocalDate.now();
+        DailyGoals goals = new DailyGoals(store);
+        goals.save(migrated, today, new DailyCoach.Target(BigDecimal.valueOf(31), 7, 2, 0));
+        goals.save(registered, today, new DailyCoach.Target(BigDecimal.valueOf(46), 8, 3, 0));
+        goals.save(null, today, new DailyCoach.Target(null, 0, 0, 19));
+        store.record(migrated, BigDecimal.valueOf(31), 7, 0);
+        store.record(registered, BigDecimal.valueOf(46), 8, 0);
+        String cardio = store.newCardio();
+        store.selectCardioType(cardio, 1);
+        store.finishCardio(cardio, "17", 1L);
+
+        SQLiteDatabase writer = store.getWritableDatabase();
+        writer.execSQL("ALTER TABLE exercise_catalog RENAME TO temporarily_unavailable_catalog");
+        String question = "오늘은 이 종목으로 계속할까요?";
+        try {
+            launch(DailyCoachActivity.class, registered);
+            runOnMainSync(() -> {
+                check(!tagged("daily_exercise").isEnabled() && tagged("daily_selection_retry").isShown(),
+                        "failed initial read offers retry");
+                check(context.getString(R.string.coaching_read_failed)
+                        .contentEquals(((TextView) tagged("daily_status")).getText()), "catalog read error message");
+                check(((ViewGroup) tagged("daily_details")).getChildCount() == 0, "failed read exposed a preview");
+                field("daily_question").setText(question);
+            });
+        } finally {
+            writer.execSQL("ALTER TABLE temporarily_unavailable_catalog RENAME TO exercise_catalog");
+        }
+        visual.tap(tagged("daily_selection_retry"));
+        runOnMainSync(() -> {
+            check(tagged("daily_exercise").isEnabled() && !tagged("daily_selection_retry").isShown(),
+                    "recovered selector");
+            check(question.contentEquals(field("daily_question").getText()), "retry preserved question");
+        });
+        checkCoachPreview(registered, "46", 8, 3, 0);
+        String distinct = context.getString(R.string.catalog_coach_distinct_name, registered, 2);
+        runOnMainSync(() -> {
+            Spinner picker = (Spinner) tagged("daily_exercise");
+            java.util.Set<String> labels = new java.util.HashSet<>();
+            for (int index = 0; index < picker.getCount(); index++) {
+                check(labels.add(picker.getItemAtPosition(index).toString()), "duplicate selector label");
+            }
+            check(labels.containsAll(java.util.Arrays.asList(migrated, registered, distinct)), "all collision labels");
+        });
+        launch(DailyCoachActivity.class, migrated);
+        checkCoachPreview(distinct, "31", 7, 2, 0);
+        launch(new Intent(context, DailyCoachActivity.class).putExtra("cardio", true));
+        checkCoachPreview(migrated, null, 0, 0, 19);
+        visual.record("Coach first previews: " + distinct + " / 31 kg, " + registered
+                + " / 46 kg, " + migrated + " / 19 min. Retry kept the typed question.");
+        closeScreen();
+    }
+
+    private void checkCoachPreview(String label, String kg, int reps, int sets, int minutes) throws Exception {
+        Context context = getTargetContext();
+        String target = context.getString(kg == null ? R.string.daily_coach_minutes_target
+                : R.string.daily_coach_weight_target, kg == null ? new Object[]{minutes} : new Object[]{kg, reps, sets});
+        String expected = context.getString(R.string.daily_coach_today, target);
+        runOnMainSync(() -> check(exactView(tagged("daily_details"), expected) != null, "first preview goal " + expected));
+        Spinner picker = (Spinner) tagged("daily_exercise");
+        verifyCoachOption(picker, label);
+    }
+
+    private void verifyCoachOption(Spinner picker, String label) throws Exception {
+        check(visual.ui(() -> label.equals(picker.getSelectedItem())), "selected label " + label);
+        visual.reveal(picker);
+        Context context = getTargetContext();
+        String name = context.getString(R.string.catalog_coach_selection, context.getString(R.string.choose_exercise), label);
+        visual.window(nodes -> {
+            AccessibilityNodeInfo node = CatalogScreenEvidence.named(nodes, name);
+            return node != null && node.isVisibleToUser() && Spinner.class.getName().contentEquals(node.getClassName());
+        }, "selected exercise label in accessibility window " + label);
+    }
+
+    private void checkRegistrationError(WorkoutStore store, String input, String capture) throws Exception {
+        Context context = getTargetContext();
+        String message = context.getString(R.string.catalog_reserved_exercise);
+        EditText field = field("catalog_name");
+        runOnMainSync(() -> {
+            field.setText(input);
+            tagged("catalog_save").performClick();
+            check(message.contentEquals(field.createAccessibilityNodeInfo().getError()), "reserved name error " + input);
+        });
+        check(store.catalogForScreen().size() == 4 && !ExerciseCatalog.hasDatabaseDirectory(context),
+                "reserved name changed configured exercises or created storage");
+        if (!visual.enabled()) return;
+        visual.reveal(field);
+        String label = context.getString(R.string.catalog_name);
+        List<AccessibilityNodeInfo> nodes = visual.window(list -> CatalogScreenEvidence.find(list,
+                node -> node.isVisibleToUser() && node.isContentInvalid() && node.getError() != null
+                        && message.contentEquals(node.getError()) && CatalogScreenEvidence.labelled(node, label)) != null,
+                "registration error with its name label in the active window");
+        AccessibilityNodeInfo invalid = CatalogScreenEvidence.find(nodes, node -> node.getError() != null
+                && message.contentEquals(node.getError()) && CatalogScreenEvidence.labelled(node, label));
+        AccessibilityNodeInfo part = CatalogScreenEvidence.find(nodes, node -> Spinner.class.getName()
+                .contentEquals(node.getClassName()) && context.getString(R.string.catalog_body_part)
+                .contentEquals(CatalogScreenEvidence.nodeName(node)));
+        AccessibilityNodeInfo weight = inputNode(nodes, context.getString(R.string.initial_weight));
+        AccessibilityNodeInfo goal = inputNode(nodes, context.getString(R.string.goal));
+        AccessibilityNodeInfo save = CatalogScreenEvidence.named(nodes, context.getString(R.string.catalog_save_exercise));
+        check(EditText.class.getName().contentEquals(invalid.getClassName()) && invalid.isFocused()
+                && part != null && Spinner.class.getName().contentEquals(part.getClassName())
+                && weight != null && goal != null && buttonNode(save), "registration roles, error, focus and save state");
+        visual.order(capture, nodes, invalid, part, weight, goal, save);
+        visual.capture(screen, capture, field);
+        TextView errorText = (TextView) tagged("catalog_name:error");
+        visual.reveal(errorText);
+        check(visual.ui(() -> message.contentEquals(errorText.getText()) && errorText.isShown()), "inline error is visible");
+        visual.capture(screen, capture + "-message", errorText);
+        if ("reserved-name".equals(capture)) {
+            Button saveButton = (Button) tagged("catalog_save");
+            visual.reveal(saveButton);
+            visual.capture(screen, "registration-save", saveButton);
+        }
+    }
+
+    private static AccessibilityNodeInfo inputNode(List<AccessibilityNodeInfo> nodes, String label) {
+        return CatalogScreenEvidence.find(nodes, node -> EditText.class.getName().contentEquals(node.getClassName())
+                && CatalogScreenEvidence.labelled(node, label));
+    }
+
+    private static boolean buttonNode(AccessibilityNodeInfo node) {
+        return node != null && Button.class.getName().contentEquals(node.getClassName())
+                && node.isEnabled() && node.isClickable();
+    }
+
+    private void checkHomePart() throws Exception {
+        launch(DashboardActivity.class, null);
+        Context context = getTargetContext();
+        ExerciseBodyPart part = ExerciseBodyPart.SHOULDER;
+        String label = context.getString(part.labelResource);
+        String percent = java.text.NumberFormat.getPercentInstance(context.getResources().getConfiguration()
+                .getLocales().get(0)).format(1);
+        String share = context.getString(R.string.home_share, label, percent);
+        View segment = visual.await(() -> visual.ui(() -> described(screen.findViewById(R.id.home_balance), share)),
+                "added exercise appears in this week's shoulder balance");
+        visual.reveal(segment);
+        visual.graphic(screen, "home shoulder segment", segment, context.getColor(part.colorResource),
+                context.getColor(R.color.surface));
+        visual.capture(screen, "home-new-exercise-part");
+        Activity records = tapToOpen(ExerciseRecordsActivity.class, segment);
+        closeScreen();
+        screen = records;
+        View chip = visual.await(() -> visual.ui(() -> screen.getWindow().getDecorView()
+                .findViewWithTag("records_part_" + part.name())), "records body-part chip");
+        visual.reveal(chip);
+        runOnMainSync(() -> {
+            AccessibilityNodeInfo node = chip.createAccessibilityNodeInfo();
+            TextView row = (TextView) tagged("records_exercise");
+            check(node.isSelected() && label.contentEquals(node.getText()) && row.getText().toString().startsWith(NAME),
+                    "home segment opens the selected shoulder chip and corresponding exercise");
+        });
+        visual.capture(screen, "records-from-home-part", (TextView) chip);
+        visual.record("Home balance " + share + " → selected " + label + " chip → " + NAME);
+    }
+
+    private void checkHiddenCamera(WorkoutStore store) throws Exception {
+        closeScreen();
+        Context context = getTargetContext();
+        check(context.checkSelfPermission(android.Manifest.permission.CAMERA)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED, "grant CAMERA on the synthetic test install");
+        String builtIn = context.getResources().getStringArray(R.array.exercises)[0];
+        store.configure(builtIn, BigDecimal.valueOf(28), 10);
+        store.setExerciseHidden(builtIn, true);
+        int historySize;
+        try (Cursor history = store.history(builtIn)) { historySize = history.getCount(); }
+        launch(MainActivity.forRecording(context));
+        View root = screen.getWindow().getDecorView();
+        check(visual.ui(() -> named(root, builtIn) == null), "hidden built-in is absent from manual choices");
+        for (boolean confirm : new boolean[]{false, true}) {
+            cameraCandidate = builtIn;
+            Button entry = visual.ui(() -> named(screen.getWindow().getDecorView(), context.getString(R.string.camera_entry)));
+            Activity camera = tapToOpen(CameraSelectionActivity.class, entry);
+            check(cameraCandidate == null, "synthetic recognition delivered to camera result screen");
+            View cameraRoot = camera.getWindow().getDecorView();
+            check(visual.ui(() -> exactView(cameraRoot, builtIn) != null), "camera result shows exact hidden built-in name");
+            String action = context.getString(confirm ? R.string.camera_confirm : R.string.camera_select_manually);
+            visual.tap(visual.ui(() -> named(cameraRoot, action)));
+            Activity workout = screen;
+            visual.await(() -> visual.ui(() -> workout.hasWindowFocus() && camera.isFinishing() ? workout : null),
+                    "camera result returns to workout");
+            View workoutRoot = screen.getWindow().getDecorView();
+            String expected = context.getString(confirm ? R.string.edit_weight : R.string.camera_entry,
+                    confirm ? new Object[]{"28"} : new Object[0]);
+            TextView outcome = visual.ui(() -> exactView(workoutRoot, expected));
+            check(outcome != null && visual.ui(() -> named(workoutRoot, builtIn) == null),
+                    confirm ? "confirmed camera result opens the saved set inputs" : "canceled result keeps the selection screen");
+            visual.reveal(outcome);
+            visual.capture(screen, confirm ? "hidden-basic-camera-confirm" : "hidden-basic-camera-cancel", outcome);
+            try (Cursor history = store.history(builtIn)) {
+                check(history.getCount() == historySize && store.catalog().stream()
+                        .anyMatch(entryRow -> builtIn.equals(entryRow.name()) && entryRow.hidden()),
+                        "camera return changed history or visibility");
+            }
+        }
+        visual.record("Camera: cancel stayed on the chooser; confirm of " + builtIn
+                + " opened its 28 kg input. Visibility and actuals preserved.");
+    }
+
+    @Override public void callActivityOnResume(Activity activity) {
+        if (activity instanceof CameraSelectionActivity && cameraCandidate != null) {
+            String candidate = cameraCandidate;
+            cameraCandidate = null;
+            // Feed the real confirmation screen a synthetic recognizer result before it can open hardware.
+            try {
+                Class<CameraSelectionActivity> type = CameraSelectionActivity.class;
+                Field attempt = type.getDeclaredField("attempt");
+                attempt.setAccessible(true);
+                Constructor<?> create = attempt.getType().getDeclaredConstructor();
+                create.setAccessible(true);
+                attempt.set(activity, create.newInstance());
+                Method showCandidate = type.getDeclaredMethod("showCandidate", String.class);
+                showCandidate.setAccessible(true);
+                showCandidate.invoke(activity, candidate);
+            } catch (ReflectiveOperationException failure) {
+                throw new AssertionError("inject synthetic camera recognition", failure);
+            }
+        }
+        super.callActivityOnResume(activity);
     }
 
     private void checkConcurrentRegistration(WorkoutStore store) throws Exception {
@@ -115,7 +363,7 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
         }
     }
 
-    private String checkDraft(WorkoutStore store, long session) {
+    private String checkDraft(WorkoutStore store, long session) throws Exception {
         closeScreen();
         Activity workout = startActivitySync(MainActivity.forRecording(getTargetContext()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Activity my = null;
@@ -136,10 +384,15 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             manager = openVia(ExerciseCatalogActivity.class,
                     () -> myPage.findViewById(R.id.my_exercises).performClick());
             Activity catalog = manager;
-            UiAutomation automation = getUiAutomation();
-            runOnMainSync(() -> check(catalog.getWindow().getDecorView().findViewWithTag("catalog_item:" + NAME)
-                    .performClick(), "hide confirmation entry"));
-            String hideDialog = confirmHide(automation, catalog);
+            String hideDialog;
+            if (visual.enabled()) {
+                hideDialog = verifyHideDialog(catalog, store);
+            } else {
+                UiAutomation automation = getUiAutomation();
+                runOnMainSync(() -> check(catalog.getWindow().getDecorView().findViewWithTag("catalog_item:" + NAME)
+                        .performClick(), "hide confirmation entry"));
+                hideDialog = confirmHide(automation, catalog);
+            }
             waitForIdleSync();
             runOnMainSync(catalog::finish);
             manager = null;
@@ -169,6 +422,43 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             runOnMainSync(workout::finish);
             waitForIdleSync();
         }
+    }
+
+    private String verifyHideDialog(Activity catalog, WorkoutStore store) throws Exception {
+        Button invoker = catalog.getWindow().getDecorView().findViewWithTag("catalog_item:" + NAME);
+        visual.reveal(invoker);
+        sendKeyDownUpSync(KeyEvent.KEYCODE_TAB);
+        String title = catalog.getString(R.string.catalog_hide_prompt);
+        String cancelName = catalog.getString(android.R.string.cancel);
+        String hideName = catalog.getString(R.string.catalog_hide);
+        for (boolean confirm : new boolean[]{false, true}) {
+            String original = visual.ui(() -> invoker.getText().toString());
+            runOnMainSync(() -> check(invoker.requestFocus() && invoker.performClick(), "focused hide entry"));
+            List<AccessibilityNodeInfo> nodes = visual.window(list -> CatalogScreenEvidence.named(list, title) != null
+                    && CatalogScreenEvidence.named(list, hideName) != null, "active hide dialog");
+            AccessibilityNodeInfo heading = CatalogScreenEvidence.named(nodes, title);
+            AccessibilityNodeInfo target = CatalogScreenEvidence.named(nodes, NAME);
+            AccessibilityNodeInfo cancel = CatalogScreenEvidence.find(nodes, node -> buttonNode(node)
+                    && cancelName.equalsIgnoreCase(CatalogScreenEvidence.nodeName(node).toString()));
+            AccessibilityNodeInfo hide = CatalogScreenEvidence.named(nodes, hideName);
+            check(TextView.class.getName().contentEquals(heading.getClassName()) && heading.isVisibleToUser()
+                    && target != null && target.isVisibleToUser() && buttonNode(hide) && buttonNode(cancel)
+                    && CatalogScreenEvidence.named(nodes, original) == null, "modal title, target, actions and isolation");
+            visual.order("hide dialog", nodes, heading, target, cancel, hide);
+            if (!confirm) visual.captureDialog(catalog, "hide-dialog", java.util.Arrays.asList(heading, target, cancel, hide));
+            check((confirm ? hide : cancel).performAction(AccessibilityNodeInfo.ACTION_CLICK), "dismiss hide dialog");
+            String current = confirm ? catalog.getString(R.string.catalog_entry_action, NAME,
+                    catalog.getString(ExerciseBodyPart.SHOULDER.labelResource), catalog.getString(R.string.catalog_show)) : original;
+            List<AccessibilityNodeInfo> restored = visual.window(list -> CatalogScreenEvidence.find(list, node ->
+                    current.contentEquals(CatalogScreenEvidence.nodeName(node)) && (node.isFocused()
+                            || node.isAccessibilityFocused())) != null, "focus returns to the invoking catalog row");
+            AccessibilityNodeInfo returned = CatalogScreenEvidence.named(restored, current);
+            check(buttonNode(returned) && CatalogScreenEvidence.named(restored, title) == null && store.catalog().stream()
+                    .anyMatch(entry -> NAME.equals(entry.name()) && entry.hidden() == confirm), "hide persistence and focus");
+            visual.order(confirm ? "hide focus after confirmation" : "hide focus after cancellation", restored, returned);
+            visual.capture(catalog, confirm ? "hide-focus-confirm" : "hide-focus-cancel", invoker);
+        }
+        return title + " / " + NAME + " / " + cancelName + " → " + hideName;
     }
 
     private static String confirmHide(UiAutomation automation, Context context) {
@@ -227,6 +517,20 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
         }
     }
 
+    private Activity tapToOpen(Class<? extends Activity> type, View target) throws Exception {
+        ActivityMonitor monitor = addMonitor(type.getName(), null, false);
+        try {
+            check(target != null, "visible entry for " + type.getSimpleName());
+            visual.tap(target);
+            Activity next = waitForMonitorWithTimeout(monitor, 5000);
+            check(next != null, "opened " + type.getSimpleName());
+            visual.await(() -> visual.ui(() -> next.hasWindowFocus() ? next : null), "window " + type.getSimpleName());
+            return next;
+        } finally {
+            removeMonitor(monitor);
+        }
+    }
+
     private static boolean clickNamed(View root, String name) {
         Button button = named(root, name);
         return button != null && button.performClick();
@@ -238,6 +542,30 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             for (int index = 0; index < group.getChildCount(); index++) {
                 Button button = named(group.getChildAt(index), name);
                 if (button != null) return button;
+            }
+        }
+        return null;
+    }
+
+    private static TextView exactView(View root, String text) {
+        if (root instanceof TextView label && text.contentEquals(label.getText())) return label;
+        if (root instanceof ViewGroup group) {
+            for (int child = 0; child < group.getChildCount(); child++) {
+                TextView found = exactView(group.getChildAt(child), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static View described(View root, String description) {
+        if (root == null || !root.isShown()) return null;
+        if (root.isClickable() && root.getContentDescription() != null
+                && description.contentEquals(root.getContentDescription()) && root.getWidth() > 0) return root;
+        if (root instanceof ViewGroup group) {
+            for (int child = 0; child < group.getChildCount(); child++) {
+                View found = described(group.getChildAt(child), description);
+                if (found != null) return found;
             }
         }
         return null;
@@ -255,9 +583,14 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
     }
 
     private void launch(Class<? extends Activity> type, String name) {
-        closeScreen();
-        Intent intent = new Intent(getTargetContext(), type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent intent = new Intent(getTargetContext(), type);
         if (name != null) intent.putExtra("exercise", name);
+        launch(intent);
+    }
+
+    private void launch(Intent intent) {
+        closeScreen();
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         screen = startActivitySync(intent);
         waitForIdleSync();
     }

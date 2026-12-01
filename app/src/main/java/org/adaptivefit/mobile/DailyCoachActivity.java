@@ -26,7 +26,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class DailyCoachActivity extends Activity {
@@ -34,7 +38,11 @@ public final class DailyCoachActivity extends Activity {
     private CoachingStore coaching;
     private DailyGoals goals;
     private String exercise;
+    private boolean cardioSelected;
     private boolean selectionUnavailable;
+    private Spinner picker;
+    private Button retrySelection;
+    private List<ExerciseOption> selectionOptions = Collections.emptyList();
     private EditText question;
     private TextView status, connection;
     private LinearLayout details, answer, evidence;
@@ -80,36 +88,18 @@ public final class DailyCoachActivity extends Activity {
         connection.setTag("daily_connection");
         button(column, R.string.coach_settings_open, "daily_settings",
                 () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
-        ArrayList<String> names = new ArrayList<>();
-        ArrayList<String> labels = new ArrayList<>();
-        String initial = state == null ? getIntent().getStringExtra("exercise") : state.getString("exercise");
-        boolean openCardio = state == null ? getIntent().getBooleanExtra("cardio", false) : initial == null;
-        String cardioLabel = getString(R.string.daily_coach_cardio);
-        try {
-            for (ExerciseCatalog.Entry entry : workouts.catalogForScreen()) {
-                String name = entry.name();
-                if (entry.hidden() && !name.equals(initial)) continue;
-                names.add(name);
-                labels.add(ExerciseCatalog.comparisonName(name).equals(ExerciseCatalog.comparisonName(cardioLabel))
-                        ? getString(R.string.catalog_coach_weight_name, name) : name);
-            }
-        } catch (RuntimeException failure) {
-            selectionUnavailable = true;
-        }
-        int cardio = names.size();
-        labels.add(cardioLabel);
-        int index = openCardio ? cardio : initial == null ? 0 : names.indexOf(initial);
-        selectionUnavailable |= index < 0;
-        exercise = selectionUnavailable ? initial : index == cardio ? null : names.get(index);
-        Spinner picker = new Spinner(this);
+        exercise = state == null ? getIntent().getStringExtra("exercise") : state.getString("exercise");
+        cardioSelected = state == null ? getIntent().getBooleanExtra("cardio", false)
+                : state.getBoolean("cardioSelected", exercise == null);
+        picker = new Spinner(this);
         picker.setTag("daily_exercise");
         picker.setContentDescription(getString(R.string.choose_exercise));
-        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-        choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        picker.setAdapter(choices);
-        if (selectionUnavailable) picker.setEnabled(false);
-        else picker.setSelection(index);
         Foundation.add(column, picker, R.dimen.space_small);
+        retrySelection = button(column, R.string.feedback_retry, "daily_selection_retry", () -> {
+            readSelection();
+            preview();
+        });
+        readSelection();
         details = section(column, "daily_details");
         question = field(column, R.string.daily_coach_question, "daily_question", InputType.TYPE_CLASS_TEXT,
                 state == null ? "" : state.getString("question", ""));
@@ -129,10 +119,13 @@ public final class DailyCoachActivity extends Activity {
         evidence = section(column, "daily_evidence");
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (selectionUnavailable) return;
-                String selected = position == cardio ? null : names.get(position);
+                int current = parent.getSelectedItemPosition();
+                if (selectionUnavailable || current < 0 || current >= selectionOptions.size()) return;
+                String selected = selectionOptions.get(current).key();
                 if (!Objects.equals(selected, exercise)) {
                     exercise = selected;
+                    cardioSelected = exercise == null;
+                    describeSelection(selectionOptions.get(current));
                     preview();
                 }
             }
@@ -148,6 +141,74 @@ public final class DailyCoachActivity extends Activity {
                 }
             }
         });
+    }
+
+    private record ExerciseOption(String key, String label) {}
+
+    private void readSelection() {
+        List<ExerciseOption> options;
+        int selected = -1;
+        try {
+            options = exerciseOptions();
+            for (int index = 0; index < options.size(); index++) {
+                String key = options.get(index).key();
+                if (cardioSelected ? key == null : exercise == null || exercise.equals(key)) {
+                    selected = index;
+                    break;
+                }
+            }
+        } catch (RuntimeException failure) {
+            options = Collections.emptyList();
+        }
+        selectionUnavailable = selected < 0;
+        picker.setEnabled(!selectionUnavailable);
+        retrySelection.setVisibility(selectionUnavailable ? View.VISIBLE : View.GONE);
+        if (selectionUnavailable) return;
+
+        exercise = options.get(selected).key();
+        cardioSelected = exercise == null;
+        selectionOptions = options;
+        List<String> labels = new ArrayList<>();
+        for (ExerciseOption option : options) labels.add(option.label());
+        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        picker.setAdapter(choices);
+        picker.setSelection(selected);
+        describeSelection(options.get(selected));
+    }
+
+    private void describeSelection(ExerciseOption option) {
+        picker.setContentDescription(getString(R.string.catalog_coach_selection,
+                getString(R.string.choose_exercise), option.label()));
+    }
+
+    private List<ExerciseOption> exerciseOptions() {
+        List<String> keys = new ArrayList<>();
+        Set<String> rawNames = new HashSet<>();
+        for (ExerciseCatalog.Entry entry : workouts.catalogForScreen()) {
+            if (entry.hidden() && !entry.name().equals(exercise)) continue;
+            keys.add(entry.name());
+            rawNames.add(ExerciseCatalog.comparisonName(entry.name()));
+        }
+        String cardio = getString(R.string.daily_coach_cardio);
+        String cardioName = ExerciseCatalog.comparisonName(cardio);
+        Set<String> used = new HashSet<>();
+        used.add(cardioName);
+        List<ExerciseOption> options = new ArrayList<>();
+        for (String key : keys) {
+            boolean cardioCollision = cardioName.equals(ExerciseCatalog.comparisonName(key));
+            String base = cardioCollision ? getString(R.string.catalog_coach_weight_name, key) : key;
+            String label = base;
+            int suffix = 2;
+            while (used.contains(ExerciseCatalog.comparisonName(label))
+                    || ((cardioCollision || suffix > 2) && rawNames.contains(ExerciseCatalog.comparisonName(label)))) {
+                label = getString(R.string.catalog_coach_distinct_name, base, suffix++);
+            }
+            used.add(ExerciseCatalog.comparisonName(label));
+            options.add(new ExerciseOption(key, label));
+        }
+        options.add(new ExerciseOption(null, cardio));
+        return options;
     }
 
     @Override protected void onResume() {
@@ -170,6 +231,7 @@ public final class DailyCoachActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("exercise", exercise);
+        state.putBoolean("cardioSelected", cardioSelected);
         state.putString("question", question.getText().toString());
     }
 
@@ -194,12 +256,13 @@ public final class DailyCoachActivity extends Activity {
         return child;
     }
 
-    private void button(LinearLayout column, int text, String tag, Runnable action) {
+    private Button button(LinearLayout column, int text, String tag, Runnable action) {
         Button view = new Button(this);
         view.setText(text);
         view.setTag(tag);
         view.setOnClickListener(v -> action.run());
         Foundation.add(column, view, R.dimen.space_small);
+        return view;
     }
 
     private EditText field(LinearLayout column, int caption, String tag, int type, String value) {

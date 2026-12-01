@@ -12,6 +12,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -318,7 +319,7 @@ public final class ExerciseRecordsActivity extends Activity {
                 title = data.cardioTypeName(tab);
                 tag = "records_cardio_type_" + tab.cardioType();
             }
-            choice(tabs, title, tag, tab.equals(category),
+            Button button = choice(tabs, title, tag, tab.equals(category),
                     null, () -> {
                         if (!category.equals(tab)) {
                             evidence.clear();
@@ -330,7 +331,36 @@ public final class ExerciseRecordsActivity extends Activity {
                         lastCategory = tab;
                         renderAt(0);
                     });
+            button.setSingleLine(false);
         }
+        revealSelectedCategory(tabs);
+    }
+
+    private void revealSelectedCategory(LinearLayout tabs) {
+        HorizontalScrollView viewport = (HorizontalScrollView) tabs.getParent();
+        viewport.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                int width = viewport.getWidth() - viewport.getPaddingLeft() - viewport.getPaddingRight();
+                Button selected = null;
+                boolean needsLayout = false;
+                for (int index = 0; index < tabs.getChildCount(); index++) {
+                    Button tab = (Button) tabs.getChildAt(index);
+                    if (width > 0 && tab.getWidth() > width && tab.getMaxWidth() != width) {
+                        tab.setMaxWidth(width);
+                        needsLayout = true;
+                    }
+                    if (tab.isSelected()) selected = tab;
+                }
+                if (needsLayout) return false;
+                viewport.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (selected != null) {
+                    int offset = viewport.getScrollX();
+                    int first = selected.getRight() - width;
+                    viewport.scrollTo(Math.max(first, Math.min(offset, selected.getLeft())), 0);
+                }
+                return true;
+            }
+        });
     }
 
     private void showList() {

@@ -117,10 +117,11 @@ public final class AbilityFlowTest extends Instrumentation {
             verifyWeekRollover();
             check(external.equals(externalStores()), "ability writes touched unrelated stores");
             check(coachingBefore.equals(coachingPayloads()), "ability values changed a provider payload");
+            verifyCatalogVisibility();
             check(providerRequests.get() == 0, "opening, editing, or saving ability called a provider");
             report.putString("stream", "PASS ability navigation, validation, boundary edit, current values and history, "
                     + "v1-v5 read-only snapshots, weekly estimate rollover, zero provider requests, rotation, night mode, "
-                    + "contrast, and accessibility. Screenshots in cache/ability/.\n");
+                    + "contrast, accessibility, and v6 hidden catalog with preserved ability history. Screenshots in cache/ability/.\n");
             result = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
@@ -186,6 +187,48 @@ public final class AbilityFlowTest extends Instrumentation {
             check(providerRequests.get() == 0, "legacy lookup sent a request");
             if (version < 5) closeAbility();
         }
+    }
+
+    private void verifyCatalogVisibility() throws Exception {
+        try (SQLiteDatabase fixture = SQLiteDatabase.openDatabase(app.getDatabasePath("workouts.db").getPath(),
+                null, SQLiteDatabase.OPEN_READWRITE)) {
+            fixture.execSQL("CREATE TABLE exercise_catalog(name TEXT PRIMARY KEY)");
+            try {
+                openAbility();
+                complete("exercise:" + exercise, exercise);
+                complete("exercise:" + CONFIGURED, CONFIGURED);
+                closeAbility();
+            } finally {
+                fixture.execSQL("DROP TABLE exercise_catalog");
+            }
+        }
+        AbilityEntry.Metric metric = AbilityEntry.Metric.WORKING;
+        AbilityStore.append(app, AbilityEntry.parse(metric, CONFIGURED, "41.5", "8", today),
+                "ability-catalog-visibility");
+        List<AbilityEntry> defaultValues = AbilityStore.read(app).entries(metric, exercise);
+        List<AbilityEntry> configuredValues = AbilityStore.read(app).entries(metric, CONFIGURED);
+        check(!defaultValues.isEmpty() && !configuredValues.isEmpty(), "requires saved ability values for both subjects");
+        try (WorkoutStore workouts = new WorkoutStore(app)) {
+            check(workouts.getWritableDatabase().getVersion() == 6, "visibility fixture schema");
+            workouts.setExerciseHidden(exercise, true);
+            workouts.setExerciseHidden(CONFIGURED, true);
+            openAbility();
+            check(ui(() -> find("exercise:" + exercise) == null && find("exercise:" + CONFIGURED) == null),
+                    "hidden built-in and configured exercise must leave the ability list");
+            complete("exercise:" + app.getResources().getStringArray(R.array.exercises)[1],
+                    app.getResources().getStringArray(R.array.exercises)[1]);
+            check(defaultValues.equals(AbilityStore.read(app).entries(metric, exercise))
+                    && configuredValues.equals(AbilityStore.read(app).entries(metric, CONFIGURED)),
+                    "hiding or opening ability changed saved values");
+            closeAbility();
+            workouts.setExerciseHidden(exercise, false);
+            workouts.setExerciseHidden(CONFIGURED, false);
+        }
+        openAbility();
+        complete("exercise:" + exercise, exercise);
+        tap(view("exercise:" + CONFIGURED));
+        complete("latest:working", "41.5 kg × 8회");
+        closeAbility();
     }
 
     private void verifyWrites() throws Exception {

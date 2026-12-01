@@ -223,9 +223,10 @@ public final class FeedbackActivity extends Activity {
         button("daily_entry", getString(R.string.default_coach_change), () -> startActivity(
                 new Intent(this, DailyCoachActivity.class).putExtra("cardio", true)));
         TextView typeLabel = label(getString(R.string.catalog_cardio_name), false);
-        Spinner type = new Spinner(this);
+        Spinner type = new Spinner(this, Spinner.MODE_DIALOG);
         type.setId(View.generateViewId());
         type.setTag("feedback_cardio_type");
+        type.setPrompt(typeLabel.getText());
         type.setContentDescription(typeLabel.getText());
         typeLabel.setLabelFor(type.getId());
         type.setMinimumHeight(Foundation.size(this, R.dimen.touch));

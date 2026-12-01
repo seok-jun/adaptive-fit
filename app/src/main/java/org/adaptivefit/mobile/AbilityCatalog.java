@@ -40,7 +40,7 @@ final class AbilityCatalog {
         Set<String> weights = new LinkedHashSet<>(Arrays.asList(context.getResources().getStringArray(R.array.exercises)));
         boolean catalogFailed = false;
         try {
-            weights.addAll(configuredWeights(context));
+            readWeights(context, weights);
         } catch (SQLiteException failure) {
             catalogFailed = true;
         }
@@ -53,18 +53,34 @@ final class AbilityCatalog {
         return new Snapshot(Collections.unmodifiableList(new ArrayList<>(weights)), catalogFailed, records);
     }
 
-    private static Set<String> configuredWeights(Context context) {
+    private static void readWeights(Context context, Set<String> weights) {
         File path = new File(context.getDataDir(), "databases/workouts.db");
         Set<String> names = new LinkedHashSet<>();
-        if (!path.isFile()) return names;
+        if (!path.isFile()) return;
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
-                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read exercise catalog"); });
-             Cursor cursor = db.rawQuery("SELECT name FROM exercise ORDER BY name", null)) {
-            while (cursor.moveToNext()) {
-                String name = cursor.getString(0);
-                if (name != null && !name.trim().isEmpty()) names.add(name);
+                damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read exercise catalog"); })) {
+            try (Cursor cursor = db.rawQuery("SELECT name FROM exercise ORDER BY name", null)) {
+                while (cursor.moveToNext()) {
+                    String name = cursor.getString(0);
+                    if (name != null && !name.trim().isEmpty()) names.add(name);
+                }
             }
+            Set<String> hidden = new LinkedHashSet<>();
+            if (hasVisibility(db)) {
+                try (Cursor cursor = db.rawQuery("SELECT name FROM exercise_catalog WHERE hidden = 1", null)) {
+                    while (cursor.moveToNext()) hidden.add(cursor.getString(0));
+                }
+            }
+            weights.addAll(names);
+            weights.removeAll(hidden);
         }
-        return names;
+    }
+
+    private static boolean hasVisibility(SQLiteDatabase db) {
+        try (Cursor columns = db.rawQuery("PRAGMA table_info(exercise_catalog)", null)) {
+            int name = columns.getColumnIndexOrThrow("name");
+            while (columns.moveToNext()) if ("hidden".equals(columns.getString(name))) return true;
+        }
+        return false;
     }
 }
