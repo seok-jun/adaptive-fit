@@ -57,9 +57,48 @@ public class CoachModelsTest {
         }
     }
 
-    @Test public void catalogPreservesOrdinaryOpenAiVersionAndSnapshotIds() {
-        List<CoachModels.Choice> choices = List.of(CoachModels.openAi("gpt-4.1"), CoachModels.openAi("gpt-4.1-2025-04-14"));
-        assertEquals(choices, CoachModelCatalog.accept(CoachModels.Vendor.OPENAI, choices, "fixture-" + 783_629 + "-end"));
+    @Test public void catalogPreservesOpenAiSnapshotWhenTheKeyNumberOverlapsItsDate() {
+        String date = "2025-04-14";
+        String token = date.replace("-", "").substring(0, 6);
+        List<CoachModels.Choice> choices = List.of(CoachModels.openAi("gpt-4.1"),
+                CoachModels.openAi("gpt-4.1-" + date));
+        assertTrue("OpenAI snapshot date overlap removed a valid choice",
+                choices.equals(CoachModelCatalog.accept(CoachModels.Vendor.OPENAI, choices, "fixture-" + token + "-end")));
+    }
+
+    @Test public void catalogExemptsOnlyMatchesWhollyWithinOneValidCalendarDate() {
+        String prefix = "claude-sonnet-9-";
+        String date = "2025-02-28";
+        String compact = date.replace("-", "");
+        String invalidDate = "2025-02-29";
+        List<String> safe = List.of(prefix + date, prefix + compact);
+        for (int length = 5; length <= 7; length++) {
+            String token = compact.substring(0, length);
+            String split = token.substring(0, 2) + "." + token.substring(2, 4) + "-" + token.substring(4);
+            List<String> ids = List.of(safe.get(0), safe.get(1), prefix + invalidDate,
+                    prefix + invalidDate.replace("-", ""), prefix + split, prefix + date + "-" + split,
+                    prefix + "v" + compact, prefix + compact + ".1");
+            assertTrue("valid dates, invalid dates, or a second reflected occurrence were misclassified",
+                    safe.equals(catalogIds(ids, token)));
+        }
+        assertTrue("a match starting inside the date removed a valid choice",
+                safe.equals(catalogIds(safe, compact.substring(2))));
+
+        String acrossVersionAndDate = "9" + compact.substring(0, 5);
+        assertTrue("match crossing a version and a date was accepted",
+                catalogIds(List.of(prefix + date), acrossVersionAndDate).isEmpty());
+        String acrossDates = compact.substring(5) + compact.substring(0, 3);
+        assertTrue("match crossing two dates was accepted",
+                catalogIds(List.of(prefix + date + "-" + compact), acrossDates).isEmpty());
+        assertTrue("eight-character key fragments remain excluded even in dates",
+                catalogIds(safe, compact).isEmpty());
+    }
+
+    private static List<String> catalogIds(List<String> ids, String token) {
+        List<CoachModels.Choice> choices = ids.stream()
+                .map(id -> new CoachModels.Choice(id, id, List.of(), false)).toList();
+        return CoachModelCatalog.accept(CoachModels.Vendor.ANTHROPIC, choices, "fixture-" + token + "-end")
+                .stream().map(CoachModels.Choice::id).toList();
     }
 
     @Test public void passedShutdownDatesRemoveOpenAiModels() {

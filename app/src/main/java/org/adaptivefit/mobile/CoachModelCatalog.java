@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +32,9 @@ final class CoachModelCatalog {
     private static final Pattern LEVEL = Pattern.compile("[a-z]{1,16}");
     private static final int KEY_FRAGMENT_LENGTH = 8;
     private static final Pattern SHORT_NUMERIC_TOKEN = Pattern.compile("(?<![0-9])[0-9]{5,7}(?![0-9])");
+    private static final int DATE_DIGITS = 8;
+    private static final Pattern CALENDAR_DATE = Pattern.compile(
+            "(?<=-)(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})(?=-|$)");
     static volatile Runnable beforeReplace;
 
     record Owner(CoachModels.Vendor vendor, int number, String seal) {
@@ -155,10 +160,13 @@ final class CoachModelCatalog {
         while (digits.find()) numericTokens.add(digits.group());
         for (CoachModels.Choice choice : received) {
             String id = choice.id();
-            if (!validId(vendor, id) || containsKeyMaterial(id, normalizedKey, numericTokens)) continue;
+            if (!validId(vendor, id)) continue;
+            String normalizedId = normalize(id);
+            if (containsKeyMaterial(normalizedId, normalizedKey)
+                    || containsReflectedNumber(id, normalizedId, numericTokens)) continue;
             List<String> efforts = new ArrayList<>();
             for (String level : choice.efforts()) {
-                if (LEVEL.matcher(level).matches() && !containsKeyMaterial(level, normalizedKey, numericTokens)
+                if (LEVEL.matcher(level).matches() && !containsKeyMaterial(level, normalizedKey)
                         && !efforts.contains(level)) efforts.add(level);
             }
             accepted.putIfAbsent(id, new CoachModels.Choice(id, id, efforts, choice.adaptive()));
@@ -172,9 +180,41 @@ final class CoachModelCatalog {
                 ? CoachModels.openAi(id) != null : id.startsWith("claude-"));
     }
 
-    private static boolean containsKeyMaterial(String value, String normalizedKey, List<String> numericTokens) {
-        String text = normalize(value);
-        for (String token : numericTokens) if (text.contains(token)) return true;
+    private static boolean containsReflectedNumber(String id, String normalizedId, List<String> numericTokens) {
+        BitSet dates = null;
+        for (String token : numericTokens) {
+            for (int start = normalizedId.indexOf(token); start >= 0; start = normalizedId.indexOf(token, start + 1)) {
+                if (dates == null) dates = normalizedDateStarts(id);
+                int dateStart = dates.previousSetBit(start);
+                // A short version has at most four digits. A longer match must fit inside one calendar date.
+                if (dateStart < 0 || start + token.length() > dateStart + DATE_DIGITS) return true;
+            }
+        }
+        return false;
+    }
+
+    private static BitSet normalizedDateStarts(String id) {
+        BitSet starts = new BitSet();
+        Matcher dates = CALENDAR_DATE.matcher(id);
+        int cursor = 0;
+        int offset = 0;
+        while (dates.find()) {
+            // The validated ID normalizes by removing only its dots and hyphens.
+            while (cursor < dates.start()) {
+                char character = id.charAt(cursor++);
+                if (character != '-' && character != '.') offset++;
+            }
+            String date = dates.group();
+            DateTimeFormatter format = date.length() == DATE_DIGITS
+                    ? DateTimeFormatter.BASIC_ISO_DATE : DateTimeFormatter.ISO_LOCAL_DATE;
+            if (CoachSettings.validDate(date, format)) starts.set(offset);
+            cursor = dates.end();
+            offset += DATE_DIGITS;
+        }
+        return starts;
+    }
+
+    private static boolean containsKeyMaterial(String text, String normalizedKey) {
         if (normalizedKey.isEmpty()) return false;
         if (text.contains(normalizedKey)) return true;
         for (int start = 0; start + KEY_FRAGMENT_LENGTH <= normalizedKey.length(); start++) {

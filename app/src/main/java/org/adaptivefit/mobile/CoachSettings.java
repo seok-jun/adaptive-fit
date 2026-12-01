@@ -241,7 +241,7 @@ final class CoachSettings {
         return model;
     }
 
-    private static boolean validDate(String value, DateTimeFormatter format) {
+    static boolean validDate(String value, DateTimeFormatter format) {
         try {
             return LocalDate.parse(value, format).getYear() > 0;
         } catch (DateTimeException invalid) {

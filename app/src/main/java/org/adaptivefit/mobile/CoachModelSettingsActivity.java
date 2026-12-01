@@ -41,6 +41,7 @@ public final class CoachModelSettingsActivity extends Activity {
     private SaveOperation saveOperation;
     private boolean resumed;
     private int reading;
+    private boolean readingSettings;
     private int message;
     private Bundle restoration;
     private CoachSettings.ModelSelection restoringSelection;
@@ -142,6 +143,8 @@ public final class CoachModelSettingsActivity extends Activity {
 
     private void read() {
         int id = ++reading;
+        readingSettings = true;
+        render();
         storage.execute(() -> {
             CoachSettings.ModelSettings fresh = CoachSettings.readModelSettings(getApplicationContext());
             runOnUiThread(() -> {
@@ -170,6 +173,7 @@ public final class CoachModelSettingsActivity extends Activity {
             setOption(current);
         }
         session.select(option == null ? null : option.selection());
+        readingSettings = false;
         message = status;
         render();
     }
@@ -263,7 +267,7 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private boolean canEdit() {
-        return option != null && (option.active() || confirmed);
+        return !readingSettings && option != null && (option.active() || confirmed);
     }
 
     private void confirm(boolean checked) {
@@ -277,6 +281,7 @@ public final class CoachModelSettingsActivity extends Activity {
             if (checked) {
                 message = R.string.model_switch_changed;
                 read();
+                return;
             }
         }
         render();
@@ -383,7 +388,7 @@ public final class CoachModelSettingsActivity extends Activity {
             default -> R.string.model_switch_save_failed;
         };
         if (settings == null || result == CoachSettings.ModelSave.CHANGED || !confirmed) read();
-        render();
+        else render();
     }
 
     private boolean saveEnabled() {
@@ -393,6 +398,7 @@ public final class CoachModelSettingsActivity extends Activity {
 
     private void render() {
         boolean saving = saveOperation != null;
+        boolean selectionEnabled = !saving && !readingSettings;
         View previousFocus = page.findFocus();
         int focusId = previousFocus == null ? View.NO_ID : previousFocus.getId();
         Object focusTag = previousFocus == null ? null : previousFocus.getTag();
@@ -411,9 +417,9 @@ public final class CoachModelSettingsActivity extends Activity {
             for (CoachModels.Vendor candidate : CoachModels.Vendor.values()) {
                 if (options(candidate).isEmpty()) continue;
                 radio(provider(candidate), "model_vendor_" + candidate.name(), candidate == vendor,
-                        () -> selectVendor(candidate), !saving);
+                        () -> selectVendor(candidate), selectionEnabled);
             }
-            if (vendor != null) renderSelection();
+            if (vendor != null) renderSelection(selectionEnabled);
         }
         Button reload = button(R.id.model_switch_refresh, getString(R.string.model_switch_refresh), this::refreshModels);
         reload.setEnabled(canEdit() && refresh == null && !saving);
@@ -431,14 +437,14 @@ public final class CoachModelSettingsActivity extends Activity {
         if (focus != null && focus.isEnabled()) focus.requestFocus();
     }
 
-    private void renderSelection() {
+    private void renderSelection(boolean selectionEnabled) {
         boolean saving = saveOperation != null;
         List<CoachSettings.ModelOption> keys = options(vendor);
         if (keys.size() > 1 || (option == null && !keys.isEmpty())) {
             text(View.NO_ID, getString(R.string.model_switch_keys), R.style.FitHeading, true);
             for (CoachSettings.ModelOption choice : keys) {
                 radio(getString(R.string.model_switch_key, choice.number(), choice.model()),
-                        "model_key_" + choice.number(), choice == option, () -> selectKey(choice), !saving);
+                        "model_key_" + choice.number(), choice == option, () -> selectKey(choice), selectionEnabled);
             }
         }
         if (option == null) return;
@@ -449,7 +455,7 @@ public final class CoachModelSettingsActivity extends Activity {
             CheckBox check = new CheckBox(this);
             check.setId(R.id.model_switch_confirm);
             setupChoice(check, getString(R.string.model_switch_confirm), confirmed);
-            check.setEnabled(!saving);
+            check.setEnabled(selectionEnabled);
             check.setOnCheckedChangeListener((view, checked) -> confirm(checked));
         }
         text(View.NO_ID, getString(R.string.coach_settings_model), R.style.FitHeading, true);

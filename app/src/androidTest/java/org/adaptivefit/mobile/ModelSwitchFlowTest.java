@@ -77,11 +77,15 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private static final String SECOND_CLAUDE_KEY = "fixture-only-model-switch-claude-alternate";
     private static final String OPENAI_MODEL = "gpt-6.2-sol-2026-10-01";
     private static final String CLAUDE_MODEL = "claude-sonnet-9";
-    private static final String CATALOG_MODEL = "claude-anniversary-9";
+    private static final String OVERLAP_DATE = LocalDate.of(2024, 2, 29).toString();
+    private static final String DATE_TOKEN = OVERLAP_DATE.replace("-", "").substring(0, 6);
+    private static final String CATALOG_MODEL = "claude-anniversary-" + OVERLAP_DATE;
     private static final String ECHO = "claude-sonnet-" + CLAUDE_FRAGMENT;
     private static final String SPLIT_TOKEN = NUMERIC_TOKEN.substring(0, 2) + "." + NUMERIC_TOKEN.substring(2, 4)
             + "-" + NUMERIC_TOKEN.substring(4);
     private static final String NUMERIC_ECHO = "claude-sonnet-" + SPLIT_TOKEN;
+    private static final String INVALID_DATE_ECHO =
+            "claude-sonnet-" + OVERLAP_DATE.substring(0, OVERLAP_DATE.length() - 2) + "30";
     private static final String CLAUDE_SNAPSHOT = "claude-sonnet-9-2026-10-01";
     private static final String PLACEHOLDER = "저장된 모델";
     private static final String EXERCISE = "벤치 프레스";
@@ -298,6 +302,86 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         await(() -> admitted.get() == 1, "manual POST");
         assertPost(http.last(), CLAUDE, ECHO, "high");
         awaitTag(manual, "daily_feedback");
+
+        closeActivities();
+        stage = "same editor first refresh after a failed save";
+        retryAfterActiveSaveFailure(R.id.model_switch_refresh);
+        stage = "same editor first save after a failed save";
+        retryAfterActiveSaveFailure(R.id.model_switch_save);
+    }
+
+    private void retryAfterActiveSaveFailure(int action) throws Exception {
+        save(OPENAI, OPENAI_MODEL, "low", OPENAI_KEY);
+        SettingsActivity host = launch(SettingsActivity.class);
+        CoachModelSettingsActivity editor = editor(host);
+        tapTag(editor, "model_effort_high");
+        int requests = admitted.get();
+        int opened = http.opened.size();
+        http.script(exchange -> {
+            countGet(exchange, CoachHttp.OPENAI);
+            return FakeHttp.Answer.ok(new JSONObject().put("data",
+                    new JSONArray().put(new JSONObject().put("id", OPENAI_MODEL))).toString());
+        });
+        AtomicInteger commits = new AtomicInteger();
+        CoachSettings.modelCommit = forward -> commits.incrementAndGet() > 1 && forward.commit();
+        try {
+            RetryInput input = clickOnFirstEnabledAfterFailure(editor, action);
+            check(input.disabledDuringRead() && input.clicked(),
+                    "same editor did not hold both actions until recovery and dispatch the first input");
+            if (action == R.id.model_switch_refresh) {
+                text(editor, R.id.model_switch_status, app.getString(R.string.model_switch_updated));
+                check(commits.get() == 1 && admitted.get() == requests + 1 && http.opened.size() == opened + 1,
+                        "first refresh was lost, was changed, or ran more than once");
+                check("low".equals(active().getString("effort")), "failed save changed the active effort");
+                back(host);
+            } else {
+                awaitUi(host::hasWindowFocus, "first save retry returns to Settings");
+                check(commits.get() == 2 && admitted.get() == requests && http.opened.size() == opened,
+                        "first save retry did not commit once without HTTP");
+                check("high".equals(active().getString("effort")), "first retry did not save the draft");
+            }
+        } finally {
+            CoachSettings.modelCommit = null;
+        }
+        closeActivities();
+    }
+
+    private record RetryInput(boolean disabledDuringRead, boolean clicked) {}
+
+    private RetryInput clickOnFirstEnabledAfterFailure(CoachModelSettingsActivity editor, int action)
+            throws Exception {
+        ViewGroup page = ui(() -> (ViewGroup) ((ScrollView) editor.findViewById(R.id.model_switch_scroll)).getChildAt(0));
+        String failed = app.getString(R.string.model_switch_save_failed);
+        CompletableFuture<RetryInput> input = new CompletableFuture<>();
+        onMain(() -> page.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            private boolean disabledDuringRead;
+
+            @Override public void onChildViewAdded(View parent, View child) {
+                if (child.getId() != R.id.model_switch_save) return;
+                // Observe the finished render before a queued bind can replace it, then dispatch the first enabled click.
+                main.postAtFrontOfQueue(() -> {
+                    if (input.isDone() || child.getParent() != parent) return;
+                    TextView status = editor.findViewById(R.id.model_switch_status);
+                    if (!failed.contentEquals(status.getText())) return;
+                    View refresh = editor.findViewById(R.id.model_switch_refresh);
+                    View target = editor.findViewById(action);
+                    if (!target.isEnabled()) {
+                        disabledDuringRead |= !refresh.isEnabled() && !child.isEnabled();
+                        return;
+                    }
+                    input.complete(new RetryInput(disabledDuringRead, target.performClick()));
+                });
+            }
+
+            @Override public void onChildViewRemoved(View parent, View child) {}
+        }), "observe save failure and recovery renders");
+        try {
+            tap(editor, R.id.model_switch_save);
+            return awaitResult(input, "first enabled action after same-editor save failure");
+        } finally {
+            input.cancel(false);
+            onMain(() -> page.setOnHierarchyChangeListener(null), "stop observing save recovery");
+        }
     }
 
     private void catalog(String restart) throws Exception {
@@ -356,8 +440,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 "home card shows saved model, effort and filled meter together");
         check(admitted.get() == 1, "saving sent another request");
 
-        stage = "Claude two pages, mixed authentication echo, and disk attribution";
-        save(CLAUDE, CATALOG_MODEL, null, CLAUDE_KEY);
+        stage = "Claude two pages, overlapping snapshot date, authentication echoes, and disk attribution";
+        save(CLAUDE, CATALOG_MODEL, null, CLAUDE_KEY + "-" + DATE_TOKEN);
         tap(home, R.id.tab_my);
         awaitUi(my::hasWindowFocus, "My tab after home verification");
         SettingsActivity host = open(my, R.id.my_settings, SettingsActivity.class);
@@ -371,10 +455,11 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 return list(true, "fixture-page-two", CLAUDE_MODEL);
             }
             check(exchange.getURL().getQuery().contains("after_id=fixture-page-two"), "second page missed its cursor");
-            return list(false, null, CATALOG_MODEL, CLAUDE_SNAPSHOT, ECHO, NUMERIC_ECHO);
+            return list(false, null, CATALOG_MODEL, CLAUDE_SNAPSHOT, ECHO, NUMERIC_ECHO, INVALID_DATE_ECHO);
         });
         clickRefresh(claude);
         text(claude, R.id.model_switch_model, CATALOG_MODEL);
+        check(enabled(claude, R.id.model_switch_save), "saved snapshot disappeared after refresh");
         assertCleanCatalog();
         check(option(CLAUDE).choices().stream().map(CoachSettings.ModelChoice::title).collect(Collectors.toList())
                         .equals(List.of(CLAUDE_MODEL, CATALOG_MODEL, CLAUDE_SNAPSHOT)),
@@ -391,10 +476,21 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         verifyDiagnosticLog();
         check(admitted.get() == 3, "reentry fetched again");
 
+        stage = "overlapping snapshot is selectable and can be saved";
+        pickModel(reopened, CLAUDE_MODEL);
+        pickModel(reopened, CATALOG_MODEL);
+        text(reopened, R.id.model_switch_model, CATALOG_MODEL);
+        tapTag(reopened, "model_effort_default");
+        tap(reopened, R.id.model_switch_save);
+        awaitUi(host::hasWindowFocus, "overlapping snapshot saves and returns to Settings");
+        JSONObject selected = active();
+        check(CATALOG_MODEL.equals(selected.getString("model")) && selected.getJSONArray("efforts").length() == 0
+                        && admitted.get() == 3,
+                "overlapping snapshot was not saved or saving sent a request");
+
         stage = "A8 same key and number resealed by existing editor";
         JSONObject old = active();
         String oldSeal = catalogSeal(old.getInt("number"));
-        back(host);
         CoachSettingsActivity legacy = open(host, R.id.settings_connection, CoachSettingsActivity.class);
         check(ui(() -> ((EditText) tag(legacy, "settings_key")).getText().length() == 0), "key field was not blank");
         awaitTag(legacy, "settings_consent_text");
@@ -597,6 +693,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             return found.containsAll(List.of(CLAUDE_MODEL, CATALOG_MODEL, CLAUDE_SNAPSHOT)) ? found : null;
         }), "valid models in the real catalog list");
         labels.forEach(ModelSwitchFlowTest::clean);
+        check(!labels.contains(INVALID_DATE_ECHO), "invalid reflected date reached picker accessibility nodes");
         back(activity);
     }
 
@@ -612,7 +709,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private void assertCleanCatalog() throws Exception {
         String catalog = catalogText();
         check(catalog.contains(CATALOG_MODEL) && catalog.contains(CLAUDE_SNAPSHOT)
-                        && !catalog.contains(ECHO) && !catalog.contains(NUMERIC_ECHO),
+                        && !catalog.contains(ECHO) && !catalog.contains(NUMERIC_ECHO)
+                        && !catalog.contains(INVALID_DATE_ECHO),
                 "catalog filter dropped a valid ID or kept key material");
         // The private catalog includes seal fingerprints for ownership checks.
         check(catalog.equals(redactKeyMaterial(catalog)), "key material reached the private catalog");
@@ -1451,7 +1549,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         return text.replace(OPENAI_KEY, "[redacted]").replace(CLAUDE_KEY, "[redacted]")
                 .replace(SECOND_CLAUDE_KEY, "[redacted]").replace(CLAUDE_FRAGMENT, "[redacted]")
                 .replace(CLAUDE_FRAGMENT.substring(0, 10), "[redacted]")
-                .replace(NUMERIC_TOKEN, "[redacted]").replace(SPLIT_TOKEN, "[redacted]");
+                .replace(NUMERIC_TOKEN, "[redacted]").replace(SPLIT_TOKEN, "[redacted]")
+                .replace(DATE_TOKEN, "[redacted]").replace(INVALID_DATE_ECHO, "[redacted]");
     }
 
     private Map<String, byte[]> storedFiles() throws IOException {
