@@ -29,19 +29,27 @@ final class FakeHttp implements CoachHttp.Connector {
      * Blocks production code in setRequestMethod: after the exchange is opened, before anything is written.
      * It ignores interrupts like a transport step that does not notice them, so only the send check stops the body.
      */
-    record Hold(CountDownLatch entered, CountDownLatch release) {
+    record Hold(CountDownLatch entered, CountDownLatch release, CountDownLatch interruptObserved) {
+        Hold(CountDownLatch entered, CountDownLatch release) {
+            this(entered, release, null);
+        }
+
         void await() {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             entered.countDown();
             boolean interrupted = false;
             try {
-                while (true) {
+                long remaining;
+                while ((remaining = deadline - System.nanoTime()) > 0) {
                     try {
-                        if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("fixture release timed out");
-                        return;
+                        if (release.await(remaining, TimeUnit.NANOSECONDS)) return;
+                        break;
                     } catch (InterruptedException ignored) {
                         interrupted = true;
+                        if (interruptObserved != null) interruptObserved.countDown();
                     }
                 }
+                throw new AssertionError("fixture release timed out");
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
