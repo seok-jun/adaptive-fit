@@ -39,6 +39,29 @@ public class CoachModelsTest {
         assertEquals(Collections.emptyList(), CoachModels.openAi("gpt-5.7-terra").efforts());
     }
 
+    @Test public void catalogRejectsShortKeyNumbersSplitByModelSeparators() {
+        for (int sample : new int[]{783_62, 783_629, 7_836_291}) {
+            String token = Integer.toString(sample);
+            String first = token.substring(0, 2);
+            String middle = token.substring(2, 4);
+            String last = token.substring(4);
+            var vendor = CoachModels.Vendor.ANTHROPIC;
+            List<String> ids = List.of("claude-sonnet-" + token, "claude-sonnet-" + first + "." + middle + "." + last,
+                    "claude-sonnet-" + first + "-" + middle + "-" + last,
+                    "claude-sonnet-" + first + "." + middle + "-" + last, "claude-sonnet-9-2026-10-01");
+            List<CoachModels.Choice> choices = ids.stream()
+                    .map(id -> new CoachModels.Choice(id, id, List.of(), false)).toList();
+            List<CoachModels.Choice> accepted = CoachModelCatalog.accept(vendor, choices, "fixture-" + token + "-end");
+            assertEquals("only the ordinary date ID should remain", 1, accepted.size());
+            assertTrue("ordinary date ID removed", ids.get(4).equals(accepted.get(0).id()));
+        }
+    }
+
+    @Test public void catalogPreservesOrdinaryOpenAiVersionAndSnapshotIds() {
+        List<CoachModels.Choice> choices = List.of(CoachModels.openAi("gpt-4.1"), CoachModels.openAi("gpt-4.1-2025-04-14"));
+        assertEquals(choices, CoachModelCatalog.accept(CoachModels.Vendor.OPENAI, choices, "fixture-" + 783_629 + "-end"));
+    }
+
     @Test public void passedShutdownDatesRemoveOpenAiModels() {
         assertTrue(CoachModels.shutDown(1_600_000_000, NOW));
         assertTrue(CoachModels.shutDown(NOW.getEpochSecond(), NOW));

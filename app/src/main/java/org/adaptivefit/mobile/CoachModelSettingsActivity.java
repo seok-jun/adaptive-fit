@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** Edits a local draft without receiving authentication material. */
 public final class CoachModelSettingsActivity extends Activity {
@@ -35,16 +38,46 @@ public final class CoachModelSettingsActivity extends Activity {
     private int modelIndex = -1;
     private boolean effortSelected;
     private boolean confirmed;
-    private boolean saving;
+    private SaveOperation saveOperation;
     private boolean resumed;
     private int reading;
     private int message;
     private Bundle restoration;
+    private CoachSettings.ModelSelection restoringSelection;
     private CoachSettings.ModelRefresh refresh;
+
+    private record Retained(CoachSettings.ModelSelection selection, SaveOperation save) {}
+
+    /** Both result delivery and observer changes happen on the main thread. */
+    private static final class SaveOperation {
+        private CoachSettings.ModelSave result;
+        private Consumer<CoachSettings.ModelSave> observer;
+
+        void observe(Consumer<CoachSettings.ModelSave> observer) {
+            this.observer = observer;
+            deliver();
+        }
+
+        void complete(CoachSettings.ModelSave result) {
+            this.result = result;
+            deliver();
+        }
+
+        private void deliver() {
+            if (result == null || observer == null) return;
+            Consumer<CoachSettings.ModelSave> recipient = observer;
+            observer = null;
+            recipient.accept(result);
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        restoration = state;
+        restoration = state == null ? null : state.getBundle("draft");
+        if (getLastNonConfigurationInstance() instanceof Retained retained) {
+            restoringSelection = retained.selection();
+            saveOperation = retained.save();
+        }
         scroll = new ScrollView(this);
         scroll.setId(R.id.model_switch_scroll);
         scroll.setSaveEnabled(false);
@@ -67,7 +100,8 @@ public final class CoachModelSettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (!saving) read();
+        if (saveOperation == null) read();
+        else saveOperation.observe(this::onSaveFinished);
     }
 
     @Override protected void onPause() {
@@ -75,7 +109,8 @@ public final class CoachModelSettingsActivity extends Activity {
         ++reading;
         cancelRefresh();
         confirmed = false;
-        if (!saving) session.select(null);
+        if (saveOperation == null) session.select(null);
+        else saveOperation.observe(null);
         super.onPause();
     }
 
@@ -86,20 +121,23 @@ public final class CoachModelSettingsActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putInt("position", scroll.getScrollY());
-        if (vendor != null) state.putString("vendor", vendor.name());
+        Bundle draft = restoration == null ? new Bundle() : new Bundle(restoration);
+        state.putBundle("draft", draft);
+        if (restoration != null) return;
+        draft.putInt("position", scroll.getScrollY());
+        if (vendor != null) draft.putString("vendor", vendor.name());
         if (option == null || option.selection().generation() == null) return;
-        state.putInt("number", option.number());
-        state.putString("active", option.selection().activeGeneration());
-        state.putString("target", option.selection().generation());
-        state.putString("catalog", option.catalogRevision());
-        state.putInt("model", modelIndex);
-        state.putString("effort", effort);
-        state.putBoolean("effortSelected", effortSelected);
+        draft.putInt("number", option.number());
+        draft.putString("active", option.selection().activeGeneration());
+        draft.putString("target", option.selection().generation());
+        draft.putString("catalog", option.catalogRevision());
+        draft.putInt("model", modelIndex);
+        draft.putString("effort", effort);
+        draft.putBoolean("effortSelected", effortSelected);
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
-        return option == null ? null : option.selection();
+        return new Retained(option == null ? restoringSelection : option.selection(), saveOperation);
     }
 
     private void read() {
@@ -127,11 +165,8 @@ public final class CoachModelSettingsActivity extends Activity {
         } else if (selected != null) {
             if (!Objects.equals(selected.catalogRevision(), option.catalogRevision())) setModelDefaults(selected);
             option = selected;
-        } else if (option != null) {
+        } else if (option != null || vendor == null || options(vendor).isEmpty()) {
             vendor = current == null ? null : current.vendor();
-            setOption(current);
-        } else if (vendor == null && current != null) {
-            vendor = current.vendor();
             setOption(current);
         }
         session.select(option == null ? null : option.selection());
@@ -144,13 +179,20 @@ public final class CoachModelSettingsActivity extends Activity {
         restoration = null;
         vendor = current == null ? null : current.vendor();
         CoachSettings.ModelOption restored = current;
-        CoachSettings.ModelSelection retained = (CoachSettings.ModelSelection) getLastNonConfigurationInstance();
+        CoachSettings.ModelSelection retained = restoringSelection;
+        restoringSelection = null;
+        String savedVendor = saved.getString("vendor");
+        String target = saved.getString("target");
         boolean matched = false;
         for (CoachSettings.ModelOption candidate : settings.options()) {
-            if (candidate.vendor().name().equals(saved.getString("vendor"))
-                    && candidate.number() == saved.getInt("number")
-                    && saved.getString("target") != null
-                    && saved.getString("target").equals(candidate.selection().generation())
+            if (!candidate.vendor().name().equals(savedVendor)) continue;
+            if (target == null) {
+                vendor = candidate.vendor();
+                restored = null;
+                break;
+            }
+            if (candidate.number() == saved.getInt("number")
+                    && target.equals(candidate.selection().generation())
                     && Objects.equals(candidate.selection().activeGeneration(), saved.getString("active"))
                     && (retained == null || retained.same(candidate.selection()))) {
                 restored = candidate;
@@ -184,7 +226,7 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void selectVendor(CoachModels.Vendor selected) {
-        if (vendor == selected || saving) return;
+        if (vendor == selected || saveOperation != null) return;
         vendor = selected;
         List<CoachSettings.ModelOption> choices = options(vendor);
         setOption(choices.size() == 1 ? choices.get(0) : null);
@@ -192,7 +234,7 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void selectKey(CoachSettings.ModelOption selected) {
-        if (selected == option || saving) return;
+        if (selected == option || saveOperation != null) return;
         setOption(selected);
         render();
     }
@@ -266,7 +308,7 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void refreshModels() {
-        if (refresh != null || saving || !canEdit()) return;
+        if (refresh != null || saveOperation != null || !canEdit()) return;
         CoachSettings.ModelRefresh work = CoachSettings.beginModelRefresh(session, option.selection());
         if (work == null) return;
         refresh = work;
@@ -311,37 +353,46 @@ public final class CoachModelSettingsActivity extends Activity {
         CoachSettings.ModelOption selected = option;
         int index = modelIndex;
         String level = effort;
-        saving = true;
+        var app = getApplicationContext();
+        CoachSettings.ModelSession authorizedSession = session;
+        Handler main = new Handler(Looper.getMainLooper());
+        SaveOperation work = new SaveOperation();
+        saveOperation = work;
+        work.observe(this::onSaveFinished);
         message = 0;
         render();
         storage.execute(() -> {
-            CoachSettings.ModelSave result = CoachSettings.saveModelSettings(getApplicationContext(), session,
+            CoachSettings.ModelSave result = CoachSettings.saveModelSettings(app, authorizedSession,
                     selected.selection(), selected.catalogRevision(), index, level);
-            runOnUiThread(() -> {
-                saving = false;
-                if (isDestroyed() || isFinishing()) return;
-                if (result == CoachSettings.ModelSave.SAVED) {
-                    finish();
-                    return;
-                }
-                message = switch (result) {
-                    case CHANGED -> R.string.model_switch_changed;
-                    case KEY_UNREADABLE -> R.string.model_switch_unreadable;
-                    case INVALID -> R.string.model_switch_invalid;
-                    default -> R.string.model_switch_save_failed;
-                };
-                if (result == CoachSettings.ModelSave.CHANGED) read();
-                render();
-            });
+            main.post(() -> work.complete(result));
         });
     }
 
+    private void onSaveFinished(CoachSettings.ModelSave result) {
+        saveOperation = null;
+        if (isFinishing()) return;
+        if (result == CoachSettings.ModelSave.SAVED) {
+            finish();
+            return;
+        }
+        if (!confirmed) session.select(null);
+        message = switch (result) {
+            case CHANGED -> R.string.model_switch_changed;
+            case KEY_UNREADABLE -> R.string.model_switch_unreadable;
+            case INVALID -> R.string.model_switch_invalid;
+            default -> R.string.model_switch_save_failed;
+        };
+        if (settings == null || result == CoachSettings.ModelSave.CHANGED || !confirmed) read();
+        render();
+    }
+
     private boolean saveEnabled() {
-        return canEdit() && !saving && refresh == null && effortSelected
+        return canEdit() && saveOperation == null && refresh == null && effortSelected
                 && (option.catalogRevision() == null || modelIndex >= 0);
     }
 
     private void render() {
+        boolean saving = saveOperation != null;
         View previousFocus = page.findFocus();
         int focusId = previousFocus == null ? View.NO_ID : previousFocus.getId();
         Object focusTag = previousFocus == null ? null : previousFocus.getTag();
@@ -366,9 +417,11 @@ public final class CoachModelSettingsActivity extends Activity {
         }
         Button reload = button(R.id.model_switch_refresh, getString(R.string.model_switch_refresh), this::refreshModels);
         reload.setEnabled(canEdit() && refresh == null && !saving);
-        TextView status = text(R.id.model_switch_status, message == 0 ? "" : getString(message), R.style.FitBody, false);
+        int statusMessage = saving ? R.string.model_switch_saving : message;
+        TextView status = text(R.id.model_switch_status, statusMessage == 0 ? "" : getString(statusMessage),
+                R.style.FitBody, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (message != 0) status.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        if (statusMessage != 0) status.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
         Button save = button(R.id.model_switch_save, getString(R.string.model_switch_save), this::save);
         save.setEnabled(saveEnabled());
         button(R.id.model_switch_connection, getString(R.string.model_switch_connection),
@@ -379,8 +432,9 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void renderSelection() {
+        boolean saving = saveOperation != null;
         List<CoachSettings.ModelOption> keys = options(vendor);
-        if (keys.size() > 1) {
+        if (keys.size() > 1 || (option == null && !keys.isEmpty())) {
             text(View.NO_ID, getString(R.string.model_switch_keys), R.style.FitHeading, true);
             for (CoachSettings.ModelOption choice : keys) {
                 radio(getString(R.string.model_switch_key, choice.number(), choice.model()),
@@ -389,7 +443,8 @@ public final class CoachModelSettingsActivity extends Activity {
         }
         if (option == null) return;
         if (!option.active()) {
-            text(View.NO_ID, getString(R.string.model_switch_confirmation_body, provider(vendor), option.number()),
+            text(R.id.model_switch_confirmation_body,
+                    getString(R.string.model_switch_confirmation_body, provider(vendor), option.number()),
                     R.style.FitBody, false);
             CheckBox check = new CheckBox(this);
             check.setId(R.id.model_switch_confirm);

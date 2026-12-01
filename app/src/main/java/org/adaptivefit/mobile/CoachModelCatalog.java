@@ -173,9 +173,9 @@ final class CoachModelCatalog {
     }
 
     private static boolean containsKeyMaterial(String value, String normalizedKey, List<String> numericTokens) {
-        for (String token : numericTokens) if (value.contains(token)) return true;
-        if (normalizedKey.isEmpty()) return false;
         String text = normalize(value);
+        for (String token : numericTokens) if (text.contains(token)) return true;
+        if (normalizedKey.isEmpty()) return false;
         if (text.contains(normalizedKey)) return true;
         for (int start = 0; start + KEY_FRAGMENT_LENGTH <= normalizedKey.length(); start++) {
             if (text.contains(normalizedKey.substring(start, start + KEY_FRAGMENT_LENGTH))) return true;

@@ -61,6 +61,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -71,12 +72,17 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private static final CoachModels.Vendor CLAUDE = CoachModels.Vendor.ANTHROPIC;
     private static final String OPENAI_KEY = "fixture-only-model-switch-openai";
     private static final String CLAUDE_FRAGMENT = "fixturefiftysecret";
-    private static final String CLAUDE_KEY = "synthetic-" + CLAUDE_FRAGMENT + "-suffix";
+    private static final String NUMERIC_TOKEN = Integer.toString(783_629);
+    private static final String CLAUDE_KEY = "synthetic-" + CLAUDE_FRAGMENT + "-" + NUMERIC_TOKEN + "-suffix";
     private static final String SECOND_CLAUDE_KEY = "fixture-only-model-switch-claude-alternate";
     private static final String OPENAI_MODEL = "gpt-6.2-sol-2026-10-01";
     private static final String CLAUDE_MODEL = "claude-sonnet-9";
     private static final String CATALOG_MODEL = "claude-anniversary-9";
     private static final String ECHO = "claude-sonnet-" + CLAUDE_FRAGMENT;
+    private static final String SPLIT_TOKEN = NUMERIC_TOKEN.substring(0, 2) + "." + NUMERIC_TOKEN.substring(2, 4)
+            + "-" + NUMERIC_TOKEN.substring(4);
+    private static final String NUMERIC_ECHO = "claude-sonnet-" + SPLIT_TOKEN;
+    private static final String CLAUDE_SNAPSHOT = "claude-sonnet-9-2026-10-01";
     private static final String PLACEHOLDER = "저장된 모델";
     private static final String EXERCISE = "벤치 프레스";
     private static final List<String> LEVELS = List.of("low", "medium", "high");
@@ -175,15 +181,19 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         tapTag(editor, "model_effort_high");
         check(ui(() -> ((RadioButton) tag(editor, "model_effort_high")).isChecked()), "high not selected");
 
-        stage = "A7 first commit failure keeps this draft, then retries";
+        stage = "A7 commit failure after recreation keeps the draft, then retries";
         String before = prefs().getString("active", null);
         Map<String, ?> revoked = new HashMap<>(revocations().getAll());
         Path preferenceFile = app.getDataDir().toPath().resolve("shared_prefs/coach_connection.xml");
         byte[] previousDisk = Files.readAllBytes(preferenceFile);
         File directory = new File(app.getDataDir(), "shared_prefs");
         AtomicInteger attempted = new AtomicInteger();
+        AtomicInteger injected = new AtomicInteger();
+        FakeHttp.Hold commit = new FakeHttp.Hold(new CountDownLatch(1), new CountDownLatch(1));
         CoachSettings.modelCommit = forward -> {
             if (attempted.incrementAndGet() != 1) return forward.commit();
+            commit.await();
+            injected.incrementAndGet();
             check(directory.setWritable(false, false), "preferences failure fixture");
             try {
                 return forward.commit();
@@ -192,18 +202,21 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             }
         };
         try {
-            tap(editor, R.id.model_switch_save);
-            text(editor, R.id.model_switch_status, app.getString(R.string.model_switch_save_failed));
-            check(ui(editor::hasWindowFocus), "failed save closed the editor");
-            check(ui(() -> ((RadioButton) tag(editor, "model_effort_high")).isChecked()), "failed save lost the draft");
+            CoachModelSettingsActivity restored = recreateDuringSave(editor, commit);
+            text(restored, R.id.model_switch_status, app.getString(R.string.model_switch_save_failed));
+            await(() -> enabled(restored, R.id.model_switch_save), "restored draft can be retried");
+            check(ui(restored::hasWindowFocus), "failed save closed the recreated editor");
+            check(ui(() -> ((RadioButton) tag(restored, "model_effort_high")).isChecked()), "failed save lost the draft");
             check(Objects.equals(before, prefs().getString("active", null)), "failed save changed the active slot");
-            check("low".equals(CoachSettings.cardConnection(app).effort()) && attempted.get() == 1,
-                    "failed save published the draft or committed again");
+            check("low".equals(CoachSettings.cardConnection(app).effort()) && attempted.get() == 1
+                    && injected.get() == 1, "failed save published the draft or did not run exactly once");
+            tap(restored, R.id.model_switch_save);
+            awaitUi(host::hasWindowFocus, "retry returns to Settings");
+            check(attempted.get() == 2, "retry did not perform exactly one more commit");
         } finally {
+            commit.release().countDown();
             CoachSettings.modelCommit = null;
         }
-        tap(editor, R.id.model_switch_save);
-        awaitUi(host::hasWindowFocus, "retry returns to Settings");
         JSONObject saved = active();
         sameSeal(v1, saved);
         check(!saved.has("number") && saved.getString("model").equals(OPENAI_MODEL)
@@ -300,27 +313,54 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check(restart.isEmpty() || "prepare".equals(restart), "unknown catalog restart phase");
         stage = "explicit OpenAI lookup, one GET, model must be selected";
         save(OPENAI, OPENAI_MODEL, "low", OPENAI_KEY);
-        SettingsActivity host = launch(SettingsActivity.class);
-        CoachModelSettingsActivity editor = editor(host);
+        DashboardActivity home = launch(DashboardActivity.class);
+        awaitUi(() -> homeCardMatches(home, OPENAI_MODEL, "low", LEVELS, 1), "original home coach card");
+        MyPageActivity my = open(home, R.id.tab_my, MyPageActivity.class);
+        SettingsActivity quickHost = open(my, R.id.my_settings, SettingsActivity.class);
+        CoachModelSettingsActivity editor = editor(quickHost);
         check(http.opened.isEmpty(), "entry fetched a list");
         http.script(exchange -> {
             countGet(exchange, CoachHttp.OPENAI);
-            return FakeHttp.Answer.ok("{\"data\":[{\"id\":\"gpt-6.2-sol\"}]}");
+            return FakeHttp.Answer.ok("{\"data\":[{\"id\":\"gpt-6.2-sol\"},{\"id\":\"gpt-4.1\"},"
+                    + "{\"id\":\"gpt-4.1-2025-04-14\"}]}");
         });
         clickRefresh(editor);
         check(admitted.get() == 1 && http.opened.size() == 1 && !enabled(editor, R.id.model_switch_save),
                 "OpenAI refresh count or missing model");
+        check(option(OPENAI).choices().stream().map(CoachSettings.ModelChoice::title).collect(Collectors.toList())
+                        .equals(List.of("gpt-6.2-sol", "gpt-4.1", "gpt-4.1-2025-04-14")),
+                "OpenAI catalog lost ordinary version or date IDs");
         pickModel(editor, "gpt-6.2-sol");
         text(editor, R.id.model_switch_model, "gpt-6.2-sol");
         check(!enabled(editor, R.id.model_switch_save), "old effort was silently copied to another model");
         tapTag(editor, "model_effort_high");
-        tap(editor, R.id.model_switch_save);
-        awaitUi(host::hasWindowFocus, "catalog choice saved");
-        text(host, R.id.settings_model, "gpt-6.2-sol");
+        stage = "AC1 successful commit after recreation, Settings and Home return";
+        FakeHttp.Hold commit = new FakeHttp.Hold(new CountDownLatch(1), new CountDownLatch(1));
+        AtomicInteger attempted = new AtomicInteger();
+        CoachSettings.modelCommit = forward -> {
+            if (attempted.incrementAndGet() == 1) commit.await();
+            return forward.commit();
+        };
+        try {
+            CoachModelSettingsActivity restored = recreateDuringSave(editor, commit);
+            awaitUi(() -> restored.isDestroyed() && quickHost.hasWindowFocus(), "recreated editor returns to Settings");
+            check(attempted.get() == 1, "recreation duplicated the successful commit");
+        } finally {
+            commit.release().countDown();
+            CoachSettings.modelCommit = null;
+        }
+        text(quickHost, R.id.settings_model, "gpt-6.2-sol");
+        back(my);
+        back(home);
+        awaitUi(() -> homeCardMatches(home, "gpt-6.2-sol", "high", List.of("low", "medium", "high", "xhigh", "max"), 3),
+                "home card shows saved model, effort and filled meter together");
         check(admitted.get() == 1, "saving sent another request");
 
         stage = "Claude two pages, mixed authentication echo, and disk attribution";
         save(CLAUDE, CATALOG_MODEL, null, CLAUDE_KEY);
+        tap(home, R.id.tab_my);
+        awaitUi(my::hasWindowFocus, "My tab after home verification");
+        SettingsActivity host = open(my, R.id.my_settings, SettingsActivity.class);
         CoachModelSettingsActivity claude = editor(host);
         text(claude, R.id.model_switch_model, PLACEHOLDER);
         AtomicInteger page = new AtomicInteger();
@@ -331,11 +371,14 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 return list(true, "fixture-page-two", CLAUDE_MODEL);
             }
             check(exchange.getURL().getQuery().contains("after_id=fixture-page-two"), "second page missed its cursor");
-            return list(false, null, CATALOG_MODEL, ECHO);
+            return list(false, null, CATALOG_MODEL, CLAUDE_SNAPSHOT, ECHO, NUMERIC_ECHO);
         });
         clickRefresh(claude);
         text(claude, R.id.model_switch_model, CATALOG_MODEL);
         assertCleanCatalog();
+        check(option(CLAUDE).choices().stream().map(CoachSettings.ModelChoice::title).collect(Collectors.toList())
+                        .equals(List.of(CLAUDE_MODEL, CATALOG_MODEL, CLAUDE_SNAPSHOT)),
+                "editor choices lost a valid ID or kept key material");
         cleanTree(ui(() -> claude.getWindow().getDecorView()));
         inspectCatalogDialog(claude);
         check(page.get() == 2 && admitted.get() == 3 && http.opened.size() == 3, "Claude lookup count");
@@ -416,6 +459,21 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             clickRefresh(replacement);
             text(replacement, R.id.model_switch_model, CATALOG_MODEL);
         }
+    }
+
+    private boolean homeCardMatches(DashboardActivity home, String model, String effort, List<String> levels, int filled) {
+        if (!(tag(home, "coach_card_model") instanceof TextView modelView) || !model.contentEquals(modelView.getText())
+                || !(tag(home, "coach_card_effort") instanceof TextView effortView)
+                || !app.getString(R.string.coach_card_effort, effort).contentEquals(effortView.getText())
+                || !(tag(home, "coach_card_meter") instanceof ViewGroup meter)
+                || meter.getChildCount() != levels.size()) return false;
+        for (int i = 0; i < levels.size(); i++) {
+            View segment = meter.getChildAt(i);
+            if (!("coach_card_level_" + levels.get(i)).equals(segment.getTag()) || segment.isSelected() != (i < filled)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void catalogFailures(CoachModelSettingsActivity editor) throws Exception {
@@ -531,27 +589,31 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void inspectCatalogDialog(Activity activity) throws Exception {
         openModelDialog(activity);
-        await(() -> platform("read catalog picker nodes", () -> {
+        List<String> labels = awaitValue(() -> platform("read catalog picker nodes", () -> {
             AccessibilityNodeInfo root = activeWindow();
-            return root != null && inspectCatalogNodes(root);
-        }), "provider model in the real catalog list");
+            if (root == null) return null;
+            List<String> found = new ArrayList<>();
+            collectCatalogLabels(root, found);
+            return found.containsAll(List.of(CLAUDE_MODEL, CATALOG_MODEL, CLAUDE_SNAPSHOT)) ? found : null;
+        }), "valid models in the real catalog list");
+        labels.forEach(ModelSwitchFlowTest::clean);
         back(activity);
     }
 
-    private boolean inspectCatalogNodes(AccessibilityNodeInfo root) {
-        clean(root.getText());
-        clean(root.getContentDescription());
-        boolean found = root.getText() != null && CATALOG_MODEL.contentEquals(root.getText());
+    private void collectCatalogLabels(AccessibilityNodeInfo root, List<String> labels) {
+        if (root.getText() != null) labels.add(root.getText().toString());
+        if (root.getContentDescription() != null) labels.add(root.getContentDescription().toString());
         for (int i = 0; i < root.getChildCount(); i++) {
             AccessibilityNodeInfo child = root.getChild(i);
-            if (child != null) found |= inspectCatalogNodes(child);
+            if (child != null) collectCatalogLabels(child, labels);
         }
-        return found;
     }
 
     private void assertCleanCatalog() throws Exception {
         String catalog = catalogText();
-        check(catalog.contains(CATALOG_MODEL) && !catalog.contains(ECHO), "catalog filter dropped valid ID or kept echo");
+        check(catalog.contains(CATALOG_MODEL) && catalog.contains(CLAUDE_SNAPSHOT)
+                        && !catalog.contains(ECHO) && !catalog.contains(NUMERIC_ECHO),
+                "catalog filter dropped a valid ID or kept key material");
         // The private catalog includes seal fingerprints for ownership checks.
         check(catalog.equals(redactKeyMaterial(catalog)), "key material reached the private catalog");
     }
@@ -910,20 +972,28 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check(treeContains(editor, "다시 동의하지 않아도"), "editor consent notice");
         verifyAction(tag(editor, "model_vendor_OPENAI"), "OpenAI", "RadioButton", true, true);
         verifyAction(tag(editor, "model_vendor_ANTHROPIC"), "Anthropic Claude", "RadioButton", true, false);
+        stage = "multiple stored keys: recreate before choosing a number or confirming";
+        decrypts.set(0);
         tapTag(editor, "model_vendor_ANTHROPIC");
-        check(!enabled(editor, R.id.model_switch_save), "multiple archived keys silently selected");
+        assertWaitingForKeyNumber(editor);
+        editor = recreate(editor);
+        awaitTag(editor, "model_key_2");
+        assertWaitingForKeyNumber(editor);
         View next = awaitTag(editor, "model_key_2");
         capture(editor, next, "selection");
-        decrypts.set(0);
         tap(next);
         text(editor, R.id.model_switch_model, PLACEHOLDER);
-        check(decrypts.get() == 0 && !treeContains(editor, "12345"), "number selection exposed key material");
+        check(decrypts.get() == 0 && !treeContains(editor, "12345")
+                        && !enabled(editor, R.id.model_switch_save) && !enabled(editor, R.id.model_switch_refresh),
+                "number selection exposed key material or allowed unconfirmed work");
+        stage = "stored key consent disclosure and unconfirmed restoration";
         View confirmation = editor.findViewById(R.id.model_switch_confirm);
         verifyAction(confirmation, "이 키의 전송 동의를 확인했어요", "CheckBox", true, false);
+        assertStoredKeyConsent(editor);
         capture(editor, confirmation, "confirmation");
         editor = recreate(editor);
         text(editor, R.id.model_switch_model, PLACEHOLDER);
-        check(!enabled(editor, R.id.model_switch_refresh) && decrypts.get() == 0
+        check(!enabled(editor, R.id.model_switch_refresh) && !enabled(editor, R.id.model_switch_save) && decrypts.get() == 0
                 && !treeContains(editor, "12345"), "unconfirmed recreation used key material");
         tapTag(editor, "model_key_1");
         text(editor, R.id.model_switch_model, "claude-sonnet-9-preview-latest-instruct-turbo-2026-10-01");
@@ -947,6 +1017,42 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         stage = "check diagnostic log after display fixtures";
         check(admitted.get() == 2, "display cases caused HTTP");
         verifyDiagnosticLog();
+    }
+
+    private void assertWaitingForKeyNumber(CoachModelSettingsActivity editor) throws Exception {
+        boolean waiting = ui(() -> ((RadioButton) tag(editor, "model_vendor_ANTHROPIC")).isChecked()
+                && !((RadioButton) tag(editor, "model_vendor_OPENAI")).isChecked()
+                && tag(editor, "model_key_1") instanceof RadioButton first && !first.isChecked()
+                && tag(editor, "model_key_2") instanceof RadioButton second && !second.isChecked()
+                && editor.findViewById(R.id.model_switch_confirm) == null);
+        check(waiting && !enabled(editor, R.id.model_switch_save) && !enabled(editor, R.id.model_switch_refresh),
+                "provider-only draft selected a key or enabled an action");
+        check(decrypts.get() == 0 && http.opened.isEmpty(), "provider-only draft read key material or used HTTP");
+    }
+
+    private void assertStoredKeyConsent(CoachModelSettingsActivity editor) throws Exception {
+        String disclosure = ui(() -> {
+            View view = editor.findViewById(R.id.model_switch_confirmation_body);
+            if (view == null) return "";
+            AccessibilityNodeInfo node = view.createAccessibilityNodeInfo();
+            return Objects.toString(node.getText(), "");
+        });
+        check(disclosure.contains("Anthropic Claude 키 #2"), "consent disclosure omitted the selected stored key number");
+        check(disclosure.contains("질문 원문, 코칭 목표, 종목, 날짜와 시간대, 어제·오늘 목표")
+                        && disclosure.contains("일별 실제 합계와 최근 실제 기록 최대 10건")
+                        && disclosure.contains("시각·무게·반복 또는 분·기록 식별자")
+                        && disclosure.contains("요청마다 새로 만든 요청 식별자"),
+                "consent disclosure omitted request data");
+        check(disclosure.contains("웨이트·유산소 입력 화면을 열거나 다시 돌아오면")
+                        && disclosure.contains("코칭 목표와 해당 운동 기록이 있으며 오늘 목표가 저장되지 않은 경우")
+                        && disclosure.contains("운동별로 현지 날짜마다 한 번 자동 코칭")
+                        && disclosure.contains("실패해도 그날 자동 요청은 다시 보내지 않습니다"),
+                "consent disclosure omitted automatic call conditions");
+        check(disclosure.contains("코칭 화면에서 보내는 질문은 매번 별도로 호출")
+                        && disclosure.contains("각각 요금이 청구될 수 있습니다")
+                        && disclosure.contains("요금은 이 키의 공급자 계정에 청구됩니다"),
+                "consent disclosure omitted manual calls or billing");
+        clean(disclosure);
     }
 
     private void displayMatrix() throws Exception {
@@ -1344,7 +1450,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private static String redactKeyMaterial(String text) {
         return text.replace(OPENAI_KEY, "[redacted]").replace(CLAUDE_KEY, "[redacted]")
                 .replace(SECOND_CLAUDE_KEY, "[redacted]").replace(CLAUDE_FRAGMENT, "[redacted]")
-                .replace(CLAUDE_FRAGMENT.substring(0, 10), "[redacted]");
+                .replace(CLAUDE_FRAGMENT.substring(0, 10), "[redacted]")
+                .replace(NUMERIC_TOKEN, "[redacted]").replace(SPLIT_TOKEN, "[redacted]");
     }
 
     private Map<String, byte[]> storedFiles() throws IOException {
@@ -1445,6 +1552,19 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private CoachModelSettingsActivity recreate(CoachModelSettingsActivity original) throws Exception {
         return navigate(CoachModelSettingsActivity.class, () -> onMain(original::recreate, "recreate model editor"),
                 "after recreation");
+    }
+
+    private CoachModelSettingsActivity recreateDuringSave(CoachModelSettingsActivity original, FakeHttp.Hold commit)
+            throws Exception {
+        tap(original, R.id.model_switch_save);
+        awaitLatch(commit.entered(), "model commit reached the storage hook");
+        CoachModelSettingsActivity restored = recreate(original);
+        text(restored, R.id.model_switch_status, app.getString(R.string.model_switch_saving));
+        check(ui(original::isDestroyed) && !enabled(restored, R.id.model_switch_save)
+                        && !enabled(restored, R.id.model_switch_refresh),
+                "recreated editor did not retain the pending commit");
+        commit.release().countDown();
+        return restored;
     }
 
     private <T extends Activity> T navigate(Class<T> type, Action action, String from) throws Exception {
