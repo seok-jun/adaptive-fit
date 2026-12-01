@@ -69,6 +69,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -89,6 +90,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private static final String[] PRIVATE_VALUES = {"82.63", "24.7", "33.9", "174.8", "74.81"};
     private static final String ROLLOVER_WEIGHT = "84.68", ROLLOVER_LEGACY_WEIGHT = "89.63";
     private static final long WAIT = 10_000;
+    private static final long CLOCK_TOLERANCE_MILLIS = 2_000;
     private static final int FRAME_RGB_TOLERANCE = 4;
     private static final int FRAME_EDGE_CONTRAST = 48;
     private static final double FRAME_MIN_MATCH = .98;
@@ -1150,6 +1152,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void foregroundRollover() throws Exception {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                "foreground rollover requires API 34 shell error output");
         LocalDate next = today.plusDays(1);
         try (CoachingStore store = new CoachingStore(app)) {
             store.saveWeight(next, decimal(ROLLOVER_WEIGHT));
@@ -1166,12 +1170,16 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
 
         long originalElapsed = SystemClock.elapsedRealtime();
         long originalTime = System.currentTimeMillis();
-        boolean automatic = Settings.Global.getInt(app.getContentResolver(), Settings.Global.AUTO_TIME, 0) != 0;
-        if (automatic) timeCommand("set_auto_detection_enabled false");
-        try {
+        boolean automatic = isAutomaticTimeEnabled();
+        // Resources close in reverse order and preserve the phase failure if either restore fails.
+        try (AutoCloseable restoreAutomaticTime = () -> {
+                 if (automatic) setAutomaticTime(true);
+             };
+             AutoCloseable restoreClock = () -> setClock(originalElapsed, originalTime, today)) {
+            if (automatic) setAutomaticTime(false);
             signal("FOREGROUND_ROLLOVER " + today + " -> " + next);
             setClock(SystemClock.elapsedRealtime(), next.atTime(12, 0).atZone(ZoneId.systemDefault())
-                    .toInstant().toEpochMilli());
+                    .toInstant().toEpochMilli(), next);
             await(() -> LocalDate.now().equals(next) && resumed == original && original.hasWindowFocus()
                     && row(next) != null && row(next).findViewById(R.id.profile_row_delete) == null
                     && original.findViewById(R.id.profile_fat).isShown()
@@ -1184,26 +1192,45 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             save(1, "26.4");
             check(CoachingStore.readProfile(app).value(Field.FAT, next).number().compareTo(decimal("26.4")) == 0
                     && raw(0).equals("83.46") && raw(3).equals("169.9"), "arrived date accepts composition without saving other drafts");
-        } finally {
-            try {
-                setClock(originalElapsed, originalTime);
-            } finally {
-                if (automatic) timeCommand("set_auto_detection_enabled true");
-            }
         }
         await(() -> LocalDate.now().equals(today), "original date restored");
     }
 
-    private void setClock(long elapsed, long millis) throws Exception {
+    private void setClock(long elapsed, long millis, LocalDate date) throws Exception {
         timeCommand("set_time_state_for_tests --elapsed_realtime " + elapsed
                 + " --unix_epoch_time " + millis + " --user_should_confirm_time false");
+        await(() -> {
+            long expected = millis + (SystemClock.elapsedRealtime() - elapsed);
+            return Math.abs(System.currentTimeMillis() - expected) <= CLOCK_TOLERANCE_MILLIS
+                    && LocalDate.now().equals(date);
+        }, "time_detector clock reaches " + date + " near epoch millis " + millis);
     }
 
+    private boolean isAutomaticTimeEnabled() {
+        return Settings.Global.getInt(app.getContentResolver(), Settings.Global.AUTO_TIME, 0) != 0;
+    }
+
+    private void setAutomaticTime(boolean enabled) throws Exception {
+        timeCommand("set_auto_detection_enabled " + enabled);
+        await(() -> isAutomaticTimeEnabled() == enabled, "time_detector automatic time becomes " + enabled);
+    }
+
+    @TargetApi(34) // foregroundRollover checks the API level before issuing time commands.
     private void timeCommand(String command) throws Exception {
-        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(
-                getUiAutomation().executeShellCommand("cmd time_detector " + command + " 2>&1 && echo ok"))) {
+        ParcelFileDescriptor[] streams = getUiAutomation().executeShellCommandRwe("cmd time_detector " + command);
+        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(streams[0]);
+             var error = new ParcelFileDescriptor.AutoCloseInputStream(streams[2])) {
+            streams[1].close();
+            // Drain both pipes concurrently so the command can complete even when stderr is full.
+            FutureTask<byte[]> stderr = new FutureTask<>(error::readAllBytes);
+            new Thread(stderr, "time-detector-stderr").start();
             String response = new String(output.readAllBytes(), StandardCharsets.UTF_8).trim();
-            check(response.endsWith("ok"), "time_detector " + command + " returned " + response);
+            String errors = new String(stderr.get(), StandardCharsets.UTF_8).trim();
+            String normalized = response.toLowerCase(Locale.ROOT);
+            boolean reportsError = normalized.matches(
+                    "(?s).*\\b(error|\\w*exception|failed|failure|unknown|invalid|denied|usage)\\b.*");
+            check(errors.isEmpty() && !reportsError,
+                    "time_detector " + command + " stdout=" + response + " stderr=" + errors);
         }
     }
 
