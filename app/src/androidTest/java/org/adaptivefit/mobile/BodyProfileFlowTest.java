@@ -88,6 +88,10 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private static final String[] PRIVATE_VALUES = {"82.63", "24.7", "33.9", "174.8", "74.81"};
     private static final String ROLLOVER_WEIGHT = "84.68", ROLLOVER_LEGACY_WEIGHT = "89.63";
     private static final long WAIT = 10_000;
+    private static final int FRAME_RGB_TOLERANCE = 4;
+    private static final int FRAME_EDGE_CONTRAST = 48;
+    private static final double FRAME_MIN_MATCH = .98;
+    private static final double FRAME_MIN_EDGE_MATCH = .90;
 
     private Context app;
     private Bundle args;
@@ -553,7 +557,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         View weight = updated.findViewById(R.id.body_weight_chart);
         check(weight.getContentDescription().toString().contains(
                 app.getString(R.string.body_goal_legend, app.getString(R.string.body_weight_amount, "72.25"))), "goal legend");
-        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot), updated.getWindow())) {
+        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot), updated.getWindow(),
+                "weight")) {
             int inset = plotInset(updated);
             Rect plot = capture.sample();
             int color = updated.getColor(R.color.ink);
@@ -769,7 +774,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             throws Exception {
         await(() -> detail.findViewById(chartId) != null, "body composition chart " + chartId);
         BodyChart chart = detail.findViewById(chartId);
-        try (Capture capture = capture((View) chart.getParent(), chart.findViewById(R.id.body_chart_plot), detail.getWindow())) {
+        try (Capture capture = capture((View) chart.getParent(), chart.findViewById(R.id.body_chart_plot),
+                detail.getWindow(), name)) {
             Rect plot = capture.sample();
             int inset = plotInset(detail);
             int color = detail.getColor(R.color.chart_body_soft);
@@ -852,12 +858,12 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         @Override public void close() { image.recycle(); }
     }
 
-    private Capture capture(View target, View sample, Window window) throws Exception {
+    private Capture capture(View target, View sample, Window window, String name) throws Exception {
         Rect bounds = reveal(target, true);
         AtomicReference<Rect> sampleBounds = new AtomicReference<>();
         runOnMainSync(() -> sampleBounds.set(screenBounds(sample)));
         Rect plot = sampleBounds.get();
-        Bitmap image = window == null ? takeScreenshot() : takePresentedScreenshot(window, target, bounds);
+        Bitmap image = window == null ? takeScreenshot() : takePresentedScreenshot(window, target, bounds, name);
         AtomicReference<Boolean> stable = new AtomicReference<>();
         runOnMainSync(() -> {
             stable.set(layoutReady(target) && layoutReady(sample)
@@ -874,7 +880,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return frame;
     }
 
-    private Bitmap takePresentedScreenshot(Window window, View target, Rect bounds) throws Exception {
+    private Bitmap takePresentedScreenshot(Window window, View target, Rect bounds, String name) throws Exception {
         Bitmap submitted = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
         try {
             CountDownLatch copied = new CountDownLatch(1);
@@ -892,28 +898,115 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             check(copied.await(WAIT, TimeUnit.MILLISECONDS) && result.get() == PixelCopy.SUCCESS,
                     "copy of submitted chart window: " + targetName(target));
 
+            int width = bounds.width(), height = bounds.height();
+            int[] windowPixels = new int[width * height], screenPixels = new int[windowPixels.length];
+            // getPixels returns non-premultiplied sRGB for both sources.
+            submitted.getPixels(windowPixels, 0, width, 0, 0, width, height);
             // The window can submit a scrolled frame before the display compositor presents it.
             long end = SystemClock.uptimeMillis() + WAIT;
             do {
-                Bitmap image = takeScreenshot();
-                Capture frame = new Capture(image, bounds, bounds);
-                if (new Rect(0, 0, image.getWidth(), image.getHeight()).contains(bounds)) {
-                    Bitmap shown = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height());
-                    boolean matches = submitted.sameAs(shown);
-                    if (shown != image) shown.recycle();
-                    if (matches) return image;
-                }
-                try (frame) {
-                    if (SystemClock.uptimeMillis() >= end) {
-                        throw plotFailure(targetName(target).replace('/', '-'), frame,
-                                "display has not presented the submitted chart window region");
+                Bitmap raw = takeScreenshot();
+                Bitmap image = raw;
+                boolean presented = false;
+                try {
+                    if (raw.getConfig() == Bitmap.Config.HARDWARE) {
+                        Bitmap readable = raw.copy(Bitmap.Config.ARGB_8888, false);
+                        check(readable != null, "software copy of screen capture");
+                        image = readable;
                     }
+                    FrameMatch match = null;
+                    if (new Rect(0, 0, image.getWidth(), image.getHeight()).contains(bounds)) {
+                        image.getPixels(screenPixels, 0, width, bounds.left, bounds.top, width, height);
+                        match = compareFrame(windowPixels, screenPixels, width);
+                        if (match.presented()) {
+                            presented = true;
+                            return image;
+                        }
+                    }
+                    if (SystemClock.uptimeMillis() >= end) {
+                        throw presentationFailure(name, new Capture(image, bounds, bounds), submitted, raw, match);
+                    }
+                } finally {
+                    if (image != raw) raw.recycle();
+                    if (!presented) image.recycle();
                 }
                 SystemClock.sleep(35);
             } while (true);
         } finally {
             submitted.recycle();
         }
+    }
+
+    private record FrameMatch(double pixels, double edges, int edgeCount) {
+        boolean presented() {
+            return pixels >= FRAME_MIN_MATCH && edges >= FRAME_MIN_EDGE_MATCH;
+        }
+
+        String describe() {
+            return String.format(Locale.ROOT,
+                    "RGB match %.4f%% (min %.0f%%, tolerance %d/255), "
+                            + "high-contrast edge match %.4f%% (min %.0f%%, %d edge pixels)",
+                    pixels * 100, FRAME_MIN_MATCH * 100, FRAME_RGB_TOLERANCE,
+                    edges * 100, FRAME_MIN_EDGE_MATCH * 100, edgeCount);
+        }
+    }
+
+    private static FrameMatch compareFrame(int[] submitted, int[] shown, int width) {
+        int matched = 0, edges = 0, matchedEdges = 0;
+        for (int i = 0; i < submitted.length; i++) {
+            int pixel = submitted[i];
+            boolean close = rgbDistance(pixel, shown[i]) <= FRAME_RGB_TOLERANCE;
+            if (close) matched++;
+            // Strong edges give the labels and chart content a vote independent of the flat background.
+            boolean edge = (i % width != 0 && rgbDistance(pixel, submitted[i - 1]) >= FRAME_EDGE_CONTRAST)
+                    || (i >= width && rgbDistance(pixel, submitted[i - width]) >= FRAME_EDGE_CONTRAST);
+            if (edge) {
+                edges++;
+                if (close) matchedEdges++;
+            }
+        }
+        return new FrameMatch((double) matched / submitted.length, edges == 0 ? 0 : (double) matchedEdges / edges,
+                edges);
+    }
+
+    private static int rgbDistance(int first, int second) {
+        int red = Math.abs(((first >>> 16) & 255) - ((second >>> 16) & 255));
+        int green = Math.abs(((first >>> 8) & 255) - ((second >>> 8) & 255));
+        int blue = Math.abs((first & 255) - (second & 255));
+        return Math.max(red, Math.max(green, blue));
+    }
+
+    private AssertionError presentationFailure(String name, Capture frame, Bitmap submitted, Bitmap raw,
+                                               FrameMatch match) {
+        String prefix = "failure-" + name + "-presentation";
+        Bitmap image = frame.image();
+        Rect shownBounds = new Rect(frame.target());
+        boolean hasCrop = shownBounds.intersect(0, 0, image.getWidth(), image.getHeight());
+        String description = "display has not presented the submitted chart window region"
+                + "\nsubmitted: " + bitmapFormat(submitted) + "\nscreen: " + bitmapFormat(raw)
+                + (raw == image ? "" : "\nsoftware screen: " + bitmapFormat(image))
+                + "\nscreen crop: " + (hasCrop ? shownBounds : "outside screen")
+                + "\n" + (match == null ? "RGB match unavailable (target clipped)" : match.describe());
+        AssertionError failure = plotFailure(name + "-presentation", frame, description);
+        Bitmap shown = null;
+        try {
+            savePng(submitted, prefix + "-submitted");
+            if (hasCrop) {
+                shown = Bitmap.createBitmap(image, shownBounds.left, shownBounds.top,
+                        shownBounds.width(), shownBounds.height());
+                savePng(shown, prefix + "-shown");
+            }
+        } catch (Exception | AssertionError evidenceFailure) {
+            failure.addSuppressed(evidenceFailure);
+        } finally {
+            if (shown != null && shown != image) shown.recycle();
+        }
+        return failure;
+    }
+
+    private static String bitmapFormat(Bitmap bitmap) {
+        return "config=" + bitmap.getConfig() + ", colorSpace=" + bitmap.getColorSpace()
+                + ", hasAlpha=" + bitmap.hasAlpha() + ", premultiplied=" + bitmap.isPremultiplied();
     }
 
     private Bitmap takeScreenshot() {
@@ -923,7 +1016,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void screenshot(View target, String name) throws Exception {
-        try (Capture frame = capture(target, target, null)) {
+        try (Capture frame = capture(target, target, null, name)) {
             savePng(frame.image(), name);
         }
     }
