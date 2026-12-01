@@ -473,31 +473,15 @@ public final class AbilityFlowTest extends Instrumentation {
         if (path.exists()) check(SQLiteDatabase.deleteDatabase(path), "replace synthetic workout fixture");
         long timestamp = today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
         try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(path, null)) {
-            db.execSQL("CREATE TABLE exercise(name TEXT PRIMARY KEY, weight TEXT NOT NULL, goal INTEGER NOT NULL)");
-            db.execSQL("CREATE TABLE actual(id INTEGER PRIMARY KEY, exercise TEXT NOT NULL, weight TEXT NOT NULL,"
-                    + " reps INTEGER NOT NULL, partial INTEGER NOT NULL, recorded_at INTEGER NOT NULL)");
+            LegacyWorkoutFixture.create(db, version);
             if (version >= 2) {
-                db.execSQL("CREATE TABLE workout_session(id INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
-                        + " request_key TEXT NOT NULL UNIQUE, ended_at INTEGER, cardio_minutes INTEGER)");
-                db.execSQL("ALTER TABLE actual ADD COLUMN session_id INTEGER REFERENCES workout_session(id)");
                 db.execSQL("INSERT INTO workout_session VALUES(1,'cardio','ability-flow-cardio',?,18)",
                         new Object[]{timestamp});
             }
-            if (version >= 3) {
-                db.execSQL("CREATE TABLE daily_goal(day TEXT NOT NULL, kind TEXT NOT NULL, exercise TEXT NOT NULL,"
-                        + " weight TEXT, reps INTEGER NOT NULL, sets INTEGER NOT NULL, minutes INTEGER NOT NULL,"
-                        + " PRIMARY KEY(day,kind,exercise))");
-            }
-            if (version >= 4) {
-                db.execSQL("ALTER TABLE daily_goal ADD COLUMN feedback TEXT");
-                db.execSQL("ALTER TABLE daily_goal ADD COLUMN citations TEXT");
-            }
-            if (version == 5) db.execSQL("ALTER TABLE daily_goal ADD COLUMN revision INTEGER NOT NULL DEFAULT 0");
             db.execSQL("INSERT INTO exercise VALUES(?, '60', 10)", new Object[]{exercise});
             db.execSQL("INSERT INTO exercise VALUES(?, '40', 8)", new Object[]{CONFIGURED});
             db.execSQL("INSERT INTO actual(id,exercise,weight,reps,partial,recorded_at)"
                     + " VALUES(1,?,'60',10,2,?)", new Object[]{exercise, timestamp});
-            db.setVersion(version);
         }
     }
 

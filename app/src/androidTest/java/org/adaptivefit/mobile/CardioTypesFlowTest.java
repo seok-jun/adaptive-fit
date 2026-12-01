@@ -50,7 +50,8 @@ public final class CardioTypesFlowTest extends Instrumentation {
                     + visual.report());
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
-            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure) + visual.report());
+            visual.captureFailure("cardio-types-flow-failure", failure);
+            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
         } finally {
             closePage();
         }
@@ -68,11 +69,11 @@ public final class CardioTypesFlowTest extends Instrumentation {
             byte[] before = Files.readAllBytes(file.toPath());
             check(store.cardioTypesForScreen().size() == 5, "legacy defaults " + version);
             openCardio("old-receipt");
-            runOnMainSync(() -> check(getTargetContext().getString(R.string.catalog_unspecified_cardio)
-                    .contentEquals(text("feedback_cardio_receipt_type").getText()), "legacy receipt type"));
+            check(visual.ui(() -> getTargetContext().getString(R.string.catalog_unspecified_cardio)
+                    .contentEquals(text("feedback_cardio_receipt_type").getText())), "legacy receipt type");
             openCardio("old-draft");
-            runOnMainSync(() -> check("013".contentEquals(text("feedback_minutes").getText())
-                    && spinner(page).getSelectedItemPosition() == 0, "legacy draft round trip"));
+            check(visual.ui(() -> "013".contentEquals(text("feedback_minutes").getText())
+                    && spinner(page).getSelectedItemPosition() == 0), "legacy draft round trip");
             closePage();
             check(Arrays.equals(before, Files.readAllBytes(file.toPath())), "viewing legacy cardio changed DB");
             store.selectCardioType("old-draft", 1);
@@ -85,17 +86,17 @@ public final class CardioTypesFlowTest extends Instrumentation {
         }
     }
 
-    private void checkManagement(WorkoutStore store) {
+    private void checkManagement(WorkoutStore store) throws Exception {
         open(new Intent(getTargetContext(), ExerciseCatalogActivity.class));
         for (String reserved : new String[]{"웨이트", " 웨 이 트 ", "유산소 전체", " 종류 없 음 ", "유산소"}) {
-            runOnMainSync(() -> {
+            CharSequence error = visual.ui(() -> {
                 EditText field = (EditText) text("catalog_cardio_name");
                 field.setText(reserved);
                 page.getWindow().getDecorView().findViewWithTag("catalog_cardio_save").performClick();
-                check(getTargetContext().getString(R.string.catalog_reserved_cardio)
-                                .contentEquals(field.createAccessibilityNodeInfo().getError()),
-                        "reserved cardio name");
+                return field.createAccessibilityNodeInfo().getError();
             });
+            check(error != null && getTargetContext().getString(R.string.catalog_reserved_cardio)
+                    .contentEquals(error), "reserved cardio name");
         }
         check(store.cardioTypesForScreen().size() == 5, "reserved attempts changed list");
         check(store.registerCardioType("Recovery Ride") == 6, "stable type id");
@@ -111,13 +112,13 @@ public final class CardioTypesFlowTest extends Instrumentation {
         String key = store.newCardio();
         store.editCardio(key, "17");
         openCardio(key);
-        runOnMainSync(() -> page.getWindow().getDecorView().findViewWithTag("feedback_finish_cardio").performClick());
+        clickFinish();
         check(store.cardioReceipt(key) == 0 && store.cardioInput(key).type() == null, "unselected completion accepted");
         if (visual.enabled()) checkPickerWindow(store);
         else select(this, page, 6);
         check(store.cardioInput(key).type() == 6L, "UI saves selected type");
         openCardio(key);
-        runOnMainSync(() -> check(spinner(page).getSelectedItemPosition() == 6, "UI restores selected type"));
+        check(visual.ui(() -> spinner(page).getSelectedItemPosition()) == 6, "UI restores selected type");
         try {
             store.finishCardio(key, "17", 5L);
             throw new AssertionError("unexpected type change was accepted");
@@ -135,12 +136,12 @@ public final class CardioTypesFlowTest extends Instrumentation {
         } finally {
             db.execSQL("DROP TRIGGER reject_cardio_finish");
         }
-        runOnMainSync(() -> page.getWindow().getDecorView().findViewWithTag("feedback_finish_cardio").performClick());
+        clickFinish();
         waitForIdleSync();
         long first = store.cardioReceipt(key);
         check(first > 0 && store.latestReceipt("cardio") == first, "receipt missing");
-        runOnMainSync(() -> check("Recovery Ride".contentEquals(text("feedback_cardio_receipt_type").getText()),
-                "receipt type name"));
+        check(visual.ui(() -> "Recovery Ride".contentEquals(text("feedback_cardio_receipt_type").getText())),
+                "receipt type name");
         String next = store.newCardio();
         check(store.finishCardio(key, "bad input", 5L) == first && store.cardioInput(next).receipt() == 0
                 && store.latestReceipt("cardio") == first, "replay altered new slot or latest receipt");
@@ -242,20 +243,23 @@ public final class CardioTypesFlowTest extends Instrumentation {
     }
 
     static void select(Instrumentation test, Activity page, int item) {
-        test.runOnMainSync(() -> spinner(page).setSelection(item));
+        Spinner picker = spinner(page);
+        check(picker != null, "missing cardio picker");
+        test.runOnMainSync(() -> picker.setSelection(item));
         test.waitForIdleSync();
     }
 
     private static Spinner spinner(Activity page) {
-        Spinner view = page.getWindow().getDecorView().findViewWithTag("feedback_cardio_type");
-        check(view != null, "missing cardio picker");
-        return view;
+        return page.getWindow().getDecorView().findViewWithTag("feedback_cardio_type");
     }
 
     private TextView text(String tag) {
-        TextView view = page.getWindow().getDecorView().findViewWithTag(tag);
-        check(view != null, tag);
-        return view;
+        return page.getWindow().getDecorView().findViewWithTag(tag);
+    }
+
+    private void clickFinish() throws Exception {
+        check(visual.ui(() -> page.getWindow().getDecorView().findViewWithTag("feedback_finish_cardio").performClick()),
+                "finish cardio button");
     }
 
     private void openCardio(String key) {

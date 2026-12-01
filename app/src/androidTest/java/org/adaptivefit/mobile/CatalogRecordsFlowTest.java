@@ -4,13 +4,12 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.database.sqlite.SQLiteDatabase;
-import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,15 +18,16 @@ import android.widget.HorizontalScrollView;
 import android.widget.TextView;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,14 +38,13 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
     private final ZoneId zone = ZoneId.systemDefault();
     private final LocalDate today = LocalDate.now(zone);
     private ExerciseRecordsActivity page;
-    private String theme, font;
+    private CatalogScreenEvidence visual;
     private static final String WEIGHT = "Synthetic Catalog Lift";
     private static final String TYPE = "Recovery Ride";
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
-        theme = args == null ? "" : args.getString("theme", "");
-        font = args == null ? "" : args.getString("font", "");
+        visual = new CatalogScreenEvidence(this, args);
         start();
     }
 
@@ -56,15 +55,20 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         try (WorkoutStore store = new WorkoutStore(context)) {
             File file = context.getDatabasePath("workouts.db");
             check(!file.exists(), "requires a fresh synthetic installation");
-            for (int version = 2; version <= 5; version++) checkLegacy(context, store, file, version);
+            for (int version = 2; version <= 5; version++) {
+                visual.record("Legacy report v" + version);
+                checkLegacy(context, store, file, version);
+            }
             store.setWriteAheadLoggingEnabled(true);
             SQLiteDatabase writer = store.getWritableDatabase();
+            visual.record("Typed category report");
             checkTyped(context, store, writer);
             String snapshot = checkSnapshot(context, writer);
             result.putString("stream", "PASS legacy reports, scoped cardio, category nodes, evidence and WAL snapshot"
-                    + " API " + Build.VERSION.SDK_INT + "\n" + snapshot);
+                    + " API " + Build.VERSION.SDK_INT + "\n" + snapshot + visual.report());
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
+            visual.captureFailure("records-flow-failure", failure);
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
         } finally {
             closePage();
@@ -91,7 +95,7 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         check(context.deleteDatabase("workouts.db"), "remove isolated legacy fixture");
     }
 
-    private void checkLegacyReport(Context context, int version) {
+    private void checkLegacyReport(Context context, int version) throws Exception {
         ExerciseRecordsData data = new ExerciseRecordsRepository(context, new GoalAchievementRecords()).read(today, zone);
         check(data.categories.equals(Arrays.asList(Category.CARDIO_ALL, Category.CARDIO_UNSPECIFIED)),
                 "legacy category order");
@@ -100,10 +104,10 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         open(ExerciseRecordsActivity.intent(context));
         click("records_cardio");
         requireTag("records_cardio_total");
-        runOnMainSync(() -> check((find("records_cardio_goal_day") != null) == (version >= 3), "legacy goal verdict"));
+        check(visual.ui(() -> find("records_cardio_goal_day") != null) == (version >= 3), "legacy goal verdict");
         click("records_cardio_unspecified");
         requireTag("records_cardio_total");
-        runOnMainSync(() -> check(find("records_cardio_goal_day") == null, "legacy scope inherited goal"));
+        check(visual.ui(() -> find("records_cardio_goal_day") == null), "legacy scope inherited goal");
         closePage();
     }
 
@@ -130,26 +134,28 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         open(ExerciseRecordsActivity.evidenceIntent(context, null, today, new long[]{21, 22, 24, 99}));
         requireTag("records_evidence_banner");
         SystemClock.sleep(150);
-        runOnMainSync(() -> {
-            check(find("records_cardio").isSelected() && find("records_cardio_goal_day") != null,
-                    "cardio evidence enters all with a goal");
-            ViewGroup tabs = (ViewGroup) find("records_weight").getParent();
-            assertTab(tabs, 0, "웨이트", false);
-            assertTab(tabs, 1, "유산소 전체", true);
-            assertTab(tabs, 4, TYPE, false);
-            assertTab(tabs, 5, "종류 없음", false);
+        check(visual.ui(() -> find("records_cardio").isSelected() && find("records_cardio_goal_day") != null),
+                "cardio evidence enters all with a goal");
+        List<TabState> tabs = visual.ui(() -> {
+            ViewGroup row = (ViewGroup) find("records_weight").getParent();
+            List<TabState> states = new ArrayList<>();
+            for (int i = 0; i < row.getChildCount(); i++) states.add(tabState(row, i));
+            return states;
         });
-        capture("records-all");
+        assertTab(tabs.get(0), "웨이트", false);
+        assertTab(tabs.get(1), "유산소 전체", true);
+        assertTab(tabs.get(4), TYPE, false);
+        assertTab(tabs.get(5), "종류 없음", false);
+        visual.capture(page, "records-all");
         click("records_clear");
-        runOnMainSync(() -> check(find("records_evidence_banner") == null && find("records_cardio").isSelected()
-                && find("records_cardio_period") != null, "clearing evidence preserves category and period"));
+        check(visual.ui(() -> find("records_evidence_banner") == null && find("records_cardio").isSelected()
+                && find("records_cardio_period") != null), "clearing evidence preserves category and period");
         String typeTag = "records_cardio_type_" + extra;
         scrollToAndTapType(typeTag);
         assertVisibleType(typeTag);
-        runOnMainSync(() -> check(find("records_cardio_type_" + extra).isSelected()
-                && find("records_cardio_goal_day") == null && find("records_evidence_banner") == null,
-                "scope has neither goal nor mixed evidence"));
-        capture("records-type");
+        check(visual.ui(() -> find(typeTag).isSelected() && find("records_cardio_goal_day") == null
+                && find("records_evidence_banner") == null), "scope has neither goal nor mixed evidence");
+        visual.capture(page, "records-type");
         Activity old = page;
         Instrumentation.ActivityMonitor monitor = addMonitor(ExerciseRecordsActivity.class.getName(), null, false);
         try {
@@ -159,7 +165,7 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
             page = (ExerciseRecordsActivity) recreated;
             requireTag(typeTag);
             assertVisibleType(typeTag);
-            capture("records-type-restored");
+            visual.capture(page, "records-type-restored");
         } finally {
             removeMonitor(monitor);
         }
@@ -186,7 +192,10 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 writer.endTransaction();
             }
         });
+        String path = Build.VERSION.SDK_INT >= 35 ? "beginTransactionReadOnly" : "SAVEPOINT records_read";
+        visual.record("Reading the WAL snapshot through " + path);
         ExerciseRecordsData before = repository.read(today, zone, evidence);
+        visual.record("First snapshot: " + facts(before));
         check(committed.get(), "writer did not reach the interval between reads");
         check(before.exercise(WEIGHT).part == ExerciseBodyPart.SHOULDER
                 && before.exercise(WEIGHT).latestSession.size() == 1, "snapshot mixed updated weight metadata");
@@ -195,6 +204,7 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 && todayTarget(before) == 25, "snapshot mixed updated cardio facts");
 
         ExerciseRecordsData after = repository.read(today, zone, evidence);
+        visual.record("Second snapshot: " + facts(after));
         Map<Long, LocalDate> citations = new HashMap<>(before.cardioCitationDates());
         citations.put(36L, today);
         check(after.exercise(WEIGHT).part == ExerciseBodyPart.CORE
@@ -202,7 +212,6 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         check(after.cardio(Category.CARDIO_ALL).total() == 34 && after.categories.contains(Category.cardio(19L))
                 && after.cardioCitationDates().equals(citations) && todayTarget(after) == 35,
                 "next snapshot missed committed cardio data");
-        String path = Build.VERSION.SDK_INT >= 35 ? "beginTransactionReadOnly" : "SAVEPOINT records_read";
         return path + "\nBefore commit visible: " + facts(before) + "\nAfter commit visible: " + facts(after);
     }
 
@@ -230,31 +239,35 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 && report.days().stream().anyMatch(day -> day.target() != null) == goal, "cardio report values");
     }
 
-    private void assertTab(ViewGroup tabs, int index, String name, boolean selected) {
+    private record TabState(String name, boolean button, boolean selected, boolean touchAndOrder) {}
+
+    private TabState tabState(ViewGroup tabs, int index) {
         View child = tabs.getChildAt(index);
         AccessibilityNodeInfo node = child.createAccessibilityNodeInfo();
-        check(name.contentEquals(node.getText()) && "android.widget.Button".contentEquals(node.getClassName())
-                && node.isClickable() && node.isSelected() == selected, "category accessibility: " + name);
         int touch = Foundation.size(page, R.dimen.touch);
-        check(child.getWidth() >= touch && child.getHeight() >= touch
-                && (index == 0 || tabs.getChildAt(index - 1).getRight() <= child.getLeft()),
-                "category touch size/order: " + name);
+        return new TabState(String.valueOf(node.getText()), "android.widget.Button".contentEquals(node.getClassName())
+                && node.isClickable(), node.isSelected(), child.getWidth() >= touch && child.getHeight() >= touch
+                && (index == 0 || tabs.getChildAt(index - 1).getRight() <= child.getLeft()));
     }
 
-    private void scrollToAndTapType(String tag) {
-        Rect viewport = new Rect();
-        runOnMainSync(() -> visibleBounds((View) find(tag).getParent().getParent(), viewport));
+    private static void assertTab(TabState tab, String name, boolean selected) {
+        check(name.equals(tab.name()) && tab.button() && tab.selected() == selected, "category accessibility: " + tab);
+        check(tab.touchAndOrder(), "category touch size/order: " + tab);
+    }
+
+    private record TapTarget(Rect visible, int scrollX) {}
+
+    private void scrollToAndTapType(String tag) throws Exception {
+        Rect viewport = visual.ui(() -> CatalogScreenEvidence.bounds((View) find(tag).getParent().getParent()));
         check(!viewport.isEmpty(), "category viewport");
         for (int attempt = 0; attempt < 6; attempt++) {
-            Rect visible = new Rect();
-            AtomicBoolean scrolled = new AtomicBoolean();
-            runOnMainSync(() -> {
+            TapTarget target = visual.ui(() -> {
                 View tab = find(tag);
                 HorizontalScrollView scroll = (HorizontalScrollView) tab.getParent().getParent();
-                scrolled.set(scroll.getScrollX() > 0);
-                visibleBounds(tab, visible);
+                return new TapTarget(CatalogScreenEvidence.bounds(tab), scroll.getScrollX());
             });
-            if (attempt > 0 && scrolled.get() && visible.width() >= Foundation.size(page, R.dimen.touch)) {
+            Rect visible = target.visible();
+            if (attempt > 0 && target.scrollX() > 0 && visible.width() >= Foundation.size(page, R.dimen.touch)) {
                 long now = SystemClock.uptimeMillis();
                 pointer(now, MotionEvent.ACTION_DOWN, visible.centerX(), visible.centerY());
                 pointer(now, MotionEvent.ACTION_UP, visible.centerX(), visible.centerY());
@@ -284,51 +297,45 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         }
     }
 
-    private void assertVisibleType(String tag) {
+    private record TypeVisibility(String name, boolean selected, boolean visibleToUser, int scrollX, Rect viewport,
+                                  Rect button, List<Rect> lines, boolean completeText) {}
+
+    private void assertVisibleType(String tag) throws Exception {
         waitForIdleSync();
-        runOnMainSync(() -> {
+        TypeVisibility state = visual.await(() -> visual.ui(() -> {
             TextView tab = (TextView) find(tag);
-            Rect visible = new Rect();
-            visibleBounds(tab, visible);
-            Rect viewport = new Rect();
-            visibleBounds((View) tab.getParent().getParent(), viewport);
+            if (tab == null || !page.hasWindowFocus() || !tab.isLaidOut() || tab.isLayoutRequested()
+                    || tab.getLayout() == null) return null;
+            HorizontalScrollView scroll = (HorizontalScrollView) tab.getParent().getParent();
+            Rect viewport = CatalogScreenEvidence.bounds(scroll);
+            int[] origin = new int[2];
+            scroll.getLocationOnScreen(origin);
+            if (scroll.getClipToPadding() && !viewport.intersect(origin[0] + scroll.getPaddingLeft(),
+                    origin[1] + scroll.getPaddingTop(), origin[0] + scroll.getWidth() - scroll.getPaddingRight(),
+                    origin[1] + scroll.getHeight() - scroll.getPaddingBottom())) viewport.setEmpty();
+            Rect button = CatalogScreenEvidence.bounds(tab);
             AccessibilityNodeInfo node = tab.createAccessibilityNodeInfo();
-            check(tab.isSelected() && node.isSelected() && node.isVisibleToUser() && TYPE.contentEquals(node.getText())
-                    && viewport.contains(visible) && visible.width() == tab.getWidth()
-                    && visible.height() == tab.getHeight(), "selected type name must fit inside visible category viewport");
-            for (int line = 0; line < tab.getLayout().getLineCount(); line++) {
-                check(tab.getLayout().getEllipsisCount(line) == 0, "selected category name is ellipsized");
+            tab.getLocationOnScreen(origin);
+            int x = origin[0] + tab.getCompoundPaddingLeft() - tab.getScrollX();
+            int y = origin[1] + tab.getTotalPaddingTop() - tab.getScrollY();
+            Layout layout = tab.getLayout();
+            List<Rect> lines = new ArrayList<>();
+            boolean complete = TYPE.contentEquals(layout.getText());
+            for (int line = 0; line < layout.getLineCount(); line++) {
+                if (layout.getEllipsisCount(line) != 0) complete = false;
+                lines.add(new Rect(x + (int) Math.floor(layout.getLineLeft(line)), y + layout.getLineTop(line),
+                        x + (int) Math.ceil(layout.getLineRight(line)), y + layout.getLineBottom(line)));
             }
-        });
-    }
-
-    private static void visibleBounds(View view, Rect bounds) {
-        if (!view.getLocalVisibleRect(bounds)) {
-            bounds.setEmpty();
-            return;
-        }
-        int[] location = new int[2];
-        view.getLocationOnScreen(location);
-        bounds.offset(location[0], location[1]);
-    }
-
-    private void capture(String name) throws Exception {
-        if (theme.isEmpty()) return;
-        Configuration config = page.getResources().getConfiguration();
-        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        check((dark ? "dark" : "light").equals(theme), "device theme argument");
-        check(Math.abs(config.fontScale - ("large".equals(font) ? 2f : 1f)) < .01f, "expected font scale");
-        SystemClock.sleep(250);
-        Bitmap bitmap = getUiAutomation().takeScreenshot();
-        check(bitmap != null, "screenshot unavailable");
-        File directory = new File(getTargetContext().getCacheDir(), "exercise-catalog");
-        check(directory.isDirectory() || directory.mkdirs(), "screenshot directory");
-        File image = new File(directory, name + "-" + theme + ("large".equals(font) ? "-large" : "") + ".png");
-        try (FileOutputStream out = new FileOutputStream(image)) {
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
-        } finally {
-            bitmap.recycle();
-        }
+            complete &= !lines.isEmpty() && layout.getLineEnd(lines.size() - 1) == TYPE.length();
+            return new TypeVisibility(String.valueOf(node.getText()), tab.isSelected() && node.isSelected(),
+                    node.isVisibleToUser(), scroll.getScrollX(), viewport, button, lines, complete);
+        }), "selected category layout " + tag);
+        visual.record(state.toString());
+        check(state.selected() && state.visibleToUser() && TYPE.equals(state.name()) && state.completeText(),
+                "selected category must expose the complete name");
+        check(state.lines().stream().allMatch(line -> !line.isEmpty()
+                        && state.viewport().contains(line) && state.button().contains(line)),
+                "selected type name must fit inside visible category viewport");
     }
 
     private void open(Intent intent) {
@@ -348,20 +355,13 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
         return page.getWindow().getDecorView().findViewWithTag(tag);
     }
 
-    private void requireTag(String tag) {
-        long end = SystemClock.elapsedRealtime() + 5000;
-        do {
-            AtomicBoolean present = new AtomicBoolean();
-            runOnMainSync(() -> present.set(find(tag) != null));
-            if (present.get()) return;
-            SystemClock.sleep(40);
-        } while (SystemClock.elapsedRealtime() < end);
-        throw new AssertionError("missing " + tag);
+    private void requireTag(String tag) throws Exception {
+        visual.await(() -> visual.ui(() -> find(tag)), "missing " + tag);
     }
 
-    private void click(String tag) {
+    private void click(String tag) throws Exception {
         requireTag(tag);
-        runOnMainSync(() -> check(find(tag).performClick(), tag));
+        check(visual.ui(() -> find(tag).performClick()), tag);
         waitForIdleSync();
     }
 

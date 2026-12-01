@@ -222,9 +222,7 @@ public final class ExerciseCatalogActivity extends Activity {
                     }
                 }).create();
         dialog.setOnDismissListener(window -> item.post(item::requestFocus));
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(getColor(R.color.active));
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(getColor(R.color.active));
+        showDialog(dialog);
     }
 
     private void register() {
@@ -282,9 +280,9 @@ public final class ExerciseCatalogActivity extends Activity {
             confirmRestore(input, result.hiddenMatches().get(0));
         } else {
             String[] choices = result.hiddenMatches().toArray(new String[0]);
-            new AlertDialog.Builder(this).setTitle(R.string.catalog_choose_hidden)
+            showDialog(new AlertDialog.Builder(this).setTitle(R.string.catalog_choose_hidden)
                     .setItems(choices, (dialog, index) -> confirmRestore(input, choices[index]))
-                    .setNegativeButton(android.R.string.cancel, null).show();
+                    .setNegativeButton(android.R.string.cancel, null).create());
         }
     }
 
@@ -299,14 +297,23 @@ public final class ExerciseCatalogActivity extends Activity {
     }
 
     private void confirm(int title, String target, int action, Runnable accepted) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(target)
+        showDialog(new AlertDialog.Builder(this).setTitle(title).setMessage(target)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(action, (dialog, which) -> accepted.run()).show();
+                .setPositiveButton(action, (dialog, which) -> accepted.run()).create());
     }
 
     private void showSaveFailure() {
-        new AlertDialog.Builder(this).setMessage(R.string.catalog_save_failed)
-                .setPositiveButton(android.R.string.ok, null).show();
+        showDialog(new AlertDialog.Builder(this).setMessage(R.string.catalog_save_failed)
+                .setPositiveButton(android.R.string.ok, null).create());
+    }
+
+    private void showDialog(AlertDialog dialog) {
+        dialog.show();
+        int ink = getColor(R.color.ink);
+        Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (cancel != null) cancel.setTextColor(ink);
+        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (confirm != null) confirm.setTextColor(ink);
     }
 
     private void error(EditText input, int message) {

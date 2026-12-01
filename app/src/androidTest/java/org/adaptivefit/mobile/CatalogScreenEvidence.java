@@ -6,8 +6,10 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -16,6 +18,8 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +33,7 @@ final class CatalogScreenEvidence {
     private final String theme;
     private final boolean large;
     private final StringBuilder log = new StringBuilder();
+    private boolean failureSaved;
 
     CatalogScreenEvidence(Instrumentation test, Bundle args) {
         this.test = test;
@@ -41,6 +46,49 @@ final class CatalogScreenEvidence {
     String report() { return log.toString(); }
 
     void record(String text) { log.append('\n').append(text); }
+
+    void captureFailure(String name, Throwable failure) {
+        if (failureSaved) return;
+        failureSaved = true;
+        Configuration config = test.getTargetContext().getResources().getConfiguration();
+        record("API " + Build.VERSION.SDK_INT + " theme=" + theme + " uiMode=" + config.uiMode
+                + " fontScale=" + config.fontScale + "\n" + Log.getStackTraceString(failure));
+        try {
+            Bitmap bitmap = test.getUiAutomation().takeScreenshot();
+            if (bitmap == null) {
+                record("Failure screenshot unavailable");
+            } else {
+                try {
+                    save(bitmap, name);
+                } finally {
+                    bitmap.recycle();
+                }
+            }
+        } catch (Exception | AssertionError error) {
+            record("Could not save failure screenshot: " + error);
+        }
+        try {
+            AccessibilityNodeInfo root = test.getUiAutomation().getRootInActiveWindow();
+            List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+            collect(root, nodes);
+            record("Active window: " + (root == null ? "(none)" : root.getPackageName()));
+            for (AccessibilityNodeInfo node : nodes) {
+                Rect bounds = new Rect();
+                node.getBoundsInScreen(bounds);
+                record(bounds.toShortString() + " " + node.getClassName() + " " + nodeName(node)
+                        + " enabled=" + node.isEnabled() + " selected=" + node.isSelected()
+                        + " checked=" + node.isChecked() + " focused=" + node.isFocused()
+                        + " error=" + node.getError());
+            }
+        } catch (Exception | AssertionError error) {
+            record("Could not read active window: " + error);
+        }
+        try {
+            Files.write(artifact(name, ".txt").toPath(), report().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception | AssertionError error) {
+            record("Could not save failure state: " + error);
+        }
+    }
 
     <T> T ui(Callable<T> action) throws Exception {
         FutureTask<T> task = new FutureTask<>(action);
@@ -139,12 +187,13 @@ final class CatalogScreenEvidence {
         test.waitForIdleSync();
     }
 
-    private static Rect bounds(View view) {
+    static Rect bounds(View view) {
         Rect rect = new Rect();
-        if (!view.getLocalVisibleRect(rect)) return rect;
+        if (!view.getLocalVisibleRect(rect)) return new Rect();
         int[] location = new int[2];
         view.getLocationOnScreen(location);
-        rect.offset(location[0], location[1]);
+        // A scrolling View returns its local visible rectangle in content coordinates.
+        rect.offset(location[0] - view.getScrollX(), location[1] - view.getScrollY());
         return rect;
     }
 
@@ -152,11 +201,11 @@ final class CatalogScreenEvidence {
         if (!enabled()) return;
         Bitmap bitmap = screenshot(activity);
         try {
+            save(bitmap, name);
             for (TextView view : text) {
                 Rect region = ui(() -> bounds(view));
                 textContrast(bitmap, region, ui(view::getCurrentTextColor), name + " " + ui(view::getText));
             }
-            save(bitmap, name);
         } finally {
             bitmap.recycle();
         }
@@ -165,13 +214,13 @@ final class CatalogScreenEvidence {
     void captureDialog(Activity activity, String name, List<AccessibilityNodeInfo> text) throws Exception {
         Bitmap bitmap = screenshot(activity);
         try {
+            save(bitmap, name);
             for (AccessibilityNodeInfo node : text) {
                 Rect region = new Rect();
                 node.getBoundsInScreen(region);
                 int[] colors = colors(bitmap, region);
                 assertContrast(colors[1], colors[0], 4.5, name + " " + nodeName(node));
             }
-            save(bitmap, name);
         } finally {
             bitmap.recycle();
         }
@@ -205,12 +254,17 @@ final class CatalogScreenEvidence {
     }
 
     private void save(Bitmap bitmap, String name) throws IOException {
-        File directory = new File(test.getTargetContext().getCacheDir(), "exercise-catalog");
-        check(directory.isDirectory() || directory.mkdirs(), "screenshot directory");
-        File image = new File(directory, name + "-" + theme + (large ? "-large" : "") + ".png");
+        File image = artifact(name, ".png");
         try (FileOutputStream out = new FileOutputStream(image)) {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write " + image.getName());
         }
+    }
+
+    private File artifact(String name, String extension) throws IOException {
+        File directory = new File(test.getTargetContext().getCacheDir(), "exercise-catalog");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create " + directory);
+        String suffix = theme.isEmpty() ? "-default" : "-" + theme;
+        return new File(directory, name + suffix + (large ? "-large" : "") + extension);
     }
 
     private void textContrast(Bitmap bitmap, Rect region, int foreground, String name) {
