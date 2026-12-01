@@ -154,7 +154,7 @@ $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
 
 대시보드 계측은 합성 데이터만 사용하는 API 36에서 실행한다. 각 실행 전 테스트 앱 데이터를 초기화하고 기기 테마를 맞춘다. `-e theme light` 또는 `-e theme dark`로 `org.adaptivefit.mobile.test/org.adaptivefit.mobile.DashboardHomeFlowTest`를 실행하면 앱 캐시의 `dashboard-home/`에 화면 이미지가 저장된다. 글꼴 크기를 200%로 설정한 실행에는 `-e font large`를 추가한다.
 
-내 정보·신체 계측은 합성 데이터 전용 기기에서 `adb shell am instrument -w -e phase fresh org.adaptivefit.mobile.test/org.adaptivefit.mobile.BodyProfileFlowTest`로 시작한다. `display`에는 `-e theme light|dark`와 200% 글꼴에서 `-e font large`를 지정한다. 실제 회전·테마 전환을 확인하려면 `-e recreate real`도 지정하고, 러너가 표시하는 전환 요청에 맞춰 기기 설정을 바꾼다. `beforeRestart`와 `afterRestart` 사이에는 합성 데이터를 유지하고 앱을 강제 종료한다. 화면 이미지는 앱 캐시의 `body-profile/`에 저장된다.
+내 정보·신체 계측은 합성 데이터 전용 기기에서 `adb shell am instrument -w -e phase fresh org.adaptivefit.mobile.test/org.adaptivefit.mobile.BodyProfileFlowTest`로 시작한다. `display`는 기기에 적용한 초기 테마·글꼴에 맞춰 `-e theme light|dark`와 200% 글꼴에서 `-e font large`를 지정한다. `-e recreate real`을 추가하면 러너가 직접 회전·테마를 전환하고 재생성을 확인한다. `beforeRestart`와 `afterRestart` 사이에는 합성 데이터를 유지하고 앱을 강제 종료한다. 화면 이미지는 앱 캐시의 `body-profile/`에 저장된다.
 
 ### 실제 API 확인 (선택 · 해당 키 계정에 과금)
 

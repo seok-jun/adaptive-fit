@@ -18,16 +18,21 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.TextUtils;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -449,11 +454,20 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private void display() throws Exception {
         String theme = args.getString("theme", "light");
         float font = "large".equals(args.getString("font")) ? 2f : 1f;
+        boolean real = "real".equals(args.getString("recreate"));
+        try (AutoCloseable unfreeze = real ? () -> setRotation(UiAutomation.ROTATION_UNFREEZE) : null) {
+            if (real) setRotation(UiAutomation.ROTATION_FREEZE_0);
+            display(theme, font, real);
+        }
+    }
+
+    private void display(String theme, float font, boolean real) throws Exception {
         configureAccessibility();
         DashboardActivity home = launchHome();
         page = openFromMy(home);
         Configuration setup = page.getResources().getConfiguration();
         check(night(setup).equals(theme) && Math.abs(setup.fontScale - font) < .01f, "requested theme and font");
+        if (real) check(setup.orientation == Configuration.ORIENTATION_PORTRAIT, "initial portrait configuration");
         assertHeading();
         // Keep today's composition empty so the first chart has exactly one point.
         tap(findText(page, app.getString(R.string.goal_growth)));
@@ -501,29 +515,30 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         assertAccessibility();
         screenshot(page.findViewById(R.id.profile_heading), "entry");
         screenshot(row(third), "history");
-        if ("real".equals(args.getString("recreate"))) {
-            int orientation = page.getResources().getConfiguration().orientation;
-            waitForRecreation("rotation", page, activity -> activity.getResources().getConfiguration().orientation != orientation);
-            assertInputs(DRAFTS);
-            check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "rotation preserves confirmed comparison");
-            if (page.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                assertLandscapeTargets();
+        if (real) {
+            rotateProfile(UiAutomation.ROTATION_FREEZE_90, Configuration.ORIENTATION_LANDSCAPE, "landscape");
+            assertDisplayState(comparison, "rotation to landscape");
+            assertLandscapeTargets();
+            try (AutoCloseable restoreTheme = () -> setNightMode(theme)) {
+                String other = theme.equals("light") ? "dark" : "light";
+                for (String next : List.of(other, theme)) {
+                    BodyProfileActivity prior = page;
+                    setNightMode(next);
+                    waitForRecreation("theme " + next, prior,
+                            activity -> night(activity.getResources().getConfiguration()).equals(next));
+                    assertDisplayState(comparison, "theme " + next);
+                    assertPrivateState();
+                }
             }
-            String other = theme.equals("light") ? "dark" : "light";
-            for (String next : List.of(other, theme)) {
-                waitForRecreation("theme " + next, page, activity -> night(activity.getResources().getConfiguration()).equals(next));
-                assertInputs(DRAFTS);
-                check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "theme preserves confirmed comparison");
-                assertPrivateState();
-            }
+            rotateProfile(UiAutomation.ROTATION_FREEZE_0, Configuration.ORIENTATION_PORTRAIT, "portrait");
+            assertDisplayState(comparison, "rotation to portrait");
         } else {
             BodyProfileActivity prior = page;
             runOnMainSync(prior::recreate);
             await(() -> resumed instanceof BodyProfileActivity && resumed != prior, "configuration recreation");
             page = (BodyProfileActivity) resumed;
             reveal(page.findViewById(R.id.profile_heading));
-            assertInputs(DRAFTS);
-            check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "recreation preserves comparison");
+            assertDisplayState(comparison, "recreation");
         }
         DashboardActivity updated = goHome();
         await(() -> text(updated.findViewById(R.id.body_fat)).contains("25.6")
@@ -538,7 +553,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         View weight = updated.findViewById(R.id.body_weight_chart);
         check(weight.getContentDescription().toString().contains(
                 app.getString(R.string.body_goal_legend, app.getString(R.string.body_weight_amount, "72.25"))), "goal legend");
-        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot))) {
+        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot), updated.getWindow())) {
             int inset = plotInset(updated);
             Rect plot = capture.sample();
             int color = updated.getColor(R.color.ink);
@@ -562,15 +577,40 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? "dark" : "light";
     }
 
+    private void assertDisplayState(String comparison, String change) throws Exception {
+        assertInputs(DRAFTS);
+        check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), change + " preserves confirmed comparison");
+    }
+
+    private void setRotation(int rotation) {
+        check(getUiAutomation().setRotation(rotation), "UiAutomation.setRotation(" + rotation + ")");
+    }
+
+    private void rotateProfile(int rotation, int orientation, String direction) throws Exception {
+        BodyProfileActivity prior = page;
+        setRotation(rotation);
+        waitForRecreation("rotation to " + direction, prior,
+                activity -> activity.getResources().getConfiguration().orientation == orientation);
+    }
+
+    private void setNightMode(String theme) throws Exception {
+        String mode = theme.equals("dark") ? "yes" : "no";
+        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand("cmd uimode night " + mode))) {
+            // EOF means the shell command has finished; recreation still requires a new Activity and uiMode.
+            while (output.read() != -1) { }
+        }
+    }
+
     private void waitForRecreation(String change, BodyProfileActivity previous, Predicate<Activity> configuration)
             throws Exception {
-        signal("CHANGE " + change);
         long end = SystemClock.uptimeMillis() + 90_000;
         while (SystemClock.uptimeMillis() < end) {
             Activity activity = resumed;
             if (activity instanceof BodyProfileActivity current && activity != previous && configuration.test(current)) {
                 page = current;
                 reveal(page.findViewById(R.id.profile_heading));
+                signal("RECREATED " + change);
                 return;
             }
             SystemClock.sleep(75);
@@ -639,11 +679,21 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         check(contrast(page.getColor(R.color.ink), page.getColor(R.color.surface)) >= 4.5
                 && contrast(page.getColor(R.color.ink), page.getColor(R.color.canvas)) >= 4.5
                 && contrast(page.getColor(R.color.active), page.getColor(R.color.surface)) >= 3, "theme contrast tokens");
-        View edit = row(today).findViewById(R.id.profile_row_edit);
-        reveal(edit);
-        String action = app.getString(R.string.profile_edit_date, ExerciseRecordsDates.format(today, today));
+        assertHistoryAction(R.id.profile_row_edit, R.string.profile_edit_date);
+        assertHistoryAction(R.id.profile_row_compare, R.string.profile_compare_date);
+    }
+
+    private void assertHistoryAction(int id, int label) throws Exception {
+        Button button = row(today).findViewById(id);
+        reveal(button, true);
+        checkTarget(button);
+        assertTextLayout(button);
+        int ink = button.getCurrentTextColor();
+        check(ink == page.getColor(R.color.ink) && contrast(ink, page.getColor(R.color.action_secondary)) >= 4.5,
+                "history action text contrast: " + targetName(button));
+        String action = app.getString(label, ExerciseRecordsDates.format(today, today));
         check(awaitWindowNodes(action, root -> root.findAccessibilityNodeInfosByText(action)).stream()
-                .anyMatch(node -> node.isClickable() && action.contentEquals(node.getText())), "dated record action");
+                .anyMatch(node -> node.isClickable() && action.contentEquals(node.getText())), "dated record action: " + action);
     }
 
     private void checkTarget(View view) {
@@ -719,7 +769,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             throws Exception {
         await(() -> detail.findViewById(chartId) != null, "body composition chart " + chartId);
         BodyChart chart = detail.findViewById(chartId);
-        try (Capture capture = capture((View) chart.getParent(), chart.findViewById(R.id.body_chart_plot))) {
+        try (Capture capture = capture((View) chart.getParent(), chart.findViewById(R.id.body_chart_plot), detail.getWindow())) {
             Rect plot = capture.sample();
             int inset = plotInset(detail);
             int color = detail.getColor(R.color.chart_body_soft);
@@ -749,7 +799,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             if (!chart.summary().toString().contains(summary)) {
                 throw plotFailure(name, capture, "expected chart summary " + summary + ", actual " + chart.summary());
             }
-            if ("detail".equals(name)) savePng(capture.image(), name);
+            if (values.length > 1) savePng(capture.image(), name);
         }
     }
 
@@ -802,12 +852,12 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         @Override public void close() { image.recycle(); }
     }
 
-    private Capture capture(View target, View sample) throws Exception {
+    private Capture capture(View target, View sample, Window window) throws Exception {
         Rect bounds = reveal(target, true);
         AtomicReference<Rect> sampleBounds = new AtomicReference<>();
         runOnMainSync(() -> sampleBounds.set(screenBounds(sample)));
         Rect plot = sampleBounds.get();
-        Bitmap image = takeScreenshot();
+        Bitmap image = window == null ? takeScreenshot() : takePresentedScreenshot(window, target, bounds);
         AtomicReference<Boolean> stable = new AtomicReference<>();
         runOnMainSync(() -> {
             stable.set(layoutReady(target) && layoutReady(sample)
@@ -824,6 +874,48 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return frame;
     }
 
+    private Bitmap takePresentedScreenshot(Window window, View target, Rect bounds) throws Exception {
+        Bitmap submitted = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
+        try {
+            CountDownLatch copied = new CountDownLatch(1);
+            AtomicInteger result = new AtomicInteger();
+            runOnMainSync(() -> {
+                int[] location = new int[2];
+                target.getLocationInWindow(location);
+                Rect source = new Rect(bounds);
+                source.offsetTo(location[0], location[1]);
+                PixelCopy.request(window, source, submitted, status -> {
+                    result.set(status);
+                    copied.countDown();
+                }, new Handler(Looper.getMainLooper()));
+            });
+            check(copied.await(WAIT, TimeUnit.MILLISECONDS) && result.get() == PixelCopy.SUCCESS,
+                    "copy of submitted chart window: " + targetName(target));
+
+            // The window can submit a scrolled frame before the display compositor presents it.
+            long end = SystemClock.uptimeMillis() + WAIT;
+            do {
+                Bitmap image = takeScreenshot();
+                Capture frame = new Capture(image, bounds, bounds);
+                if (new Rect(0, 0, image.getWidth(), image.getHeight()).contains(bounds)) {
+                    Bitmap shown = Bitmap.createBitmap(image, bounds.left, bounds.top, bounds.width(), bounds.height());
+                    boolean matches = submitted.sameAs(shown);
+                    if (shown != image) shown.recycle();
+                    if (matches) return image;
+                }
+                try (frame) {
+                    if (SystemClock.uptimeMillis() >= end) {
+                        throw plotFailure(targetName(target).replace('/', '-'), frame,
+                                "display has not presented the submitted chart window region");
+                    }
+                }
+                SystemClock.sleep(35);
+            } while (true);
+        } finally {
+            submitted.recycle();
+        }
+    }
+
     private Bitmap takeScreenshot() {
         Bitmap image = getUiAutomation().takeScreenshot();
         check(image != null, "screen capture");
@@ -831,7 +923,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void screenshot(View target, String name) throws Exception {
-        try (Capture frame = capture(target, target)) {
+        try (Capture frame = capture(target, target, null)) {
             savePng(frame.image(), name);
         }
     }
@@ -1243,7 +1335,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 } else {
                     root.postOnAnimation(() -> root.postOnAnimation(submitted::countDown));
                 }
-                root.invalidate();
+                target.invalidate();
             });
             Rect before = observed.get();
             if (before != null && submitted.await(1, TimeUnit.SECONDS)) {

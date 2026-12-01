@@ -405,8 +405,9 @@ public final class BodyProfileActivity extends Activity {
 
     private Button button(LinearLayout group, int title, Runnable action) {
         Button button = new Button(this);
+        Foundation.repAction(button, false);
         button.setText(title);
-        button.setMinHeight(Foundation.size(this, R.dimen.touch));
+        button.setAllCaps(false);
         button.setMinWidth(Foundation.size(this, R.dimen.touch));
         button.setOnClickListener(view -> action.run());
         Foundation.add(group, button, R.dimen.space_small);
