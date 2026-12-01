@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,11 +15,14 @@ import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckedTextView;
 import android.widget.Spinner;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -25,8 +30,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 public final class FeedbackActivity extends Activity {
     static Intent forDay(Context context, LocalDate day) {
@@ -227,21 +234,25 @@ public final class FeedbackActivity extends Activity {
         type.setId(View.generateViewId());
         type.setTag("feedback_cardio_type");
         type.setPrompt(typeLabel.getText());
-        type.setContentDescription(typeLabel.getText());
         typeLabel.setLabelFor(type.getId());
         type.setMinimumHeight(Foundation.size(this, R.dimen.touch));
-        List<String> labels = new ArrayList<>();
-        labels.add(getString(R.string.catalog_choose_cardio));
         int initial = 0;
         List<CardioTypes.Type> types = draft.types();
-        for (CardioTypes.Type choice : types) {
-            labels.add(choice.name());
-            if (Objects.equals(draft.type(), choice.id())) initial = labels.size() - 1;
+        List<String> labels = cardioTypeLabels(types);
+        for (int index = 0; index < types.size(); index++) {
+            if (Objects.equals(draft.type(), types.get(index).id())) initial = index + 1;
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels) {
+            @Override public View getDropDownView(int position, View recycled, ViewGroup parent) {
+                CheckedTextView row = recycled == null ? cardioChoiceRow(parent.getContext())
+                        : (CheckedTextView) recycled;
+                row.setText(getItem(position));
+                return row;
+            }
+        };
         type.setAdapter(adapter);
         type.setSelection(initial);
+        type.setContentDescription(getString(R.string.catalog_cardio_picker_value, typeLabel.getText(), labels.get(initial)));
         column.addView(type);
         TextView typeError = label("", false);
         typeError.setTag("feedback_cardio_type_error");
@@ -259,6 +270,8 @@ public final class FeedbackActivity extends Activity {
                 try {
                     workouts.selectCardioType(draft.key(), types.get(position - 1).id());
                     committed = position;
+                    type.setContentDescription(getString(R.string.catalog_cardio_picker_value,
+                            typeLabel.getText(), labels.get(committed)));
                     typeError.setVisibility(View.GONE);
                 } catch (RuntimeException failure) {
                     type.setSelection(committed);
@@ -322,6 +335,52 @@ public final class FeedbackActivity extends Activity {
             refresh();
         });
         return true;
+    }
+
+    private List<String> cardioTypeLabels(List<CardioTypes.Type> types) {
+        String prompt = getString(R.string.catalog_choose_cardio);
+        String promptKey = ExerciseCatalog.comparisonName(prompt);
+        Set<String> names = new HashSet<>();
+        for (CardioTypes.Type choice : types) names.add(ExerciseCatalog.comparisonName(choice.name()));
+        List<String> labels = new ArrayList<>();
+        labels.add(prompt);
+        for (CardioTypes.Type choice : types) {
+            String label = choice.name();
+            if (promptKey.equals(ExerciseCatalog.comparisonName(label))) {
+                int suffix = 2;
+                do {
+                    label = getString(R.string.catalog_cardio_distinct_name, choice.name(), suffix++);
+                } while (!names.add(ExerciseCatalog.comparisonName(label)));
+            }
+            labels.add(label);
+        }
+        return labels;
+    }
+
+    private static CheckedTextView cardioChoiceRow(Context context) {
+        CheckedTextView row = new CheckedTextView(context);
+        row.setTextAppearance(R.style.FitBody);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinHeight(Foundation.size(context, R.dimen.touch));
+        int medium = Foundation.size(context, R.dimen.space_medium);
+        int small = Foundation.size(context, R.dimen.space_small);
+        row.setPaddingRelative(Foundation.size(context, R.dimen.page_margin), small, medium, small);
+        int ink = context.getColor(R.color.ink);
+        StateListDrawable mark = new StateListDrawable();
+        mark.addState(new int[]{android.R.attr.state_checked}, cardioChoiceMark(medium, ink, true));
+        mark.addState(new int[0], cardioChoiceMark(medium, ink, false));
+        row.setCheckMarkDrawable(mark);
+        row.setCheckMarkTintList(null);
+        return row;
+    }
+
+    private static GradientDrawable cardioChoiceMark(int size, int ink, boolean checked) {
+        GradientDrawable mark = new GradientDrawable();
+        mark.setShape(GradientDrawable.OVAL);
+        mark.setSize(size, size);
+        mark.setStroke(Math.max(1, size / 8), ink);
+        if (checked) mark.setColor(ink);
+        return mark;
     }
 
     private void cancelInference() {

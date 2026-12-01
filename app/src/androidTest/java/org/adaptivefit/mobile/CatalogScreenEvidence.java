@@ -226,6 +226,61 @@ final class CatalogScreenEvidence {
         }
     }
 
+    void captureCardioChoices(Activity activity, String name, AccessibilityNodeInfo title,
+            List<AccessibilityNodeInfo> rows, String selected) throws Exception {
+        if (!enabled()) return;
+        int size = Foundation.size(activity, R.dimen.space_medium);
+        int ink = activity.getColor(R.color.ink);
+        boolean rtl = ui(() -> activity.getWindow().getDecorView().getLayoutDirection()) == View.LAYOUT_DIRECTION_RTL;
+        Bitmap bitmap = screenshot(activity);
+        try {
+            save(bitmap, name);
+            Rect area = new Rect();
+            title.getBoundsInScreen(area);
+            int[] titleColors = colors(bitmap, area);
+            assertContrast(titleColors[1], titleColors[0], 4.5, name + " " + nodeName(title));
+            for (AccessibilityNodeInfo row : rows) {
+                row.getBoundsInScreen(area);
+                check(area.intersect(0, 0, bitmap.getWidth(), bitmap.getHeight()), "visible choice " + nodeName(row));
+                int markerLane = 2 * size + size / 2;
+                Rect marker = new Rect(area);
+                if (rtl) {
+                    marker.right = area.left + markerLane;
+                    area.left = marker.right;
+                } else {
+                    marker.left = area.right - markerLane;
+                    area.right = marker.left;
+                }
+                String detail = name + " " + nodeName(row);
+                int[] textColors = colors(bitmap, area);
+                assertContrast(textColors[1], textColors[0], 4.5, detail);
+                checkChoiceMarker(bitmap, marker, size, ink, selected.contentEquals(nodeName(row)), detail);
+            }
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private void checkChoiceMarker(Bitmap bitmap, Rect lane, int size, int ink, boolean selected, String name) {
+        Rect mark = new Rect(lane.right, lane.bottom, lane.left, lane.top);
+        for (int y = lane.top; y < lane.bottom; y++) {
+            for (int x = lane.left; x < lane.right; x++) {
+                if (bitmap.getPixel(x, y) != ink) continue;
+                mark.left = Math.min(mark.left, x);
+                mark.top = Math.min(mark.top, y);
+                mark.right = Math.max(mark.right, x + 1);
+                mark.bottom = Math.max(mark.bottom, y + 1);
+            }
+        }
+        check(mark.width() >= size * 3 / 4 && mark.width() <= size
+                && mark.height() >= size * 3 / 4 && mark.height() <= size, "painted choice marker " + name);
+        int surface = bitmap.getPixel(lane.left, mark.centerY());
+        int center = bitmap.getPixel(mark.centerX(), mark.centerY());
+        record(name + " marker bounds=" + mark.toShortString() + " filled=" + (center == ink));
+        check(center == (selected ? ink : surface), "rendered choice marker selection " + name);
+        assertContrast(ink, surface, 3, name + " marker");
+    }
+
     void graphic(Activity activity, String name, View graphic, int foreground, int background) throws Exception {
         Bitmap bitmap = screenshot(activity);
         try {
