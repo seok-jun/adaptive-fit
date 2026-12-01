@@ -307,12 +307,12 @@ final class CoachingStore extends SQLiteOpenHelper {
     private static void readExtrasRows(SQLiteDatabase db, String last, Map<String, String> raw) {
         for (BodyProfileInput.Field field : BodyProfileInput.Field.values()) {
             if (field == BodyProfileInput.Field.WEIGHT) continue;
-            if (!field.dated) {
-                readExact(db, field.key, raw);
-                continue;
-            }
-            try (Cursor rows = db.rawQuery("SELECT key, value FROM coaching WHERE key >= ? AND key <= ?",
-                    new String[]{field.key + FIRST_DATE, field.key + last})) {
+            String firstKey = field.dated ? field.key + FIRST_DATE : field.key;
+            String lastKey = field.dated ? field.key + last : field.key;
+            // Keep a present damaged key as null without loading a non-text value into the cursor.
+            try (Cursor rows = db.rawQuery("SELECT key, CASE WHEN typeof(value) = 'text' THEN value END "
+                    + "FROM coaching WHERE key >= ? AND key <= ?",
+                    new String[]{firstKey, lastKey})) {
                 while (rows.moveToNext()) raw.put(rows.getString(0), rows.getString(1));
             }
         }

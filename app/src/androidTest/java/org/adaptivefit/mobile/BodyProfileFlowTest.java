@@ -23,6 +23,7 @@ import android.os.Looper;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.Layout;
 import android.text.TextUtils;
 import android.view.InputDevice;
@@ -97,6 +98,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private Bundle args;
     private LocalDate today;
     private volatile Activity resumed;
+    private volatile int pauses;
     private BodyProfileActivity page;
     private String stage = "initialization";
 
@@ -126,12 +128,14 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             switch (phase) {
                 case "fresh" -> fresh();
                 case "storage" -> storage();
+                case "reviewStorage" -> reviewStorage();
                 case "dates" -> dates();
                 case "display" -> display();
                 case "beforeRestart" -> beforeRestart();
                 case "afterRestart" -> afterRestart();
                 case "afterUpgrade" -> afterUpgrade();
                 case "deleteRollover" -> deleteRollover();
+                case "foregroundRollover" -> foregroundRollover();
                 case "coach" -> coach(unexpected);
                 default -> throw new AssertionError("Select a phase");
             }
@@ -311,6 +315,63 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             check(before.equals(dataFiles(app)), "real screen and home preserve corrupt file bytes");
         } finally {
             check(SQLiteDatabase.deleteDatabase(original), "remove synthetic corrupt fixture");
+        }
+    }
+
+    private void reviewStorage() throws Exception {
+        String heightKey = Field.HEIGHT.key;
+        LocalDate previous = today.minusDays(1);
+        String fatKey = Field.FAT.key + previous;
+        String rowValue = "SELECT typeof(value) || ':' || hex(value) FROM coaching WHERE key = ?";
+        try (CoachingStore store = new CoachingStore(app)) {
+            store.saveGoal(CoachingStore.LOSS);
+            store.saveWeight(today, decimal("80"));
+            store.saveProfileScalar(Field.GOAL, decimal("72.25"));
+            store.saveProfileMeasurement(Field.FAT, today, decimal("25.6"));
+            store.saveProfileMeasurement(Field.MUSCLE, today, decimal("32.4"));
+            SQLiteDatabase db = store.getWritableDatabase();
+            check(db.getVersion() == 1, "v1 corrupt-row fixture");
+            db.execSQL("INSERT INTO coaching VALUES (?, X'31373000')", new Object[]{heightKey});
+            db.execSQL("INSERT INTO coaching VALUES (?, X'32312E32')", new Object[]{fatKey});
+
+            DashboardActivity home = launchHome();
+            await(() -> text(home.findViewById(R.id.body_fat)).contains("25.6")
+                    && text(home.findViewById(R.id.body_muscle)).contains("32.4"), "normal home composition with damaged rows");
+            page = openFromMy(home);
+            assertHeading();
+            String readError = app.getString(R.string.coaching_read_failed);
+            View height = (View) page.findViewById(R.id.profile_height).getParent();
+            check(!findText(page, app.getString(R.string.profile_retry)).isShown()
+                    && find(height, view -> text(view).equals(app.getString(R.string.profile_current, readError))) != null
+                    && find(row(previous), view -> text(view).equals(app.getString(R.string.profile_item,
+                            app.getString(R.string.profile_fat), readError))) != null, "damaged keys show field errors");
+            assertInputs(new String[]{"80", "25.6", "32.4", "", "72.25"});
+
+            String supplementaryDigits = "𝟠𝟘";
+            input(0, supplementaryDigits);
+            tap(findText(page, app.getString(R.string.save_body_weight)));
+            await(() -> resumed == page && page.hasWindowFocus()
+                    && hasText(page, app.getString(R.string.invalid_body_kg)), "invalid number on the same screen");
+            check(raw(0).equals(supplementaryDigits) && store.weight(today).compareTo(decimal("80")) == 0,
+                    "invalid draft stays visible and stored weight is unchanged");
+
+            save(0, "81.25");
+            save(1, "26.1");
+            save(4, "73");
+            tap(findText(page, app.getString(R.string.goal_growth)));
+            var saved = CoachingStore.readProfile(app);
+            check(CoachingStore.GROWTH.equals(saved.goal())
+                    && saved.value(Field.WEIGHT, today).number().compareTo(decimal("81.25")) == 0
+                    && saved.value(Field.GOAL, null).number().compareTo(decimal("73")) == 0
+                    && saved.value(Field.FAT, today).number().compareTo(decimal("26.1")) == 0,
+                    "normal values remain writable");
+            check(saved.value(Field.HEIGHT, null).error() && saved.value(Field.FAT, previous).error()
+                    && DatabaseUtils.stringForQuery(db, rowValue, new String[]{heightKey}).equals("blob:31373000")
+                    && DatabaseUtils.stringForQuery(db, rowValue, new String[]{fatKey}).equals("blob:32312E32"),
+                    "both damaged values retain their original storage type and bytes");
+            DashboardActivity updated = goHome();
+            await(() -> text(updated.findViewById(R.id.body_fat)).contains("26.1")
+                    && text(updated.findViewById(R.id.body_muscle)).contains("32.4"), "edited home composition after refresh");
         }
     }
 
@@ -652,7 +713,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         check(headingNodes.size() == 1 && headingNodes.get(0).isHeading()
                 && app.getString(R.string.my_personal).contentEquals(headingNodes.get(0).getText()),
                 "profile window accessible heading");
-        int last = -1;
+        assertEditorTraversal();
         int[] labels = {R.string.body_kg, R.string.profile_fat, R.string.profile_muscle,
                 R.string.profile_height, R.string.profile_goal_weight};
         for (int index = 0; index < INPUTS.length; index++) {
@@ -666,8 +727,6 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             check(node.isEditable() && node.isVisibleToUser() && EditText.class.getName().contentEquals(node.getClassName()),
                     "numeric editor role");
             check(label != null && app.getString(labels[index]).contentEquals(label.getText()), "unit-bearing accessibility label");
-            check(group.getTop() > last, "numeric editors in visual and accessibility source order");
-            last = group.getTop();
             checkTarget(editor);
             Button save = (Button) findText(page, app.getString(SAVES[index]));
             reveal(save);
@@ -686,6 +745,36 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 && contrast(page.getColor(R.color.active), page.getColor(R.color.surface)) >= 3, "theme contrast tokens");
         assertHistoryAction(R.id.profile_row_edit, R.string.profile_edit_date);
         assertHistoryAction(R.id.profile_row_compare, R.string.profile_compare_date);
+    }
+
+    private void assertEditorTraversal() {
+        String heading = app.getResources().getResourceName(R.id.profile_heading);
+        var traversal = awaitWindowNodes("profile window traversal", root -> {
+            if (root.findAccessibilityNodeInfosByViewId(heading).isEmpty()) return List.of();
+            List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+            collectWindowNodes(root, nodes);
+            return nodes;
+        });
+        var actual = traversal.stream().filter(AccessibilityNodeInfo::isEditable)
+                .map(AccessibilityNodeInfo::getViewIdResourceName).toList();
+        var expected = Arrays.stream(INPUTS).mapToObj(app.getResources()::getResourceName).toList();
+        check(actual.equals(expected), "editable window traversal expected " + expected + ", observed " + actual);
+        for (int index = 0; index < traversal.size(); index++) {
+            AccessibilityNodeInfo node = traversal.get(index);
+            AccessibilityNodeInfo before = node.getTraversalBefore();
+            AccessibilityNodeInfo after = node.getTraversalAfter();
+            check((before == null || traversal.indexOf(before) > index)
+                            && (after == null || traversal.indexOf(after) < index),
+                    "explicit accessibility traversal conflicts with window order at " + node.getViewIdResourceName());
+        }
+    }
+
+    private static void collectWindowNodes(AccessibilityNodeInfo node, List<AccessibilityNodeInfo> nodes) {
+        nodes.add(node);
+        for (int index = 0; index < node.getChildCount(); index++) {
+            AccessibilityNodeInfo child = node.getChild(index);
+            if (child != null) collectWindowNodes(child, nodes);
+        }
     }
 
     private void assertHistoryAction(int id, int label) throws Exception {
@@ -1057,6 +1146,64 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             failure.addSuppressed(evidenceFailure);
         } finally {
             if (image != null) image.recycle();
+        }
+    }
+
+    private void foregroundRollover() throws Exception {
+        LocalDate next = today.plusDays(1);
+        try (CoachingStore store = new CoachingStore(app)) {
+            store.saveWeight(next, decimal(ROLLOVER_WEIGHT));
+        }
+        page = openFromMy(launchHome());
+        BodyProfileActivity original = page;
+        tap(row(next).findViewById(R.id.profile_row_edit));
+        input(0, "83.46");
+        input(3, "169.9");
+        check(row(next).findViewById(R.id.profile_row_delete) != null
+                        && !page.findViewById(R.id.profile_fat).isShown()
+                        && !page.findViewById(R.id.profile_muscle).isShown(), "future editor before midnight");
+        int pausesBeforeRollover = pauses;
+
+        long originalElapsed = SystemClock.elapsedRealtime();
+        long originalTime = System.currentTimeMillis();
+        boolean automatic = Settings.Global.getInt(app.getContentResolver(), Settings.Global.AUTO_TIME, 0) != 0;
+        if (automatic) timeCommand("set_auto_detection_enabled false");
+        try {
+            signal("FOREGROUND_ROLLOVER " + today + " -> " + next);
+            setClock(SystemClock.elapsedRealtime(), next.atTime(12, 0).atZone(ZoneId.systemDefault())
+                    .toInstant().toEpochMilli());
+            await(() -> LocalDate.now().equals(next) && resumed == original && original.hasWindowFocus()
+                    && row(next) != null && row(next).findViewById(R.id.profile_row_delete) == null
+                    && original.findViewById(R.id.profile_fat).isShown()
+                    && original.findViewById(R.id.profile_muscle).isShown(), "same foreground editor updates after date change");
+            check(pauses == pausesBeforeRollover && raw(0).equals("83.46") && raw(3).equals("169.9")
+                    && text(page.findViewById(R.id.profile_selected)).equals(app.getString(R.string.record_date,
+                            ExerciseRecordsDates.format(next, next))), "selection and drafts survive without resuming");
+            check(CoachingStore.readProfile(app).value(Field.WEIGHT, next).number().compareTo(decimal(ROLLOVER_WEIGHT)) == 0,
+                    "date change did not save the draft");
+            save(1, "26.4");
+            check(CoachingStore.readProfile(app).value(Field.FAT, next).number().compareTo(decimal("26.4")) == 0
+                    && raw(0).equals("83.46") && raw(3).equals("169.9"), "arrived date accepts composition without saving other drafts");
+        } finally {
+            try {
+                setClock(originalElapsed, originalTime);
+            } finally {
+                if (automatic) timeCommand("set_auto_detection_enabled true");
+            }
+        }
+        await(() -> LocalDate.now().equals(today), "original date restored");
+    }
+
+    private void setClock(long elapsed, long millis) throws Exception {
+        timeCommand("set_time_state_for_tests --elapsed_realtime " + elapsed
+                + " --unix_epoch_time " + millis + " --user_should_confirm_time false");
+    }
+
+    private void timeCommand(String command) throws Exception {
+        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand("cmd time_detector " + command + " 2>&1 && echo ok"))) {
+            String response = new String(output.readAllBytes(), StandardCharsets.UTF_8).trim();
+            check(response.endsWith("ok"), "time_detector " + command + " returned " + response);
         }
     }
 
@@ -1622,7 +1769,10 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     @Override public void onActivityResumed(Activity activity) { resumed = activity; }
-    @Override public void onActivityPaused(Activity activity) { if (resumed == activity) resumed = null; }
+    @Override public void onActivityPaused(Activity activity) {
+        pauses++;
+        if (resumed == activity) resumed = null;
+    }
     @Override public void onActivityCreated(Activity activity, Bundle state) {}
     @Override public void onActivityStarted(Activity activity) {}
     @Override public void onActivityStopped(Activity activity) {}

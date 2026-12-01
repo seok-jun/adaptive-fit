@@ -3,6 +3,11 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -33,6 +38,11 @@ public final class BodyProfileActivity extends Activity {
 
     private final Map<Field, Editor> editors = new EnumMap<>(Field.class);
     private final Map<Field, String> dirty = new EnumMap<>(Field.class);
+    private final BroadcastReceiver dateChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!LocalDate.now().equals(today)) refresh();
+        }
+    };
     private CoachingStore records;
     private CoachingStore.Profile profile;
     private LocalDate selected;
@@ -117,9 +127,26 @@ public final class BodyProfileActivity extends Activity {
         column.addView(history);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter changes = new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        changes.addAction(Intent.ACTION_TIME_CHANGED);
+        changes.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(dateChanges, changes, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(dateChanges, changes);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         refresh();
+    }
+
+    @Override protected void onStop() {
+        unregisterReceiver(dateChanges);
+        super.onStop();
     }
 
     private void refresh() {

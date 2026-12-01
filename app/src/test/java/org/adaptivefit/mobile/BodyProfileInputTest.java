@@ -46,6 +46,10 @@ public class BodyProfileInputTest {
         }
     }
 
+    @Test public void supplementaryPlaneDigitsFailAsInvalidNumbers() {
+        rejects(BodyProfileInput.Field.WEIGHT, "𝟠𝟘", '.', BodyProfileInput.Reason.NUMBER);
+    }
+
     private static String parse(BodyProfileInput.Field field, String value, char separator) {
         return BodyProfileInput.parse(field, value, separator).toPlainString();
     }

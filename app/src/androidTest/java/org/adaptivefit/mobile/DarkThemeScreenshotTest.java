@@ -156,7 +156,12 @@ public class DarkThemeScreenshotTest extends Instrumentation {
         CompletableFuture<WindowSample> frame = new CompletableFuture<>();
         onMain(() -> {
             verifyTheme(activity, name);
-            ScrollView root = (ScrollView) content(activity).getChildAt(0);
+            View candidate = content(activity).getChildAt(0);
+            if (candidate instanceof ViewGroup tabs && tabs.findViewById(R.id.top_level_tabs) != null) {
+                candidate = tabs.getChildAt(0);
+            }
+            require(candidate instanceof ScrollView, name + " scroll root");
+            ScrollView root = (ScrollView) candidate;
             require(findText(root, TextView.class, heading) != null, name + " screen heading");
             require(root.getBackground() instanceof ColorDrawable background && background.getColor() == canvas,
                     name + " root canvas drawable");

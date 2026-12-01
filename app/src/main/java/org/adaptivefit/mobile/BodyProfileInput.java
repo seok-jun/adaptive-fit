@@ -55,7 +55,13 @@ final class BodyProfileInput {
         }
         plain = plain.replace(separator, '.');
         if (!DECIMAL.matcher(plain).matches()) throw new Invalid(Reason.NUMBER);
-        return field.validate(new BigDecimal(plain));
+        BigDecimal number;
+        try {
+            number = new BigDecimal(plain);
+        } catch (NumberFormatException invalid) {
+            throw new Invalid(Reason.NUMBER);
+        }
+        return field.validate(number);
     }
 
     private BodyProfileInput() {}
