@@ -36,6 +36,8 @@ public final class BodyProfileActivity extends Activity {
 
     private record Editor(LinearLayout group, EditText input, TextView confirmed, TextView status, int label) {}
 
+    private record DeleteConfirmation(LocalDate day, AlertDialog dialog) {}
+
     private final Map<Field, Editor> editors = new EnumMap<>(Field.class);
     private final Map<Field, String> dirty = new EnumMap<>(Field.class);
     private final BroadcastReceiver dateChanges = new BroadcastReceiver() {
@@ -49,6 +51,7 @@ public final class BodyProfileActivity extends Activity {
     private LocalDate baseline;
     private LocalDate today;
     private LocalDate failedDeletion;
+    private DeleteConfirmation deleteConfirmation;
     private boolean readFailed;
     private boolean loadingInput;
     private ScrollView scroll;
@@ -145,12 +148,16 @@ public final class BodyProfileActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        dismissDeleteConfirmation();
         unregisterReceiver(dateChanges);
         super.onStop();
     }
 
     private void refresh() {
         today = LocalDate.now();
+        if (deleteConfirmation != null && !deleteConfirmation.day().isAfter(today)) {
+            dismissDeleteConfirmation();
+        }
         if (failedDeletion != null && !failedDeletion.isAfter(today)) {
             failedDeletion = null;
             historyStatus.setText(R.string.profile_delete_unavailable);
@@ -379,11 +386,33 @@ public final class BodyProfileActivity extends Activity {
     }
 
     private void confirmDelete(LocalDate day) {
-        new AlertDialog.Builder(this)
+        if (!day.isAfter(LocalDate.now())) {
+            refresh();
+            return;
+        }
+        dismissDeleteConfirmation();
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setMessage(getString(R.string.profile_delete_message, date(day)))
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.profile_delete, (dialog, which) -> delete(day))
-                .show();
+                .setPositiveButton(R.string.profile_delete, (confirmed, which) -> {
+                    if (deleteConfirmation == null || deleteConfirmation.dialog() != confirmed) return;
+                    dismissDeleteConfirmation();
+                    delete(day);
+                })
+                .create();
+        dialog.setOnDismissListener(dismissed -> {
+            if (deleteConfirmation != null && deleteConfirmation.dialog() == dismissed) {
+                deleteConfirmation = null;
+            }
+        });
+        deleteConfirmation = new DeleteConfirmation(day, dialog);
+        dialog.show();
+    }
+
+    private void dismissDeleteConfirmation() {
+        DeleteConfirmation pending = deleteConfirmation;
+        deleteConfirmation = null;
+        if (pending != null) pending.dialog().dismiss();
     }
 
     private void delete(LocalDate day) {

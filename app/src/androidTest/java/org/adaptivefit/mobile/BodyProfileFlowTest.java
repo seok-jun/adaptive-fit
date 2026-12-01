@@ -58,6 +58,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -141,7 +142,9 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 case "coach" -> coach(unexpected);
                 default -> throw new AssertionError("Select a phase");
             }
-            check(today.equals(LocalDate.now()), "local date remained fixed for phase");
+            if (!"foregroundRollover".equals(phase)) {
+                check(today.equals(LocalDate.now()), "local date remained fixed for phase");
+            }
             check(unexpected.get() == 0, "unexpected provider request");
             result.putString("stream", "\nPASS body profile " + phase + " on " + today + "\n");
             code = Activity.RESULT_OK;
@@ -1155,35 +1158,41 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
                 "foreground rollover requires API 34 shell error output");
         LocalDate next = today.plusDays(1);
-        try (CoachingStore store = new CoachingStore(app)) {
-            store.saveWeight(next, decimal(ROLLOVER_WEIGHT));
-        }
-        page = openFromMy(launchHome());
-        BodyProfileActivity original = page;
-        tap(row(next).findViewById(R.id.profile_row_edit));
-        input(0, "83.46");
-        input(3, "169.9");
-        check(row(next).findViewById(R.id.profile_row_delete) != null
-                        && !page.findViewById(R.id.profile_fat).isShown()
-                        && !page.findViewById(R.id.profile_muscle).isShown(), "future editor before midnight");
-        int pausesBeforeRollover = pauses;
 
         long originalElapsed = SystemClock.elapsedRealtime();
         long originalTime = System.currentTimeMillis();
+        ZoneId zone = ZoneId.systemDefault();
+        long fixtureStart = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli();
         boolean automatic = isAutomaticTimeEnabled();
         // Resources close in reverse order and preserve the phase failure if either restore fails.
         try (AutoCloseable restoreAutomaticTime = () -> {
                  if (automatic) setAutomaticTime(true);
              };
-             AutoCloseable restoreClock = () -> setClock(originalElapsed, originalTime, today)) {
+             AutoCloseable restoreClock = () -> setClock(originalElapsed, originalTime)) {
             if (automatic) setAutomaticTime(false);
+            setClock(SystemClock.elapsedRealtime(), fixtureStart);
+            try (CoachingStore store = new CoachingStore(app)) {
+                store.saveWeight(next, decimal(ROLLOVER_WEIGHT));
+            }
+            page = openFromMy(launchHome());
+            BodyProfileActivity original = page;
+            tap(row(next).findViewById(R.id.profile_row_edit));
+            input(0, "83.46");
+            input(3, "169.9");
+            check(row(next).findViewById(R.id.profile_row_delete) != null
+                            && !original.findViewById(R.id.profile_fat).isShown()
+                            && !original.findViewById(R.id.profile_muscle).isShown(), "future editor before midnight");
+            View confirmation = openDeleteConfirmation(next);
+            int pausesBeforeRollover = pauses;
+
             signal("FOREGROUND_ROLLOVER " + today + " -> " + next);
-            setClock(SystemClock.elapsedRealtime(), next.atTime(12, 0).atZone(ZoneId.systemDefault())
-                    .toInstant().toEpochMilli(), next);
+            setClock(SystemClock.elapsedRealtime(), next.atTime(12, 0).atZone(zone).toInstant().toEpochMilli());
             await(() -> LocalDate.now().equals(next) && resumed == original && original.hasWindowFocus()
+                    && !confirmation.isAttachedToWindow()
                     && row(next) != null && row(next).findViewById(R.id.profile_row_delete) == null
                     && original.findViewById(R.id.profile_fat).isShown()
-                    && original.findViewById(R.id.profile_muscle).isShown(), "same foreground editor updates after date change");
+                    && original.findViewById(R.id.profile_muscle).isShown(),
+                    "date change closes delete confirmation and updates the same foreground editor");
             check(pauses == pausesBeforeRollover && raw(0).equals("83.46") && raw(3).equals("169.9")
                     && text(page.findViewById(R.id.profile_selected)).equals(app.getString(R.string.record_date,
                             ExerciseRecordsDates.format(next, next))), "selection and drafts survive without resuming");
@@ -1192,18 +1201,42 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             save(1, "26.4");
             check(CoachingStore.readProfile(app).value(Field.FAT, next).number().compareTo(decimal("26.4")) == 0
                     && raw(0).equals("83.46") && raw(3).equals("169.9"), "arrived date accepts composition without saving other drafts");
+
+            setClock(SystemClock.elapsedRealtime(), fixtureStart);
+            await(() -> LocalDate.now().equals(today) && original.hasWindowFocus()
+                    && !confirmation.isAttachedToWindow() && row(next) != null
+                    && row(next).findViewById(R.id.profile_row_delete) != null,
+                    "return to the preceding date requires a new delete confirmation");
+
+            View beforeStop = openDeleteConfirmation(next);
+            runOnMainSync(() -> original.startActivity(new Intent(original, MyPageActivity.class)));
+            MyPageActivity cover = screen(MyPageActivity.class);
+            await(() -> !beforeStop.isAttachedToWindow(), "onStop removes the delete window");
+            runOnMainSync(cover::finish);
+            await(() -> resumed == original && original.hasWindowFocus(), "same editor resumes without the delete window");
+
+            View beforeRecreate = openDeleteConfirmation(next);
+            runOnMainSync(original::recreate);
+            await(() -> resumed instanceof BodyProfileActivity && resumed != original && resumed.hasWindowFocus()
+                    && original.isDestroyed() && !beforeRecreate.isAttachedToWindow(),
+                    "recreated editor has no pending delete window");
+            page = (BodyProfileActivity) resumed;
+            check(raw(0).equals("83.46") && raw(3).equals("169.9")
+                    && CoachingStore.readProfile(app).value(Field.WEIGHT, next).number().compareTo(decimal(ROLLOVER_WEIGHT)) == 0,
+                    "activity stop and recreation preserve drafts and saved weight");
+            signal("DELETE_CONFIRMATION_CLOSED rollover, clock rollback, stop, recreation");
         }
-        await(() -> LocalDate.now().equals(today), "original date restored");
     }
 
-    private void setClock(long elapsed, long millis, LocalDate date) throws Exception {
+    private void setClock(long elapsed, long millis) throws Exception {
         timeCommand("set_time_state_for_tests --elapsed_realtime " + elapsed
                 + " --unix_epoch_time " + millis + " --user_should_confirm_time false");
         await(() -> {
             long expected = millis + (SystemClock.elapsedRealtime() - elapsed);
+            LocalDate expectedDate = Instant.ofEpochMilli(expected).atZone(ZoneId.systemDefault()).toLocalDate();
             return Math.abs(System.currentTimeMillis() - expected) <= CLOCK_TOLERANCE_MILLIS
-                    && LocalDate.now().equals(date);
-        }, "time_detector clock reaches " + date + " near epoch millis " + millis);
+                    && LocalDate.now().equals(expectedDate);
+        }, "time_detector clock reaches epoch millis " + millis + " plus elapsed time and its local date");
     }
 
     private boolean isAutomaticTimeEnabled() {
@@ -1726,15 +1759,26 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
 
     @TargetApi(29)
     private void confirm(LocalDate day, boolean delete) throws Exception {
+        View window = openDeleteConfirmation(day);
+        tap(window.findViewById(delete ? android.R.id.button1 : android.R.id.button2));
+    }
+
+    @TargetApi(29)
+    private View openDeleteConfirmation(LocalDate day) throws Exception {
         tap(row(day).findViewById(R.id.profile_row_delete));
-        AtomicReference<View> action = new AtomicReference<>();
-        runOnMainSync(() -> {
+        AtomicReference<View> confirmation = new AtomicReference<>();
+        await(() -> {
             for (View window : WindowInspector.getGlobalWindowViews()) {
-                View button = window.findViewById(delete ? android.R.id.button1 : android.R.id.button2);
-                if (button != null && button.isShown()) action.set(button);
+                View button = window.findViewById(android.R.id.button1);
+                if (window.hasWindowFocus() && button != null && button.isShown() && button.isEnabled()
+                        && text(button).equals(app.getString(R.string.profile_delete))) {
+                    confirmation.set(window);
+                    return true;
+                }
             }
-        });
-        tap(action.get());
+            return false;
+        }, "focused delete confirmation for " + day);
+        return confirmation.get();
     }
 
     private static View findText(Activity activity, String value) {
