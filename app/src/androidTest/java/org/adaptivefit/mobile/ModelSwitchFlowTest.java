@@ -552,7 +552,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private void assertCleanCatalog() throws Exception {
         String catalog = catalogText();
         check(catalog.contains(CATALOG_MODEL) && !catalog.contains(ECHO), "catalog filter dropped valid ID or kept echo");
-        clean(catalog);
+        // The private catalog includes seal fingerprints for ownership checks.
+        check(catalog.equals(redactKeyMaterial(catalog)), "key material reached the private catalog");
     }
 
     private String catalogText() throws IOException {
@@ -942,13 +943,13 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         back(host);
         check(admitted.get() == 2, "viewing plus two explicit refreshes did not produce exactly two GETs");
 
-        displayMatrix(host);
+        displayMatrix();
         stage = "check diagnostic log after display fixtures";
         check(admitted.get() == 2, "display cases caused HTTP");
         verifyDiagnosticLog();
     }
 
-    private void displayMatrix(SettingsActivity host) throws Exception {
+    private void displayMatrix() throws Exception {
         int fixture = 0;
         for (String id : List.of("gpt-6.9-sol", OPENAI_MODEL, "claude-sonnet-9-20261001", "claude-haiku-v2.1",
                 ECHO, "claude-" + CLAUDE_FRAGMENT.substring(0, 10), "gpt-a1b2c3d4e5f6g7h8",
@@ -975,12 +976,17 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 back(my);
                 back(dashboard);
                 cleanTree(ui(() -> dashboard.getWindow().getDecorView()));
-                onMain(dashboard::finish, "finish display fixture DashboardActivity");
-                awaitUi(host::hasWindowFocus, "original SettingsActivity regains focus after display fixture");
+                // Back from My reorders Home to the front, leaving My in the fixture task.
+                onMain(() -> {
+                    my.finish();
+                    dashboard.finish();
+                }, "finish display fixture activities");
+                awaitUi(() -> my.isDestroyed() && dashboard.isDestroyed(), "display fixture activities destroyed");
             }
         }
         CoachSettings.save(app, OPENAI, OPENAI_MODEL, "fixtureunknown", List.of("low", "fixtureunknown"),
                 false, OPENAI_KEY);
+        SettingsActivity host = launch(SettingsActivity.class);
         CoachModelSettingsActivity unknown = editor(host);
         check(treeContains(unknown, "저장된 추론 수준") && !enabled(unknown, R.id.model_switch_save),
                 "unknown effort was exposed or selected");
@@ -1332,10 +1338,13 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private static String redact(String text) {
         if (text == null) return "";
-        String keysRemoved = text.replace(OPENAI_KEY, "[redacted]").replace(CLAUDE_KEY, "[redacted]")
+        return SEAL.matcher(redactKeyMaterial(text)).replaceAll("[redacted]");
+    }
+
+    private static String redactKeyMaterial(String text) {
+        return text.replace(OPENAI_KEY, "[redacted]").replace(CLAUDE_KEY, "[redacted]")
                 .replace(SECOND_CLAUDE_KEY, "[redacted]").replace(CLAUDE_FRAGMENT, "[redacted]")
                 .replace(CLAUDE_FRAGMENT.substring(0, 10), "[redacted]");
-        return SEAL.matcher(keysRemoved).replaceAll("[redacted]");
     }
 
     private Map<String, byte[]> storedFiles() throws IOException {
