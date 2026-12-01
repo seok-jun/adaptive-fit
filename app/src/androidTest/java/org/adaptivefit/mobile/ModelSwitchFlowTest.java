@@ -554,7 +554,55 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             http.script(exchange -> { countGet(exchange, CoachHttp.ANTHROPIC); return list(false, null, CATALOG_MODEL); });
             clickRefresh(replacement);
             text(replacement, R.id.model_switch_model, CATALOG_MODEL);
+
+            stage = "open model picker, same key catalog reordered while paused";
+            stalePickerAfterCatalogChange(replacement, CLAUDE_SNAPSHOT, CATALOG_MODEL, CLAUDE_MODEL);
+            stage = "open model picker, same key catalog shortened while paused";
+            stalePickerAfterCatalogChange(replacement, CATALOG_MODEL);
         }
+    }
+
+    private void stalePickerAfterCatalogChange(CoachModelSettingsActivity original, String... updatedIds)
+            throws Exception {
+        int requests = http.opened.size();
+        List<String> initialIds = List.of(CATALOG_MODEL, CLAUDE_MODEL, CLAUDE_SNAPSHOT);
+        http.script(exchange -> list(false, null, initialIds.toArray(String[]::new)));
+        clickRefresh(original);
+        CoachSettings.ModelOption before = option(CLAUDE);
+        check(before.choices().stream().map(CoachSettings.ModelChoice::title).collect(Collectors.toList())
+                .equals(initialIds), "initial picker row order");
+        pickModel(original, CLAUDE_MODEL);
+        text(original, R.id.model_switch_model, CLAUDE_MODEL);
+        openModelDialog(original);
+        AccessibilityNodeInfo oldRow = modelPickerRow(CLAUDE_SNAPSHOT);
+        check(oldRow.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK),
+                "old picker row was not actionable before leaving");
+
+        SettingsActivity overlay = settingsOver(original);
+        CoachModelSettingsActivity other = editor(overlay);
+        http.script(exchange -> list(false, null, updatedIds));
+        clickRefresh(other);
+        CoachSettings.ModelOption updated = option(CLAUDE);
+        check(updated.selection().same(before.selection())
+                        && !updated.catalogRevision().equals(before.catalogRevision())
+                        && updated.choices().stream().map(CoachSettings.ModelChoice::title)
+                                .collect(Collectors.toList()).equals(List.of(updatedIds)),
+                "other editor did not publish the expected catalog for the same selection");
+        back(overlay);
+        onMain(overlay::finish, "return to the original model editor");
+        // The old draft differs from the saved model, so this also waits for the new revision to bind.
+        text(original, R.id.model_switch_model, CATALOG_MODEL);
+        awaitUi(original::hasWindowFocus, "original editor regained focus without the old picker");
+        boolean accepted = platform("attempt old picker row click",
+                () -> oldRow.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+        check(!accepted, "old picker row still accepted input after return");
+        text(original, R.id.model_switch_model, CATALOG_MODEL);
+        pickModel(original, updatedIds[0]);
+        text(original, R.id.model_switch_model, updatedIds[0]);
+        check(http.opened.size() == requests + 2 && CATALOG_MODEL.equals(active().getString("model")),
+                "picker input added a request or changed the saved model");
+        countGet(http.opened.get(requests), CoachHttp.ANTHROPIC);
+        countGet(http.opened.get(requests + 1), CoachHttp.ANTHROPIC);
     }
 
     private boolean homeCardMatches(DashboardActivity home, String model, String effort, List<String> levels, int filled) {
@@ -1710,8 +1758,15 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void pickModel(Activity editor, String model) throws Exception {
         openModelDialog(editor);
+        Rect rowBounds = new Rect();
+        modelPickerRow(model).getBoundsInScreen(rowBounds);
+        tapScreen(rowBounds);
+        awaitUi(editor::hasWindowFocus, "model editor regains focus after the picker row tap");
+    }
+
+    private AccessibilityNodeInfo modelPickerRow(String model) throws Exception {
         String picker = targetState;
-        Rect rowBounds = awaitValue(() -> platform("read model picker rows", () -> {
+        return awaitValue(() -> platform("read model picker rows", () -> {
             AccessibilityNodeInfo root = activeWindow();
             String target = "target=model picker row";
             String opener = " opener={" + picker + "}";
@@ -1733,10 +1788,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             targetState = target + " screen=" + bounds + " visible=" + row.isVisibleToUser()
                     + " enabled=" + row.isEnabled() + scroll;
             return row.isVisibleToUser() && row.isEnabled() && !bounds.isEmpty() && viewport.contains(bounds)
-                    ? bounds : null;
+                    ? row : null;
         }), "exact model picker row visible and enabled");
-        tapScreen(rowBounds);
-        awaitUi(editor::hasWindowFocus, "model editor regains focus after the picker row tap");
     }
 
     private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo root, Predicate<AccessibilityNodeInfo> match) {

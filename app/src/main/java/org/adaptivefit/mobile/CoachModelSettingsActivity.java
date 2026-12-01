@@ -33,6 +33,7 @@ public final class CoachModelSettingsActivity extends Activity {
     private LinearLayout page;
     private CoachSettings.ModelSettings settings;
     private CoachSettings.ModelOption option;
+    private AlertDialog modelPicker;
     private CoachModels.Vendor vendor;
     private String effort;
     private int modelIndex = -1;
@@ -107,6 +108,7 @@ public final class CoachModelSettingsActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        dismissModelPicker();
         ++reading;
         cancelRefresh();
         confirmed = false;
@@ -155,6 +157,7 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void bind(CoachSettings.ModelSettings fresh) {
+        dismissModelPicker();
         settings = fresh;
         int status = message;
         CoachSettings.ModelOption selected = null;
@@ -288,7 +291,9 @@ public final class CoachModelSettingsActivity extends Activity {
     }
 
     private void chooseModel() {
-        String[] names = option.choices().stream().map(CoachSettings.ModelChoice::title).toArray(String[]::new);
+        if (!canChooseModel() || modelPicker != null) return;
+        CoachSettings.ModelOption displayed = option;
+        String[] names = displayed.choices().stream().map(CoachSettings.ModelChoice::title).toArray(String[]::new);
         ArrayAdapter<String> rows = new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, names) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 CheckedTextView row = (CheckedTextView) super.getView(position, recycled, parent);
@@ -299,17 +304,35 @@ public final class CoachModelSettingsActivity extends Activity {
                 return row;
             }
         };
-        new AlertDialog.Builder(this).setTitle(R.string.coach_settings_model)
+        modelPicker = new AlertDialog.Builder(this).setTitle(R.string.coach_settings_model)
                 .setSingleChoiceItems(rows, modelIndex, (dialog, index) -> {
+                    if (dialog != modelPicker || !modelPicker.isShowing()) return;
+                    dismissModelPicker();
+                    // The displayed option owns the slot, catalog revision, and immutable row mapping.
+                    if (displayed != option || !canChooseModel()
+                            || index < 0 || index >= displayed.choices().size()) return;
                     if (index != modelIndex) {
                         modelIndex = index;
                         effort = null;
                         effortSelected = false;
                         message = 0;
                     }
-                    dialog.dismiss();
                     render();
-                }).setNegativeButton(android.R.string.cancel, null).show();
+                }).setNegativeButton(android.R.string.cancel, null).create();
+        modelPicker.setOnDismissListener(dialog -> {
+            if (dialog == modelPicker) modelPicker = null;
+        });
+        modelPicker.show();
+    }
+
+    private boolean canChooseModel() {
+        return resumed && canEdit() && saveOperation == null && refresh == null && !option.choices().isEmpty();
+    }
+
+    private void dismissModelPicker() {
+        AlertDialog picker = modelPicker;
+        modelPicker = null;
+        if (picker != null) picker.dismiss();
     }
 
     private void refreshModels() {
@@ -468,7 +491,7 @@ public final class CoachModelSettingsActivity extends Activity {
         }
         if (!option.choices().isEmpty()) {
             button(R.id.model_switch_choose, getString(R.string.model_switch_choose), this::chooseModel)
-                    .setEnabled(canEdit() && !saving && refresh == null);
+                    .setEnabled(canChooseModel());
         }
         text(View.NO_ID, getString(R.string.coach_settings_effort), R.style.FitHeading, true);
         if (!effortSelected && option.effort() != null) {
