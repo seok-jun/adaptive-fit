@@ -333,6 +333,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             ViewGroup row = my.findViewById(id);
             reveal(row);
             String name = app.getString(MENU_TITLES[i]);
+            boolean opensAbility = row.getId() == R.id.my_ability;
             ui(() -> {
                 require(row.isAttachedToWindow() && row.getHeight() >= Foundation.size(my, R.dimen.touch)
                         && row.getWidth() >= Foundation.size(my, R.dimen.touch), "menu target at least 48dp");
@@ -343,6 +344,9 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 if (id == R.id.my_settings) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
                             && name.contentEquals(node.getContentDescription()), "Settings is an accessible entry");
+                } else if (opensAbility) {
+                    require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
+                            && name.contentEquals(node.getContentDescription()), "ability menu accessible and available");
                 } else {
                     TextView status = (TextView) row.getChildAt(1);
                     String unavailable = app.getString(R.string.my_unavailable);
@@ -362,6 +366,10 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 screen(SettingsActivity.class);
                 back();
                 require(screen(MyPageActivity.class) == my, "Settings Back returns to My");
+            } else if (opensAbility) {
+                screen(AbilityActivity.class);
+                back();
+                require(screen(MyPageActivity.class) == my, "ability returns to its parent");
             } else {
                 require(screen(MyPageActivity.class) == my, "placeholder must not launch another screen");
             }
