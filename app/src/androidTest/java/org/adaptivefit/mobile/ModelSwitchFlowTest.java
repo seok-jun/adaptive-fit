@@ -1,5 +1,6 @@
 package org.adaptivefit.mobile;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
@@ -9,7 +10,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -17,11 +20,14 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.RadioButton;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -44,6 +50,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -64,13 +71,16 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private static final String EXERCISE = "벤치 프레스";
     private static final List<String> LEVELS = List.of("low", "medium", "high");
     private static final String INFO = "model_switch_fixture";
+    private static final long UI_TIMEOUT = 8000;
     private final AtomicInteger decrypts = new AtomicInteger();
     private final AtomicInteger admitted = new AtomicInteger();
     private final List<Activity> activities = new ArrayList<>();
     private Bundle arguments;
     private Context app;
     private FakeHttp http;
+    private UiAutomation automation;
     private String stage = "setup";
+    private String targetState = "target=none screen=unavailable scroll=unavailable";
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -100,8 +110,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             result.putString("stream", "PASS model switch " + phase + (restart.isEmpty() ? "" : " " + restart) + "\n");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
-            result.putString("stream", "FAIL model switch " + stage + " · " + failure.getClass().getSimpleName()
-                    + (failure instanceof AssertionError ? " · " + redact(failure.getMessage()) : "") + "\n");
+            String diagnostic = failureDetails(failure);
+            result.putString("stream", diagnostic + captureFailure(diagnostic));
         } finally {
             CoachModelCatalog.beforeReplace = null;
             CoachSettings.modelCommit = null;
@@ -126,7 +136,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check(ui(() -> editor.findViewById(R.id.model_switch_choose) == null), "model change without a list");
         check(ui(() -> editor.getWindow().getDecorView().findViewWithTag("model_effort_none") == null),
                 "unsupported effort exposed");
-        tap(tag(editor, "model_effort_high"));
+        tapTag(editor, "model_effort_high");
         check(ui(() -> ((RadioButton) tag(editor, "model_effort_high")).isChecked()), "high not selected");
 
         stage = "A7 first commit failure keeps this draft, then retries";
@@ -146,7 +156,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             }
         };
         try {
-            tap(editor.findViewById(R.id.model_switch_save));
+            tap(editor, R.id.model_switch_save);
             text(editor, R.id.model_switch_status, app.getString(R.string.model_switch_save_failed));
             check(ui(editor::hasWindowFocus), "failed save closed the editor");
             check(ui(() -> ((RadioButton) tag(editor, "model_effort_high")).isChecked()), "failed save lost the draft");
@@ -156,8 +166,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         } finally {
             CoachSettings.modelCommit = null;
         }
-        tap(editor.findViewById(R.id.model_switch_save));
-        await(host::hasWindowFocus, "retry returns to Settings");
+        tap(editor, R.id.model_switch_save);
+        awaitUi(host::hasWindowFocus, "retry returns to Settings");
         JSONObject saved = active();
         sameSeal(v1, saved);
         check(!saved.has("number") && saved.getString("model").equals(OPENAI_MODEL)
@@ -203,13 +213,13 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check("high".equals(archived.getString("effort")), "failed draft leaked into a later successful write");
         CoachModelSettingsActivity switching = editor(host);
         decrypts.set(0);
-        tap(tag(switching, "model_vendor_OPENAI"));
+        tapTag(switching, "model_vendor_OPENAI");
         text(switching, R.id.model_switch_model, OPENAI_MODEL);
         check(decrypts.get() == 0 && !enabled(switching, R.id.model_switch_save), "unconfirmed archived key used");
-        tap(switching.findViewById(R.id.model_switch_confirm));
+        tap(switching, R.id.model_switch_confirm);
         check(decrypts.get() == 0, "confirmation read the key");
-        tap(switching.findViewById(R.id.model_switch_save));
-        await(host::hasWindowFocus, "archived switch returns to Settings");
+        tap(switching, R.id.model_switch_save);
+        awaitUi(host::hasWindowFocus, "archived switch returns to Settings");
         sameSeal(archived, active());
         check(Objects.equals(prior, prefs().getString("saved.2", null)), "archive move changed its original record");
         check(!active().has("number"), "v1 archived number changed");
@@ -225,9 +235,9 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         CoachModelSettingsActivity redacted = editor(host);
         text(redacted, R.id.model_switch_model, PLACEHOLDER);
         cleanTree(ui(() -> redacted.getWindow().getDecorView()));
-        tap(tag(redacted, "model_effort_high"));
-        tap(redacted.findViewById(R.id.model_switch_save));
-        await(host::hasWindowFocus, "redacted draft saves");
+        tapTag(redacted, "model_effort_high");
+        tap(redacted, R.id.model_switch_save);
+        awaitUi(host::hasWindowFocus, "redacted draft saves");
         check(active().getString("model").equals(ECHO) && active().getString("effort").equals("high"),
                 "redacted model lost its stored value");
         seed();
@@ -264,13 +274,12 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         clickRefresh(editor);
         check(admitted.get() == 1 && http.opened.size() == 1 && !enabled(editor, R.id.model_switch_save),
                 "OpenAI refresh count or missing model");
-        tap(editor.findViewById(R.id.model_switch_choose));
-        pickModel("gpt-6.2-sol");
+        pickModel(editor, "gpt-6.2-sol");
         text(editor, R.id.model_switch_model, "gpt-6.2-sol");
         check(!enabled(editor, R.id.model_switch_save), "old effort was silently copied to another model");
-        tap(tag(editor, "model_effort_high"));
-        tap(editor.findViewById(R.id.model_switch_save));
-        await(host::hasWindowFocus, "catalog choice saved");
+        tapTag(editor, "model_effort_high");
+        tap(editor, R.id.model_switch_save);
+        awaitUi(host::hasWindowFocus, "catalog choice saved");
         text(host, R.id.settings_model, "gpt-6.2-sol");
         check(admitted.get() == 1, "saving sent another request");
 
@@ -312,8 +321,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         awaitTag(legacy, "settings_consent_text");
         check(ui(() -> ((TextView) tag(legacy, "settings_consent_text")).getText().toString().contains("다시 동의하지 않아도")),
                 "legacy consent notice");
-        tap(tag(legacy, "settings_consent"));
-        tap(tag(legacy, "settings_save"));
+        tapTag(legacy, "settings_consent");
+        tapTag(legacy, "settings_save");
         await(() -> !old.optString("generation").equals(activeUnchecked().optString("generation")), "legacy reseal");
         JSONObject resealed = active();
         check(old.getInt("number") == resealed.getInt("number")
@@ -345,7 +354,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         CoachSettingsActivity legacyRevocation = open(host, R.id.settings_connection, CoachSettingsActivity.class);
         JSONObject beforeRevoke = active();
         int requests = admitted.get();
-        tap(tag(legacyRevocation, "settings_revoke"));
+        tapTag(legacyRevocation, "settings_revoke");
         await(() -> !activeUnchecked().optBoolean("consented", true), "legacy revocation");
         JSONObject revoked = active();
         check(revoked.getInt("number") == beforeRevoke.getInt("number")
@@ -380,7 +389,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             return pages.incrementAndGet() == 1 ? list(true, "fixture-next", CLAUDE_MODEL)
                     : FakeHttp.Answer.status(503, "{}");
         });
-        tap(editor.findViewById(R.id.model_switch_refresh));
+        tap(editor, R.id.model_switch_refresh);
         text(editor, R.id.model_switch_status, app.getString(R.string.coach_error_server));
         check(pages.get() == 2 && before.equals(catalogText()), "partial failure published a catalog");
 
@@ -388,7 +397,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check(dir.setWritable(false, false), "catalog file failure fixture");
         try {
             http.script(exchange -> { countGet(exchange, CoachHttp.ANTHROPIC); return list(false, null, CLAUDE_MODEL); });
-            tap(editor.findViewById(R.id.model_switch_refresh));
+            tap(editor, R.id.model_switch_refresh);
             text(editor, R.id.model_switch_status, app.getString(R.string.model_switch_refresh_failed));
             check(before.equals(catalogText()), "failed catalog write replaced last success");
         } finally {
@@ -434,7 +443,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         };
         try {
             http.script(exchange -> { countGet(exchange, CoachHttp.ANTHROPIC); return list(false, null, CLAUDE_MODEL); });
-            tap(oldEditor.findViewById(R.id.model_switch_refresh));
+            tap(oldEditor, R.id.model_switch_refresh);
             check(staged.await(8, TimeUnit.SECONDS), "old catalog staged before final lock");
             back(host);
             CoachModelSettingsActivity fresh = editor(host);
@@ -478,18 +487,17 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     }
 
     private void clickRefresh(Activity editor) throws Exception {
-        tap(editor.findViewById(R.id.model_switch_refresh));
+        tap(editor, R.id.model_switch_refresh);
         text(editor, R.id.model_switch_status, app.getString(R.string.model_switch_updated));
         await(() -> enabled(editor, R.id.model_switch_refresh), "refresh button re-enabled");
     }
 
     private void inspectCatalogDialog(Activity activity) throws Exception {
-        tap(activity.findViewById(R.id.model_switch_choose));
-        UiAutomation window = getUiAutomation();
-        long stop = SystemClock.uptimeMillis() + 8000;
+        openModelDialog(activity);
+        long stop = SystemClock.uptimeMillis() + UI_TIMEOUT;
         boolean found = false;
         do {
-            AccessibilityNodeInfo root = window.getRootInActiveWindow();
+            AccessibilityNodeInfo root = activeWindow();
             if (root != null) found = inspectCatalogNodes(root);
             if (!found) SystemClock.sleep(25);
         } while (!found && SystemClock.uptimeMillis() < stop);
@@ -565,17 +573,17 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         int automaticCalls = http.opened.size();
         MainActivity workout = launch(MainActivity.class);
         View exercise = ui(() -> buttonNamed(workout.getWindow().getDecorView(), EXERCISE));
-        tap(exercise);
+        tap(exercise, "workout exercise button");
         try {
             check(replying.await(8, TimeUnit.SECONDS), "automatic request not holding a reply");
             assertPost(http.last(), OPENAI, OPENAI_MODEL, "high");
             SettingsActivity host = settingsOver(workout);
             CoachModelSettingsActivity fresh = editor(host);
-            tap(tag(fresh, "model_vendor_ANTHROPIC"));
-            tap(fresh.findViewById(R.id.model_switch_confirm));
-            tap(tag(fresh, "model_effort_medium"));
-            tap(fresh.findViewById(R.id.model_switch_save));
-            await(host::hasWindowFocus, "fast change returns to Settings");
+            tapTag(fresh, "model_vendor_ANTHROPIC");
+            tap(fresh, R.id.model_switch_confirm);
+            tapTag(fresh, "model_effort_medium");
+            tap(fresh, R.id.model_switch_save);
+            awaitUi(host::hasWindowFocus, "fast change returns to Settings");
             back(workout);
             check(http.opened.size() == automaticCalls + 1, "same workout rebound with a second send");
             release.countDown();
@@ -614,7 +622,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         awaitTag(manual, "daily_apply");
         switchTo(CLAUDE, "low");
         runOnMainSync(() -> ((EditText) tag(manual, "daily_kg")).setText("47.5"));
-        tap(tag(manual, "daily_apply"));
+        tapTag(manual, "daily_apply");
         await(() -> {
             try (WorkoutStore store = new WorkoutStore(app)) {
                 DailyCoach.Target saved = new DailyGoals(store).target(EXERCISE, LocalDate.now());
@@ -773,13 +781,13 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void sendQuestion(DailyCoachActivity activity) throws Exception {
         int posts = admitted.get();
-        tap(tag(activity, "daily_suggest_0"));
+        tapTag(activity, "daily_suggest_0");
         check(ui(activity::hasWindowFocus) && admitted.get() >= posts, "question left the caller");
     }
 
     private void awaitConnection(DailyCoachActivity activity, String part) throws Exception {
         View label = awaitTag(activity, "daily_connection");
-        await(() -> ((TextView) label).getText().toString().contains(part), "manual connection display");
+        awaitUi(() -> ((TextView) label).getText().toString().contains(part), "manual connection display");
         expose(label);
         check(ui(() -> {
             AccessibilityNodeInfo node = label.createAccessibilityNodeInfo();
@@ -861,9 +869,9 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         check(treeContains(editor, "다시 동의하지 않아도"), "editor consent notice");
         verifyAction(tag(editor, "model_vendor_OPENAI"), "OpenAI", "RadioButton", true, true);
         verifyAction(tag(editor, "model_vendor_ANTHROPIC"), "Anthropic Claude", "RadioButton", true, false);
-        tap(tag(editor, "model_vendor_ANTHROPIC"));
+        tapTag(editor, "model_vendor_ANTHROPIC");
         check(!enabled(editor, R.id.model_switch_save), "multiple archived keys silently selected");
-        View next = tag(editor, "model_key_2");
+        View next = awaitTag(editor, "model_key_2");
         capture(editor, next, "selection");
         decrypts.set(0);
         tap(next);
@@ -876,18 +884,18 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         text(editor, R.id.model_switch_model, PLACEHOLDER);
         check(!enabled(editor, R.id.model_switch_refresh) && decrypts.get() == 0
                 && !treeContains(editor, "12345"), "unconfirmed recreation used key material");
-        tap(tag(editor, "model_key_1"));
+        tapTag(editor, "model_key_1");
         text(editor, R.id.model_switch_model, "claude-sonnet-9-preview-latest-instruct-turbo-2026-10-01");
         assertTextFit(editor.findViewById(R.id.model_switch_model));
         check(decrypts.get() == 0 && http.opened.isEmpty(), "choosing before confirmation read key or network");
-        tap(editor.findViewById(R.id.model_switch_confirm));
+        tap(editor, R.id.model_switch_confirm);
         verifyAction(editor.findViewById(R.id.model_switch_confirm), "이 키의 전송 동의를 확인했어요", "CheckBox", true, true);
         http.script(exchange -> { countGet(exchange, CoachHttp.ANTHROPIC); return list(false, null, CLAUDE_MODEL); });
         clickRefresh(editor);
         check(!enabled(editor, R.id.model_switch_save), "missing saved model allowed commit");
         capture(editor, editor.findViewById(R.id.model_switch_model), "missing");
         http.script(exchange -> { countGet(exchange, CoachHttp.ANTHROPIC); return FakeHttp.Answer.status(401, "{}"); });
-        tap(editor.findViewById(R.id.model_switch_refresh));
+        tap(editor, R.id.model_switch_refresh);
         text(editor, R.id.model_switch_status, app.getString(R.string.coach_error_auth));
         capture(editor, editor.findViewById(R.id.model_switch_status), "error");
         cleanTree(ui(() -> layoutHost.getWindow().getDecorView()));
@@ -911,7 +919,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 if (cold) CoachSettings.reload();
                 DashboardActivity dashboard = launch(DashboardActivity.class);
                 View cardModel = awaitTag(dashboard, "coach_card_model");
-                await(() -> display.contentEquals(((TextView) cardModel).getText()), "dashboard model display");
+                awaitUi(() -> display.contentEquals(((TextView) cardModel).getText()), "dashboard model display");
                 cleanTree(ui(() -> dashboard.getWindow().getDecorView()));
                 MyPageActivity my = open(dashboard, R.id.tab_my, MyPageActivity.class);
                 SettingsActivity summary = open(my, R.id.my_settings, SettingsActivity.class);
@@ -926,7 +934,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
                 back(dashboard);
                 cleanTree(ui(() -> dashboard.getWindow().getDecorView()));
                 runOnMainSync(dashboard::finish);
-                await(host::hasWindowFocus, "return after display fixture");
+                awaitUi(host::hasWindowFocus, "return after display fixture");
             }
         }
         CoachSettings.save(app, OPENAI, OPENAI_MODEL, "fixtureunknown", List.of("low", "fixtureunknown"),
@@ -982,77 +990,102 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             assertPost(http.last(), CLAUDE, ECHO, "high");
         } else {
             View status = awaitTag(manual, "daily_status");
-            await(() -> app.getString(R.string.daily_coach_no_provider).contentEquals(((TextView) status).getText()),
+            awaitUi(() -> app.getString(R.string.daily_coach_no_provider).contentEquals(((TextView) status).getText()),
                     "revocation unavailable detail");
         }
     }
 
     private void verifyOrdering(Activity editor) throws Exception {
-        ui(() -> {
+        EditorOrder order = ui(() -> {
             View first = editor.findViewById(R.id.model_switch_title);
             ViewGroup group = (ViewGroup) first.getParent();
             ArrayList<View> ordered = new ArrayList<>();
             group.addChildrenForAccessibility(ordered);
-            check(ordered.contains(first)
-                    && ordered.indexOf(first) < ordered.indexOf(editor.findViewById(R.id.model_switch_refresh))
-                    && ordered.indexOf(editor.findViewById(R.id.model_switch_refresh))
-                        < ordered.indexOf(editor.findViewById(R.id.model_switch_save))
-                    && ordered.indexOf(editor.findViewById(R.id.model_switch_save))
-                        < ordered.indexOf(editor.findViewById(R.id.model_switch_connection)), "editor traversal order");
+            String overlap = null;
             for (int i = 1; i < group.getChildCount(); i++) {
-                check(group.getChildAt(i - 1).getBottom() <= group.getChildAt(i).getTop(), "editor children overlap");
+                View before = group.getChildAt(i - 1);
+                View after = group.getChildAt(i);
+                if (before.getBottom() > after.getTop()) {
+                    overlap = targetSnapshot(before) + " with " + targetSnapshot(after);
+                    break;
+                }
             }
-            return null;
+            return new EditorOrder(ordered.indexOf(first), ordered.indexOf(editor.findViewById(R.id.model_switch_refresh)),
+                    ordered.indexOf(editor.findViewById(R.id.model_switch_save)),
+                    ordered.indexOf(editor.findViewById(R.id.model_switch_connection)), overlap);
         });
+        check(order.title() >= 0 && order.title() < order.refresh() && order.refresh() < order.save()
+                && order.save() < order.connection(), "editor traversal order " + order);
+        check(order.overlap() == null, "editor children overlap " + order.overlap());
     }
+
+    private record EditorOrder(int title, int refresh, int save, int connection, String overlap) {}
 
     private void verifyAction(View view, String name, String classSuffix, boolean checkable, boolean checked)
             throws Exception {
         assertTextFit(view);
-        ui(() -> {
+        ActionInfo action = ui(() -> {
             AccessibilityNodeInfo node = view.createAccessibilityNodeInfo();
-            check(node.isVisibleToUser() && node.isEnabled() && name.contentEquals(node.getText())
-                    && node.getClassName().toString().endsWith(classSuffix), "action accessibility label or role");
-            check(node.isCheckable() == checkable && (!checkable || node.isChecked() == checked), "selection semantics");
-            check(view.getHeight() >= Foundation.size(view.getContext(), R.dimen.touch), "control smaller than 48dp");
+            double tintContrast = Double.POSITIVE_INFINITY;
+            double drawnContrast = Double.POSITIVE_INFINITY;
             if (view instanceof CompoundButton choice) {
                 int tint = choice.getButtonTintList().getColorForState(choice.getDrawableState(), Color.TRANSPARENT);
                 int canvas = view.getContext().getColor(R.color.canvas);
-                check(contrast(tint, canvas) >= 3, "selection indicator contrast");
+                tintContrast = contrast(tint, canvas);
                 Bitmap indicator = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
-                android.graphics.Canvas capture = new android.graphics.Canvas(indicator);
-                capture.drawColor(canvas);
-                android.graphics.drawable.Drawable drawable = choice.getButtonDrawable().getConstantState()
-                        .newDrawable(view.getResources(), view.getContext().getTheme()).mutate();
-                drawable.setTint(tint);
-                drawable.setState(choice.getDrawableState());
-                drawable.setBounds(0, 0, 32, 32);
-                drawable.draw(capture);
-                double rendered = 1;
-                for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
-                    rendered = Math.max(rendered, contrast(indicator.getPixel(x, y), canvas));
+                try {
+                    android.graphics.Canvas capture = new android.graphics.Canvas(indicator);
+                    capture.drawColor(canvas);
+                    android.graphics.drawable.Drawable drawable = choice.getButtonDrawable().getConstantState()
+                            .newDrawable(view.getResources(), view.getContext().getTheme()).mutate();
+                    drawable.setTint(tint);
+                    drawable.setState(choice.getDrawableState());
+                    drawable.setBounds(0, 0, 32, 32);
+                    drawable.draw(capture);
+                    drawnContrast = 1;
+                    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+                        drawnContrast = Math.max(drawnContrast, contrast(indicator.getPixel(x, y), canvas));
+                    }
+                } finally {
+                    indicator.recycle();
                 }
-                indicator.recycle();
-                check(rendered >= 3, "rendered selection indicator contrast");
             }
-            return null;
+            return new ActionInfo(node.isVisibleToUser(), node.isEnabled(), Objects.toString(node.getText(), ""),
+                    Objects.toString(node.getClassName(), ""), node.isCheckable(), node.isChecked(), view.getHeight(),
+                    Foundation.size(view.getContext(), R.dimen.touch), tintContrast, drawnContrast);
         });
+        check(action.visible() && action.enabled() && name.equals(action.label()) && action.role().endsWith(classSuffix),
+                "action accessibility label or role");
+        check(action.checkable() == checkable && (!checkable || action.checked() == checked), "selection semantics");
+        check(action.height() >= action.minHeight(), "control smaller than 48dp");
+        check(action.tintContrast() >= 3, "selection indicator contrast");
+        check(action.drawnContrast() >= 3, "rendered selection indicator contrast");
     }
+
+    private record ActionInfo(boolean visible, boolean enabled, String label, String role,
+                              boolean checkable, boolean checked, int height, int minHeight,
+                              double tintContrast, double drawnContrast) {}
 
     private void assertTextFit(View view) throws Exception {
         expose(view);
-        ui(() -> {
+        TextFit fit = ui(() -> {
             TextView text = (TextView) view;
             android.text.Layout layout = text.getLayout();
-            check(layout != null && layout.getLineCount() > 0, "text layout missing");
-            check(layout.getLineEnd(layout.getLineCount() - 1) == text.getText().length(), "last character missing");
-            for (int i = 0; i < layout.getLineCount(); i++) check(layout.getEllipsisCount(i) == 0, "text ellipsized");
+            int lines = layout == null ? 0 : layout.getLineCount();
+            int ellipsized = 0;
+            for (int i = 0; i < lines; i++) ellipsized += layout.getEllipsisCount(i);
             int surface = text instanceof CompoundButton ? R.color.canvas
                     : text instanceof android.widget.Button ? R.color.action_secondary : R.color.canvas;
-            check(contrast(text.getCurrentTextColor(), text.getContext().getColor(surface)) >= 4.5, "text contrast");
-            return null;
+            return new TextFit(lines, lines == 0 ? -1 : layout.getLineEnd(lines - 1), text.getText().length(),
+                    ellipsized, contrast(text.getCurrentTextColor(), text.getContext().getColor(surface)));
         });
+        check(fit.lines() > 0, "text layout missing");
+        check(fit.lastEnd() == fit.length(), "last character missing");
+        check(fit.ellipsized() == 0, "text ellipsized");
+        check(fit.contrast() >= 4.5, "text contrast");
     }
+
+    private record TextFit(int lines, int lastEnd, int length, int ellipsized, double contrast) {}
 
     private static double contrast(int a, int b) {
         double first = luminance(a);
@@ -1071,9 +1104,6 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void capture(Activity activity, View section, String name) throws Exception {
         expose(section);
-        CountDownLatch frame = new CountDownLatch(1);
-        runOnMainSync(() -> section.postOnAnimation(() -> section.postOnAnimation(frame::countDown)));
-        check(frame.await(8, TimeUnit.SECONDS), "wait for screenshot frame");
         Bitmap bitmap = getUiAutomation().takeScreenshot();
         check(bitmap != null && ui(activity::hasWindowFocus), "capture test window");
         File directory = new File(app.getCacheDir(), "model-switch");
@@ -1085,6 +1115,90 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream), "screenshot saved");
         } finally {
             bitmap.recycle();
+        }
+    }
+
+    private String failureDetails(Throwable failure) {
+        StringBuilder detail = new StringBuilder("FAIL model switch ").append(arguments.getString("phase", ""))
+                .append('/').append(arguments.getString("restart", "")).append(" · ").append(stage)
+                .append(" · ").append(failure.getClass().getSimpleName());
+        if (failure instanceof AssertionError) detail.append(" · ").append(failure.getMessage());
+        detail.append("\n").append(targetState).append("\n");
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause != failure) detail.append("caused by ").append(cause.getClass().getName()).append("\n");
+            for (StackTraceElement frame : cause.getStackTrace()) detail.append("  at ").append(frame).append("\n");
+        }
+        return redact(detail.toString());
+    }
+
+    private String captureFailure(String diagnostic) {
+        File directory = new File(app.getCacheDir(), "model-switch");
+        if (!directory.isDirectory() && !directory.mkdirs()) return "failure capture directory unavailable\n";
+        String prefix = "failure-" + arguments.getString("phase", "unknown") + "-"
+                + arguments.getString("restart", "regular") + "-" + arguments.getString("theme", "light")
+                + ("large".equals(arguments.getString("font")) ? "-200" : "-100");
+        prefix = prefix.replaceAll("[^A-Za-z0-9_-]", "_");
+        StringBuilder nodes = new StringBuilder(diagnostic).append("\nActive window nodes\n");
+        ArrayList<Rect> sensitive = new ArrayList<>();
+        try {
+            AccessibilityNodeInfo root = activeWindow();
+            if (root == null) nodes.append("No active window root\n");
+            else appendNodes(root, 0, nodes, sensitive);
+        } catch (RuntimeException failure) {
+            nodes.append("Node capture failed: ").append(failure.getClass().getSimpleName()).append("\n");
+        }
+        StringBuilder status = new StringBuilder();
+        try (FileOutputStream stream = new FileOutputStream(new File(directory, prefix + ".txt"))) {
+            stream.write(nodes.toString().getBytes(StandardCharsets.UTF_8));
+            status.append("cache/model-switch/").append(prefix).append(".txt\n");
+        } catch (IOException failure) {
+            status.append("failure node dump write failed\n");
+        }
+        try {
+            Bitmap bitmap = windowAutomation().takeScreenshot();
+            if (bitmap == null) return status.append("failure screenshot unavailable\n").toString();
+            try {
+                if (!sensitive.isEmpty()) {
+                    Bitmap masked = bitmap.copy(Bitmap.Config.ARGB_8888, true);
+                    bitmap.recycle();
+                    bitmap = masked;
+                    Canvas canvas = new Canvas(bitmap);
+                    android.graphics.Paint mask = new android.graphics.Paint();
+                    mask.setColor(Color.BLACK);
+                    for (Rect bounds : sensitive) canvas.drawRect(bounds, mask);
+                }
+                try (FileOutputStream stream = new FileOutputStream(new File(directory, prefix + ".png"))) {
+                    if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                        status.append("cache/model-switch/").append(prefix).append(".png\n");
+                    } else {
+                        status.append("failure screenshot encoding failed\n");
+                    }
+                }
+            } finally {
+                bitmap.recycle();
+            }
+        } catch (IOException | RuntimeException failure) {
+            status.append("failure screenshot capture failed\n");
+        }
+        return status.toString();
+    }
+
+    private static void appendNodes(AccessibilityNodeInfo node, int depth, StringBuilder output, List<Rect> sensitive) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (node.isPassword() || credentialIn(node.getText()) || credentialIn(node.getContentDescription())
+                || credentialIn(node.getStateDescription())) sensitive.add(bounds);
+        for (int i = 0; i < depth; i++) output.append("  ");
+        output.append(node.getClassName()).append(" id=").append(node.getViewIdResourceName())
+                .append(" screen=").append(bounds).append(" visible=").append(node.isVisibleToUser())
+                .append(" enabled=").append(node.isEnabled()).append(" clickable=").append(node.isClickable())
+                .append(" focus=").append(node.isFocused()).append(" selected=").append(node.isSelected())
+                .append(" checkable=").append(node.isCheckable()).append(" checked=").append(node.isChecked())
+                .append(" scrollable=").append(node.isScrollable())
+                .append(" actions=").append(node.getActions()).append("\n");
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) appendNodes(child, depth + 1, output, sensitive);
         }
     }
 
@@ -1106,7 +1220,8 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void assertRestart() {
         int pid = app.getSharedPreferences(INFO, 0).getInt("pid", -1);
-        check(pid != -1 && pid != android.os.Process.myPid(), "same process or no restart marker");
+        check(pid != -1, "restart marker missing; preparation did not reach markRestart");
+        check(pid != android.os.Process.myPid(), "restart marker matches the current process");
     }
 
     private boolean treeContains(Activity activity, String value) throws Exception {
@@ -1122,26 +1237,28 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     }
 
     private void cleanTree(View view) throws Exception {
-        ui(() -> { assertCleanTree(view); return null; });
+        check(!ui(() -> hasCredentialInView(view)), "credential material reached a visible or diagnostic surface");
     }
 
-    private void assertCleanTree(View view) {
-        if (view instanceof TextView text) clean(text.getText());
+    private boolean hasCredentialInView(View view) {
+        if (view instanceof TextView text && credentialIn(text.getText())) return true;
         AccessibilityNodeInfo node = view.createAccessibilityNodeInfo();
-        if (node != null) {
-            clean(node.getText());
-            clean(node.getContentDescription());
-            clean(node.getStateDescription());
-        }
+        if (node != null && (credentialIn(node.getText()) || credentialIn(node.getContentDescription())
+                || credentialIn(node.getStateDescription()))) return true;
         if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) assertCleanTree(group.getChildAt(i));
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (hasCredentialInView(group.getChildAt(i))) return true;
+            }
         }
+        return false;
     }
 
     private static void clean(CharSequence text) {
-        if (text == null) return;
-        String value = text.toString();
-        check(value.equals(redact(value)), "credential material reached a visible or diagnostic surface");
+        check(!credentialIn(text), "credential material reached a visible or diagnostic surface");
+    }
+
+    private static boolean credentialIn(CharSequence text) {
+        return text != null && !text.toString().equals(redact(text.toString()));
     }
 
     private static String redact(String text) {
@@ -1215,13 +1332,13 @@ public final class ModelSwitchFlowTest extends Instrumentation {
         if (type == DailyCoachActivity.class) intent.putExtra("exercise", EXERCISE);
         T activity = type.cast(startActivitySync(intent));
         activities.add(activity);
-        await(activity::hasWindowFocus, "first window focus");
+        awaitUi(activity::hasWindowFocus, "first window focus");
         return activity;
     }
 
     private CoachModelSettingsActivity editor(SettingsActivity host) throws Exception {
         CoachModelSettingsActivity result = open(host, R.id.settings_model_inference, CoachModelSettingsActivity.class);
-        await(() -> tag(result, "model_vendor_OPENAI") != null || tag(result, "model_vendor_ANTHROPIC") != null,
+        awaitUi(() -> tag(result, "model_vendor_OPENAI") != null || tag(result, "model_vendor_ANTHROPIC") != null,
                 "model options loaded");
         return result;
     }
@@ -1233,7 +1350,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             Activity screen = waitForMonitorWithTimeout(monitor, 8000);
             check(screen instanceof SettingsActivity, "open Settings over workout");
             activities.add(screen);
-            await(screen::hasWindowFocus, "Settings over workout focus");
+            awaitUi(screen::hasWindowFocus, "Settings over workout focus");
             return (SettingsActivity) screen;
         } finally {
             removeMonitor(monitor);
@@ -1254,12 +1371,12 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     private <T extends Activity> T open(Activity parent, int action, Class<T> type) throws Exception {
         ActivityMonitor monitor = addMonitor(type.getName(), null, false);
         try {
-            tap(parent.findViewById(action));
+            tap(parent, action);
             Activity screen = waitForMonitorWithTimeout(monitor, 8000);
             check(type.isInstance(screen), "navigation did not launch the expected activity");
             T activity = type.cast(screen);
             activities.add(activity);
-            await(activity::hasWindowFocus, "new window focus");
+            awaitUi(activity::hasWindowFocus, "new window focus");
             return activity;
         } finally {
             removeMonitor(monitor);
@@ -1285,7 +1402,7 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             runOnMainSync(original::recreate);
             CoachModelSettingsActivity recreated = next.get(8, TimeUnit.SECONDS);
             activities.add(recreated);
-            await(recreated::hasWindowFocus, "recreated window focus");
+            awaitUi(recreated::hasWindowFocus, "recreated window focus");
             return recreated;
         } finally {
             application.unregisterActivityLifecycleCallbacks(observe);
@@ -1294,37 +1411,96 @@ public final class ModelSwitchFlowTest extends Instrumentation {
 
     private void back(Activity target) throws Exception {
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-        await(target::hasWindowFocus, "system Back returned to the expected screen");
+        awaitUi(target::hasWindowFocus, "system Back returned to the expected screen");
     }
 
-    private void pickModel(String model) {
-        long stop = SystemClock.uptimeMillis() + 8000;
+    private void openModelDialog(Activity editor) throws Exception {
+        windowAutomation(); // Receive window events before the picker takes focus.
+        tap(editor, R.id.model_switch_choose);
+        awaitUi(() -> !editor.hasWindowFocus(), "model picker did not take window focus");
+    }
+
+    private void pickModel(Activity editor, String model) throws Exception {
+        openModelDialog(editor);
+        String picker = targetState;
+        long stop = SystemClock.uptimeMillis() + UI_TIMEOUT;
         do {
-            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            AccessibilityNodeInfo root = activeWindow();
             if (root != null) {
-                for (AccessibilityNodeInfo row : root.findAccessibilityNodeInfosByText(model)) {
-                    if (row.getText() != null && model.contentEquals(row.getText()) && row.isVisibleToUser()
-                            && row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        waitForIdleSync();
-                        return;
+                AccessibilityNodeInfo list = findNode(root,
+                        node -> "android.widget.ListView".contentEquals(node.getClassName()));
+                String target = "target=model picker row " + model;
+                targetState = target + " screen=unavailable scroll=unavailable opener={" + picker + "}";
+                if (list != null) {
+                    Rect viewport = new Rect();
+                    list.getBoundsInScreen(viewport);
+                    String scroll = " scroll={viewport=" + viewport + " scrollable=" + list.isScrollable()
+                            + " actions=" + list.getActions() + "} opener={" + picker + "}";
+                    AccessibilityNodeInfo row = findNode(list,
+                            node -> node.getText() != null && model.contentEquals(node.getText()));
+                    if (row == null) {
+                        targetState = target + " screen=unavailable" + scroll;
+                    } else {
+                        Rect bounds = new Rect();
+                        row.getBoundsInScreen(bounds);
+                        targetState = target + " screen=" + bounds + " visible=" + row.isVisibleToUser()
+                                + " enabled=" + row.isEnabled() + scroll;
+                        if (row.isVisibleToUser() && row.isEnabled() && !bounds.isEmpty() && viewport.contains(bounds)) {
+                            tapScreen(bounds);
+                            awaitUi(editor::hasWindowFocus, "model picker did not close after the row tap");
+                            return;
+                        }
                     }
                 }
             }
             SystemClock.sleep(25);
         } while (SystemClock.uptimeMillis() < stop);
-        throw new AssertionError("model selection unavailable");
+        throw new AssertionError("exact model picker row never became visible and enabled");
     }
 
-    private boolean enabled(Activity activity, int id) {
-        View action = activity.findViewById(id);
-        return action != null && action.isEnabled();
+    private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo root, Predicate<AccessibilityNodeInfo> match) {
+        if (match.test(root)) return root;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            AccessibilityNodeInfo child = root.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo found = findNode(child, match);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private UiAutomation windowAutomation() {
+        if (automation == null) {
+            automation = getUiAutomation();
+            AccessibilityServiceInfo service = automation.getServiceInfo();
+            service.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                    | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            automation.setServiceInfo(service);
+        }
+        return automation;
+    }
+
+    private AccessibilityNodeInfo activeWindow() {
+        UiAutomation window = windowAutomation();
+        for (AccessibilityWindowInfo candidate : window.getWindows()) {
+            if (candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && candidate.isFocused()) {
+                AccessibilityNodeInfo root = candidate.getRoot();
+                if (root != null) return root;
+            }
+        }
+        return window.getRootInActiveWindow();
     }
 
     private void text(Activity activity, int id, String expected) throws Exception {
-        await(() -> {
-            View label = activity.findViewById(id);
-            return label instanceof TextView text && expected.contentEquals(text.getText());
-        }, "expected window text");
+        awaitView(() -> activity.findViewById(id), activity.getResources().getResourceEntryName(id),
+                view -> view instanceof TextView text && expected.contentEquals(text.getText()), "expected window text");
+    }
+
+    private boolean enabled(Activity activity, int id) throws Exception {
+        return ui(() -> {
+            View action = activity.findViewById(id);
+            return action != null && action.isEnabled();
+        });
     }
 
     private View tag(Activity activity, String name) {
@@ -1332,15 +1508,53 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     }
 
     private View awaitTag(Activity activity, String name) throws Exception {
-        await(() -> {
-            View view = tag(activity, name);
-            return view != null && view.isShown();
-        }, "expected tagged view");
-        return ui(() -> tag(activity, name));
+        return awaitView(() -> tag(activity, name), name, view -> view != null && view.isShown(),
+                "expected tagged view");
+    }
+
+    private View awaitView(Callable<View> find, String name, Predicate<View> ready, String detail)
+            throws Exception {
+        long stop = SystemClock.uptimeMillis() + UI_TIMEOUT;
+        do {
+            View found = ui(() -> {
+                View view = find.call();
+                return ready.test(view) ? view : null;
+            });
+            if (found != null) {
+                targetState = ui(() -> targetSnapshot(found).toString());
+                return found;
+            }
+            SystemClock.sleep(25);
+        } while (SystemClock.uptimeMillis() < stop);
+        targetState = ui(() -> {
+            View view = find.call();
+            return view == null ? missingTarget(name) : targetSnapshot(view).toString();
+        });
+        throw new AssertionError(detail);
     }
 
     private void tap(View view) throws Exception {
-        Rect coordinates = expose(view);
+        tap(view, "unnamed view");
+    }
+
+    private void tap(Activity activity, int id) throws Exception {
+        tap(ui(() -> activity.findViewById(id)), activity.getResources().getResourceEntryName(id));
+    }
+
+    private void tapTag(Activity activity, String name) throws Exception {
+        tap(ui(() -> tag(activity, name)), name);
+    }
+
+    private void tap(View view, String name) throws Exception {
+        Rect coordinates = expose(view, name);
+        Target target = ui(() -> targetSnapshot(view));
+        targetState = target.toString();
+        check(target.enabled() && target.focused(), "tap target disabled or its window lacks focus");
+        check(target.fullyVisible() && target.bounds().equals(coordinates), "tap target moved after exposure");
+        tapScreen(coordinates);
+    }
+
+    private void tapScreen(Rect coordinates) {
         long now = SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
             MotionEvent pointer = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
@@ -1355,21 +1569,123 @@ public final class ModelSwitchFlowTest extends Instrumentation {
     }
 
     private Rect expose(View view) throws Exception {
+        return expose(view, "unnamed view");
+    }
+
+    private Rect expose(View view, String name) throws Exception {
+        targetState = missingTarget(name);
         check(view != null, "visible target absent");
-        runOnMainSync(() -> view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true));
-        waitForIdleSync();
-        return ui(() -> {
-            Rect coordinates = new Rect();
-            check(view.getGlobalVisibleRect(coordinates) && coordinates.width() >= view.getWidth()
-                    && coordinates.height() >= view.getHeight(), "target not fully visible");
-            return coordinates;
+        targetState = ui(() -> targetSnapshot(view).toString());
+        awaitUi(() -> view.isAttachedToWindow() && view.isLaidOut() && !view.isLayoutRequested()
+                && view.getWidth() > 0 && view.getHeight() > 0, "target layout not ready");
+        runOnMainSync(() -> {
+            view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true);
+            scrollIntoViewport(view);
         });
+        awaitFrame(view);
+        Target target = ui(() -> targetSnapshot(view));
+        targetState = target.toString();
+        check(target.fullyVisible(), "target not fully visible after scrolling");
+        return target.bounds();
+    }
+
+    private static void scrollIntoViewport(View view) {
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView scroll)) continue;
+            // ScrollView's rectangle request can stop inside the system-bar padding.
+            Rect viewport = scrollViewport(scroll);
+            Rect target = screenBounds(view);
+            int lastVisibleTop = Math.max(viewport.top, viewport.bottom - target.height());
+            int targetTop = Math.max(viewport.top, Math.min(target.top, lastVisibleTop));
+            scroll.scrollBy(0, target.top - targetTop);
+        }
+    }
+
+    private static Target targetSnapshot(View view) {
+        Rect bounds = screenBounds(view);
+        Rect visible = new Rect();
+        Point offset = new Point();
+        Rect window = new Rect();
+        view.getWindowVisibleDisplayFrame(window);
+        if (view.getGlobalVisibleRect(visible, offset)) {
+            visible.offset(bounds.left - offset.x - view.getScrollX(), bounds.top - offset.y - view.getScrollY());
+            if (!visible.intersect(window)) visible.setEmpty();
+        } else {
+            visible.setEmpty();
+        }
+        ArrayList<String> scrollers = new ArrayList<>();
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof ScrollView scroll) {
+                Rect viewport = scrollViewport(scroll);
+                scrollers.add(viewName(scroll) + " position=" + scroll.getScrollY() + " viewport=" + viewport
+                        + " up=" + scroll.canScrollVertically(-1) + " down=" + scroll.canScrollVertically(1));
+                if (!visible.intersect(viewport)) visible.setEmpty();
+            }
+        }
+        return new Target(viewName(view), bounds, visible, window, view.isShown(), view.isEnabled(),
+                view.hasWindowFocus(), scrollers);
+    }
+
+    private record Target(String name, Rect bounds, Rect visible, Rect window, boolean shown,
+                          boolean enabled, boolean focused, List<String> scrollers) {
+        boolean fullyVisible() {
+            return shown && !bounds.isEmpty() && bounds.equals(visible);
+        }
+
+        @Override public String toString() {
+            return "target=" + name + " screen=" + bounds + " visible=" + visible + " window=" + window
+                    + " shown=" + shown + " enabled=" + enabled + " focused=" + focused + " scroll=" + scrollers;
+        }
+    }
+
+    private static String missingTarget(String name) {
+        return "target=" + name + " screen=unavailable scroll=unavailable";
+    }
+
+    private static Rect scrollViewport(ScrollView scroll) {
+        Rect viewport = screenBounds(scroll);
+        if (scroll.getClipToPadding()) {
+            viewport.left += scroll.getPaddingLeft();
+            viewport.top += scroll.getPaddingTop();
+            viewport.right -= scroll.getPaddingRight();
+            viewport.bottom -= scroll.getPaddingBottom();
+        }
+        return viewport;
+    }
+
+    private static Rect screenBounds(View view) {
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        return new Rect(location[0], location[1], location[0] + view.getWidth(), location[1] + view.getHeight());
+    }
+
+    private static String viewName(View view) {
+        String name = view.getClass().getSimpleName();
+        if (view.getId() != View.NO_ID) {
+            try {
+                name += "#" + view.getResources().getResourceEntryName(view.getId());
+            } catch (android.content.res.Resources.NotFoundException ignored) {
+                name += "#" + view.getId();
+            }
+        }
+        if (view.getTag() instanceof String tag) name += "[" + tag + "]";
+        return name;
+    }
+
+    private void awaitFrame(View view) throws Exception {
+        CountDownLatch frame = new CountDownLatch(1);
+        runOnMainSync(() -> view.postOnAnimation(() -> view.postOnAnimation(frame::countDown)));
+        check(frame.await(UI_TIMEOUT, TimeUnit.MILLISECONDS), "wait for target frame");
+    }
+
+    private void awaitUi(Callable<Boolean> condition, String detail) throws Exception {
+        await(() -> ui(condition), detail);
     }
 
     private void await(Callable<Boolean> condition, String detail) throws Exception {
-        long stop = SystemClock.uptimeMillis() + 8000;
+        long stop = SystemClock.uptimeMillis() + UI_TIMEOUT;
         do {
-            if (ui(condition)) return;
+            if (condition.call()) return;
             SystemClock.sleep(25);
         } while (SystemClock.uptimeMillis() < stop);
         throw new AssertionError(detail);
