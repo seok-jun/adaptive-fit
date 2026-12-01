@@ -11,11 +11,13 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.SystemClock;
@@ -26,6 +28,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inspector.WindowInspector;
@@ -33,6 +37,7 @@ import android.widget.Button;
 import android.widget.DatePicker;
 import android.widget.EditText;
 import android.widget.RadioButton;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -494,6 +499,9 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             waitForRecreation("rotation", page, activity -> activity.getResources().getConfiguration().orientation != orientation);
             assertInputs(DRAFTS);
             check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "rotation preserves confirmed comparison");
+            if (page.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                assertLandscapeTargets();
+            }
             String other = theme.equals("light") ? "dark" : "light";
             for (String next : List.of(other, theme)) {
                 waitForRecreation("theme " + next, page, activity -> night(activity.getResources().getConfiguration()).equals(next));
@@ -506,6 +514,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             runOnMainSync(prior::recreate);
             await(() -> resumed instanceof BodyProfileActivity && resumed != prior, "configuration recreation");
             page = (BodyProfileActivity) resumed;
+            reveal(page.findViewById(R.id.profile_heading));
             assertInputs(DRAFTS);
             check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "recreation preserves comparison");
         }
@@ -554,12 +563,34 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             Activity activity = resumed;
             if (activity instanceof BodyProfileActivity current && activity != previous && configuration.test(current)) {
                 page = current;
-                waitForIdleSync();
+                reveal(page.findViewById(R.id.profile_heading));
                 return;
             }
             SystemClock.sleep(75);
         }
         throw new AssertionError("AVD did not apply " + change);
+    }
+
+    private void assertLandscapeTargets() throws Exception {
+        List<View> controls = new ArrayList<>();
+        runOnMainSync(() -> collectVisibleControls(page.findViewById(android.R.id.content), controls));
+        check(!controls.isEmpty(), "landscape profile controls present");
+        for (View control : controls) {
+            Rect bounds = reveal(control);
+            check(bounds.width() == control.getWidth() && bounds.height() == control.getHeight(),
+                    "landscape profile control fully visible: " + targetName(control));
+        }
+        signal("LANDSCAPE profile controls reachable: " + controls.size());
+    }
+
+    private static void collectVisibleControls(View view, List<View> controls) {
+        if (!view.isShown()) return;
+        if (view instanceof Button || view instanceof EditText) controls.add(view);
+        if (view instanceof ViewGroup group) {
+            for (int index = 0; index < group.getChildCount(); index++) {
+                collectVisibleControls(group.getChildAt(index), controls);
+            }
+        }
     }
 
     private void assertAccessibility() throws Exception {
@@ -1078,21 +1109,17 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private void tap(View target) throws Exception {
-        reveal(target);
-        Rect rect = new Rect();
-        runOnMainSync(() -> check(target.getGlobalVisibleRect(rect) && !rect.isEmpty(), "tap target visible"));
-        int[] screen = new int[2];
-        runOnMainSync(() -> {
-            target.getLocationOnScreen(screen);
-            screen[0] += target.getWidth() / 2;
-            screen[1] += target.getHeight() / 2;
-        });
+        Rect bounds = reveal(target);
         long time = SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-            MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, screen[0], screen[1], 0);
+            MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
+                    bounds.centerX(), bounds.centerY(), 0);
             try {
                 event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
                 sendPointerSync(event);
+            } catch (IllegalArgumentException failure) {
+                throw new AssertionError("Input rejected for " + targetName(target) + " at " + bounds
+                        + " (" + MotionEvent.actionToString(action) + ")", failure);
             } finally {
                 event.recycle();
             }
@@ -1100,22 +1127,102 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         waitForIdleSync();
     }
 
-    private void reveal(View target) throws Exception {
-        check(target != null, "tap target exists");
-        CountDownLatch submitted = new CountDownLatch(1);
-        await(() -> {
-            if (!target.isLaidOut() || target.isLayoutRequested() || target.getWidth() == 0 || target.getHeight() == 0) return false;
-            target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), target.getHeight()), true);
-            View window = target.getRootView();
-            if (android.os.Build.VERSION.SDK_INT >= 29 && window.isHardwareAccelerated()) {
-                window.getViewTreeObserver().registerFrameCommitCallback(submitted::countDown);
-            } else {
-                window.postOnAnimation(() -> window.postOnAnimation(submitted::countDown));
+    private Rect reveal(View target) throws Exception {
+        check(target != null, "target exists");
+        long end = SystemClock.uptimeMillis() + WAIT;
+        AtomicReference<Rect> observed = new AtomicReference<>();
+        while (SystemClock.uptimeMillis() < end) {
+            CountDownLatch submitted = new CountDownLatch(1);
+            runOnMainSync(() -> {
+                observed.set(null);
+                if (!layoutReady(target)) return;
+                View root = target.getRootView();
+                Rect viewport = windowViewport(root);
+                if (viewport.isEmpty()) return;
+                target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), target.getHeight()), true);
+                scrollIntoViewport(target, viewport);
+                Rect bounds = visibleBounds(target, viewport);
+                if (bounds == null) return;
+                observed.set(bounds);
+                if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated()) {
+                    root.getViewTreeObserver().registerFrameCommitCallback(submitted::countDown);
+                } else {
+                    root.postOnAnimation(() -> root.postOnAnimation(submitted::countDown));
+                }
+                root.invalidate();
+            });
+            Rect before = observed.get();
+            if (before != null && submitted.await(1, TimeUnit.SECONDS)) {
+                runOnMainSync(() -> observed.set(layoutReady(target)
+                        ? visibleBounds(target, windowViewport(target.getRootView())) : null));
+                if (before.equals(observed.get())) return before;
             }
-            window.invalidate();
-            return true;
-        }, "target laid out");
-        check(submitted.await(5, TimeUnit.SECONDS), "visible frame submitted");
+            SystemClock.sleep(35);
+        }
+        throw new AssertionError("Timed out waiting for a focused, visible frame for " + targetName(target));
+    }
+
+    private static boolean layoutReady(View target) {
+        return target.isAttachedToWindow() && target.hasWindowFocus() && target.isShown() && target.isLaidOut()
+                && target.getWidth() > 0 && target.getHeight() > 0
+                && !target.isLayoutRequested() && !target.getRootView().isLayoutRequested();
+    }
+
+    private static Rect windowViewport(View root) {
+        Rect viewport = new Rect();
+        root.getWindowVisibleDisplayFrame(viewport);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets insets = root.getRootWindowInsets();
+            if (insets == null) return new Rect();
+            var covered = insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            int[] screen = new int[2], window = new int[2];
+            root.getLocationOnScreen(screen);
+            root.getLocationInWindow(window);
+            int left = screen[0] - window[0], top = screen[1] - window[1];
+            if (!viewport.intersect(left + covered.left, top + covered.top,
+                    left + root.getWidth() - covered.right, top + root.getHeight() - covered.bottom)) {
+                viewport.setEmpty();
+            }
+        }
+        return viewport;
+    }
+
+    private static void scrollIntoViewport(View target, Rect viewport) {
+        int[] location = new int[2];
+        for (ViewParent parent = target.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView scroll)) continue;
+            // ScrollView's rectangle request uses its full height, including clipped padding.
+            scroll.getLocationOnScreen(location);
+            int top = Math.max(viewport.top, location[1] + scroll.getPaddingTop());
+            int bottom = Math.min(viewport.bottom, location[1] + scroll.getHeight() - scroll.getPaddingBottom());
+            if (top >= bottom) continue;
+            target.getLocationOnScreen(location);
+            int lastVisibleTop = Math.max(top, bottom - target.getHeight());
+            int targetTop = Math.max(top, Math.min(location[1], lastVisibleTop));
+            scroll.scrollBy(0, location[1] - targetTop);
+        }
+    }
+
+    private static Rect visibleBounds(View target, Rect viewport) {
+        Rect visible = new Rect();
+        if (!target.getLocalVisibleRect(visible)) return null;
+        int[] screen = new int[2];
+        target.getLocationOnScreen(screen);
+        // The local visible rectangle uses content coordinates, including the view's own scroll.
+        visible.offset(screen[0] - target.getScrollX(), screen[1] - target.getScrollY());
+        return visible.intersect(viewport) ? visible : null;
+    }
+
+    private static String targetName(View target) {
+        if (target.getId() != View.NO_ID) {
+            try {
+                return target.getResources().getResourceName(target.getId());
+            } catch (Resources.NotFoundException generatedId) {
+                return target.getClass().getSimpleName() + " id=" + target.getId();
+            }
+        }
+        return target.getClass().getSimpleName();
     }
 
     private void await(BooleanSupplier predicate, String description) throws Exception {
@@ -1137,15 +1244,18 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private void pick(LocalDate day) throws Exception {
         tap(page.findViewById(R.id.profile_selected));
         AtomicReference<View> ok = new AtomicReference<>();
-        runOnMainSync(() -> {
+        await(() -> {
             for (View window : WindowInspector.getGlobalWindowViews()) {
+                if (!window.hasWindowFocus()) continue;
                 View picker = find(window, view -> view instanceof DatePicker);
-                if (picker == null) continue;
+                View positive = window.findViewById(android.R.id.button1);
+                if (picker == null || positive == null) continue;
                 ((DatePicker) picker).updateDate(day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth());
-                ok.set(window.findViewById(android.R.id.button1));
-                return;
+                ok.set(positive);
+                return true;
             }
-        });
+            return false;
+        }, "focused date picker for " + day);
         tap(ok.get());
     }
 
