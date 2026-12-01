@@ -60,8 +60,10 @@ public final class SettingsActivity extends Activity {
         connection.setOnClickListener(view -> startActivity(new Intent(this, CoachSettingsActivity.class)));
         Foundation.add(page, connection, R.dimen.space_medium);
 
-        Foundation.add(page, placeholder(R.id.settings_model_inference, R.string.settings_model_inference),
-                R.dimen.space_small);
+        SettingRow models = row(R.id.settings_model_inference, R.string.settings_model_inference);
+        models.setContentDescription(getString(R.string.settings_model_inference));
+        models.setOnClickListener(view -> startActivity(new Intent(this, CoachModelSettingsActivity.class)));
+        Foundation.add(page, models, R.dimen.space_small);
         Foundation.add(page, placeholder(R.id.settings_theme, R.string.settings_theme), R.dimen.space_small);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);

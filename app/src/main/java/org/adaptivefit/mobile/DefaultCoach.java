@@ -26,7 +26,14 @@ final class DefaultCoach {
         }
     }
     private record Scope(String database, String exercise, LocalDate day, ZoneId zone, String goal,
-                         String generation) {}
+                         String generation) {
+        Scope withGeneration(String value) { return new Scope(database, exercise, day, zone, goal, value); }
+
+        boolean sameWorkout(Scope other) {
+            return other != null && database.equals(other.database) && Objects.equals(exercise, other.exercise)
+                    && day.equals(other.day) && zone.equals(other.zone) && Objects.equals(goal, other.goal);
+        }
+    }
 
     static final long TIMEOUT_MS = 90_000;
     private static final Map<Scope, Job> pending = new HashMap<>();
@@ -51,35 +58,45 @@ final class DefaultCoach {
         job = null;
     }
 
-    private static Scope scope(Context context, String exercise) {
+    private static Scope scope(Context context, String exercise, String generation) {
         ZoneId zone = ZoneId.systemDefault();
         try (CoachingStore coaching = new CoachingStore(context)) {
             return new Scope(context.getDatabasePath("workouts.db").getPath(), exercise,
-                    LocalDate.now(zone), zone, coaching.goal(), CoachSettings.generation(context));
+                    LocalDate.now(zone), zone, coaching.goal(), generation);
         }
     }
 
     void bind(String exercise, Consumer<State> listener) {
         try {
-            CoachLink.Link link = CoachLink.connect(context);
-            Scope next = scope(context, exercise);
-            if (link != null && !link.generation().equals(next.generation())) link = null;
-            if (!next.equals(scope)) unbind();
-            scope = next;
-            render = listener;
-            State stored = goals.saved(exercise, next.day());
+            Scope workout = scope(context, exercise, null);
+            State stored = goals.saved(exercise, workout.day());
             if (stored != null) {
-                if (job != null) job.observers.remove(this);
-                job = null;
+                unbind();
+                scope = workout;
+                render = listener;
                 show(stored);
                 return;
             }
-            if (next.goal() == null) { show(empty(Status.NO_GOAL)); return; }
-            if (link == null) { show(empty(Status.NO_PROVIDER)); return; }
-            if (state != null && state.status() == Status.FAILED) { show(state); return; }
-            // Join a pending job of the same generation before considering a new send.
+            CoachLink.Link link = CoachLink.connect(context);
+            Scope next = workout.withGeneration(link == null ? null : link.generation());
             Job existing = pending.get(next);
+            if (existing == null || !existing.link.valid(context)) {
+                existing = null;
+                for (Job candidate : pending.values()) {
+                    if (next.sameWorkout(candidate.scope) && candidate.link.valid(context)) {
+                        existing = candidate;
+                        break;
+                    }
+                }
+            }
+            Scope observed = existing == null ? next : existing.scope;
+            if (!observed.equals(scope) || (job != null && job != existing)) unbind();
+            scope = observed;
+            render = listener;
             if (existing == null) {
+                if (next.goal() == null) { show(empty(Status.NO_GOAL)); return; }
+                if (link == null || !link.valid(context)) { show(empty(Status.NO_PROVIDER)); return; }
+                if (state != null && state.status() == Status.FAILED) { show(state); return; }
                 String question = exercise == null ? "오늘 유산소 목표 시간을 제안해 주세요."
                         : "오늘 " + exercise + "의 무게, 반복 횟수와 세트 수를 제안해 주세요.";
                 DailyCoach.Request request = goals.request(exercise, question, next.goal(), next.day(), next.zone());
@@ -112,7 +129,9 @@ final class DefaultCoach {
         if (job != source || render == null) return;
         job = null;
         try {
-            if (!Objects.equals(scope, scope(context, source.scope.exercise()))) {
+            if (!Objects.equals(scope, source.scope)
+                    || !source.scope.equals(scope(context, source.scope.exercise(), source.link.generation()))
+                    || !source.link.valid(context)) {
                 show(new State(Status.FAILED, null, null, Collections.emptyList(), DailyCoach.Failure.Kind.CHANGED));
                 return;
             }
@@ -172,7 +191,8 @@ final class DefaultCoach {
                 // Saved once here, not per screen. The date, zone, coaching goal and connection must still hold.
                 synchronized (CoachSettings.LOCK) {
                     try {
-                        if (scope.equals(DefaultCoach.scope(app, scope.exercise()))) {
+                        if (scope.equals(DefaultCoach.scope(app, scope.exercise(), link.generation()))
+                                && link.valid(app)) {
                             try (WorkoutStore store = new WorkoutStore(app)) {
                                 new DailyGoals(store).saveFirst(request, response);
                             }

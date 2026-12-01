@@ -126,13 +126,21 @@ public final class SettingsFlowTest extends Instrumentation {
         summary("미연결", null, null);
         check(before.equals(storage()) && requests.get() == 0, "fresh Settings created files or sent a request");
 
-        stage = "placeholder entries";
+        stage = "model editor and theme placeholder";
         verifyOptions();
-        for (int id : new int[]{R.id.settings_model_inference, R.id.settings_theme}) {
-            tap(settings.findViewById(id));
-            check(ui(settings::hasWindowFocus), "placeholder navigated away");
-        }
-        check(before.equals(storage()) && requests.get() == 0, "placeholder changed files or made a request");
+        CoachModelSettingsActivity editor = open(CoachModelSettingsActivity.class,
+                settings.findViewById(R.id.settings_model_inference));
+        ui(() -> {
+            check("AI 모델·추론".contentEquals(((TextView) editor.findViewById(R.id.model_switch_title)).getText()),
+                    "model editor heading");
+            check("AI 코칭 연결 열기".contentEquals(((TextView) editor.findViewById(R.id.model_switch_connection))
+                    .createAccessibilityNodeInfo().getText()), "model editor connection action");
+            return null;
+        });
+        backTo(settings);
+        tap(settings.findViewById(R.id.settings_theme));
+        check(ui(settings::hasWindowFocus), "theme placeholder navigated away");
+        check(before.equals(storage()) && requests.get() == 0, "settings entries changed files or made a request");
     }
 
     private void verifyConnections() throws Exception {
@@ -142,14 +150,14 @@ public final class SettingsFlowTest extends Instrumentation {
         save(CoachModels.Vendor.OPENAI, OPENAI_MODEL);
         Map<String, String> before = storage();
         backTo(settings);
-        summary("연결됨", "OpenAI", OPENAI_MODEL);
+        summary("연결됨", "OpenAI", "저장된 모델");
         check(before.equals(storage()), "post-save Settings wrote to storage");
 
         stage = "change provider and revoke in the existing editor";
         editor = open(CoachSettingsActivity.class, settings.findViewById(R.id.settings_connection));
         save(CoachModels.Vendor.ANTHROPIC, CLAUDE_MODEL);
         backTo(settings);
-        summary("연결됨", "Anthropic Claude", CLAUDE_MODEL);
+        summary("연결됨", "Anthropic Claude", "저장된 모델");
         editor = open(CoachSettingsActivity.class, settings.findViewById(R.id.settings_connection));
         SharedPreferences prefs = app.getSharedPreferences("coach_connection", Context.MODE_PRIVATE);
         String consented = prefs.getString("active", null);
@@ -157,7 +165,7 @@ public final class SettingsFlowTest extends Instrumentation {
         tap(editor.getWindow().getDecorView().findViewWithTag("settings_revoke"));
         before = storage();
         backTo(settings);
-        summary("동의 철회됨", "Anthropic Claude", CLAUDE_MODEL);
+        summary("동의 철회됨", "Anthropic Claude", "저장된 모델");
         check(before.equals(storage()), "revoked Settings wrote to storage");
 
         stage = "cold revocation and tombstone-only revocation";
@@ -175,13 +183,13 @@ public final class SettingsFlowTest extends Instrumentation {
         Path backup = directory.resolve("coach_connection.xml.bak");
         Files.write(backup, validXml);
         try {
-            reopenCold("연결됨", "OpenAI", OPENAI_MODEL);
+            reopenCold("연결됨", "OpenAI", "저장된 모델");
         } finally {
             Files.delete(backup);
         }
         reopenCold("키 확인 필요", null, null);
         check(prefs.edit().putString("active", active).commit(), "restore synthetic connection");
-        reopenCold("연결됨", "OpenAI", OPENAI_MODEL);
+        reopenCold("연결됨", "OpenAI", "저장된 모델");
     }
 
     private void save(CoachModels.Vendor provider, String model) throws Exception {
@@ -193,7 +201,7 @@ public final class SettingsFlowTest extends Instrumentation {
         AtomicInteger checks = new AtomicInteger();
         check(CoachSettings.cardConnection(app, checks::incrementAndGet).status() == CoachSettings.CardStatus.REVOKED
                 && checks.get() == 0, "revocation read checked the key");
-        reopenCold("동의 철회됨", "Anthropic Claude", CLAUDE_MODEL);
+        reopenCold("동의 철회됨", "Anthropic Claude", "저장된 모델");
     }
 
     private void reopenCold(String expected, String provider, String model) throws Exception {
@@ -262,7 +270,7 @@ public final class SettingsFlowTest extends Instrumentation {
         await(() -> "연결됨".contentEquals(state.getText()), "reloaded connection state");
         waitForFrame(state.getRootView());
         check(ui(() -> scrollFor(state).getScrollY()) == position, "Settings lost its scroll position");
-        summary("연결됨", "OpenAI", OPENAI_MODEL);
+        summary("연결됨", "OpenAI", "저장된 모델");
         check(before.equals(storage()), "Settings recreation changed files");
     }
 
@@ -298,7 +306,8 @@ public final class SettingsFlowTest extends Instrumentation {
         View title = settings.findViewById(R.id.settings_title);
         expose(model, theme);
         ui(() -> {
-            verifyOption(model, "AI 모델·추론");
+            verifyRow(model, "AI 모델·추론");
+            verifyText((TextView) model.getChildAt(0), "AI 모델·추론", R.color.surface);
             verifyOption(theme, "화면 테마");
             ViewGroup page = (ViewGroup) title.getParent();
             ArrayList<View> order = new ArrayList<>();

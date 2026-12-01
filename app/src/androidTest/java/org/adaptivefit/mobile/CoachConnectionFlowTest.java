@@ -1020,7 +1020,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
                 && after.getString("key").equals(before.getString("key")), "revoke re-encrypted the key or kept consent");
         CoachSettings.reload();
         CoachSettings.Connection revoked = CoachSettings.active(context);
-        check(revoked != null && !revoked.consented && KEY.equals(revoked.key()) && CoachLink.connect(context) == null,
+        check(revoked != null && !revoked.consented && revoked.key() == null && CoachLink.connect(context) == null,
                 "revocation lost on a cold read");
 
         stage = "a revoke or delete the device cannot store is reported, and sending stops anyway";
@@ -1066,7 +1066,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(prefs.edit().putString("active", consented).commit(), "fixture restore");
         CoachSettings.reload();
         CoachSettings.Connection back = CoachSettings.active(context);
-        check(back != null && KEY.equals(back.key()) && !back.consented && CoachLink.connect(context) == null,
+        check(back != null && back.key() == null && !back.consented && CoachLink.connect(context) == null,
                 "revoked consent came back");
         check(context.getSharedPreferences(FIXTURE, Context.MODE_PRIVATE).edit().putString("tombstoned", consented)
                 .commit(), "fixture stash for the restart phase");
@@ -1086,7 +1086,7 @@ public final class CoachConnectionFlowTest extends Instrumentation {
             check(prefs.edit().putString("active", stale).commit(), "fixture write");
             CoachSettings.reload();
             CoachSettings.Connection back = CoachSettings.active(context);
-            check(back != null && KEY.equals(back.key()) && !back.consented && CoachLink.connect(context) == null,
+            check(back != null && back.key() == null && !back.consented && CoachLink.connect(context) == null,
                     "revoked consent returned after restart");
         } finally {
             prefs.edit().putString("active", current).commit();

@@ -9,9 +9,15 @@ import android.util.Xml;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -20,6 +26,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Objects;
+import java.util.regex.Pattern;
 import java.util.UUID;
 import java.util.function.Predicate;
 import javax.crypto.Cipher;
@@ -78,11 +86,11 @@ final class CoachSettings {
         }
 
         Connection revoked(String next) {
-            return new Connection(next, vendor, model, effort, efforts, adaptive, false, key);
+            return new Connection(next, vendor, model, effort, efforts, adaptive, false, null);
         }
 
         @Override public String toString() {
-            return vendor + " " + model + " " + (effort == null ? "default" : effort) + (consented ? "" : " revoked");
+            return vendor.name() + (consented ? "" : " revoked");
         }
     }
 
@@ -99,7 +107,7 @@ final class CoachSettings {
     static Connection active(Context context) {
         synchronized (LOCK) {
             if (!loaded) {
-                cached = read(context, prefs(context).getString(ACTIVE, null));
+                cached = readActive(context, prefs(context).getString(ACTIVE, null));
                 loaded = true;
             }
             return cached;
@@ -119,7 +127,7 @@ final class CoachSettings {
     /** The optional test observer runs just before a cold key check. */
     static CardConnection cardConnection(Context context, Runnable onKeyCheck) {
         synchronized (LOCK) {
-            if (loaded && cached != null) return cardConnection(cached);
+            if (loaded && cached != null) return cachedCardConnection(context, cached);
             File directory = new File(context.getApplicationContext().getDataDir(), "shared_prefs");
             try {
                 String stored = cardPreference(directory, PREFS, ACTIVE, true);
@@ -133,7 +141,7 @@ final class CoachSettings {
                 CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
                 String model = json.getString("model");
                 if (revoked) {
-                    return new CardConnection(CardStatus.REVOKED, vendor, model, null, Collections.emptyList());
+                    return new CardConnection(CardStatus.REVOKED, vendor, displayModel(context, json, model), null, Collections.emptyList());
                 }
                 if (loaded) return cardConnection(CardStatus.KEY_UNREADABLE);
 
@@ -143,7 +151,7 @@ final class CoachSettings {
                 json.getBoolean("adaptive"); // Keep the same snapshot validation as the full connection read.
                 if (onKeyCheck != null) onKeyCheck.run();
                 if (cardKeyReadable(json, vendor)) {
-                    return new CardConnection(CardStatus.CONNECTED, vendor, model, effort, List.copyOf(efforts));
+                    return displayedCard(context, CardStatus.CONNECTED, vendor, json, model, effort, efforts);
                 }
             } catch (IOException | XmlPullParserException | JSONException | IllegalArgumentException invalid) {
                 // Invalid metadata is shown as a connection that needs attention.
@@ -152,9 +160,18 @@ final class CoachSettings {
         }
     }
 
-    private static CardConnection cardConnection(Connection connection) {
-        return new CardConnection(connection.consented ? CardStatus.CONNECTED : CardStatus.REVOKED,
-                connection.vendor, connection.model, connection.effort, connection.efforts);
+    private static CardConnection cachedCardConnection(Context context, Connection connection) {
+        JSONObject json = displaySlot(context, connection, true);
+        return displayedCard(context, connection.consented ? CardStatus.CONNECTED : CardStatus.REVOKED,
+                connection.vendor, json, json == null ? connection.model : json.optString("model", connection.model),
+                connection.effort, connection.efforts);
+    }
+
+    private static CardConnection displayedCard(Context context, CardStatus status, CoachModels.Vendor vendor,
+                                                JSONObject json, String model, String effort, List<String> efforts) {
+        List<String> visible = effort != null && !CoachModels.LEVELS.contains(effort)
+                ? Collections.emptyList() : displayEfforts(efforts);
+        return new CardConnection(status, vendor, displayModel(context, json, model), displayEffort(effort), visible);
     }
 
     private static boolean cardKeyReadable(JSONObject json, CoachModels.Vendor vendor) {
@@ -193,6 +210,614 @@ final class CoachSettings {
 
     private static CardConnection cardConnection(CardStatus status) {
         return new CardConnection(status, null, null, null, Collections.emptyList());
+    }
+
+    static final Set<String> KNOWN_MODEL_WORDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "gpt", "claude", "opus", "sonnet", "haiku", "mini", "nano", "turbo", "preview",
+            "latest", "instruct", "astra", "sol", "terra", "luna")));
+    private static final Pattern VERSION_WORD = Pattern.compile("v?[0-9](?:\\.?[0-9]){0,3}|o[0-9]{1,4}|4o");
+    private static final Pattern COMPACT_DATE = Pattern.compile("[0-9]{8}");
+    private static final Pattern YEAR = Pattern.compile("[0-9]{4}");
+    private static final Pattern DATE_PART = Pattern.compile("[0-9]{2}");
+
+    static String displayModel(String model, Set<String> catalog, Set<String> words) {
+        if (model == null) return null;
+        if (catalog.contains(model)) return model;
+        String[] parts = model.split("-", -1);
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+            if (i + 2 < parts.length && YEAR.matcher(part).matches()
+                    && DATE_PART.matcher(parts[i + 1]).matches() && DATE_PART.matcher(parts[i + 2]).matches()) {
+                if (!validDate(part + "-" + parts[i + 1] + "-" + parts[i + 2], DateTimeFormatter.ISO_LOCAL_DATE)) {
+                    return "저장된 모델";
+                }
+                i += 2;
+            } else if (COMPACT_DATE.matcher(part).matches()) {
+                if (!validDate(part, DateTimeFormatter.BASIC_ISO_DATE)) return "저장된 모델";
+            } else if (!words.contains(part) && !VERSION_WORD.matcher(part).matches()) {
+                return "저장된 모델";
+            }
+        }
+        return model;
+    }
+
+    private static boolean validDate(String value, DateTimeFormatter format) {
+        try {
+            return LocalDate.parse(value, format).getYear() > 0;
+        } catch (DateTimeException invalid) {
+            return false;
+        }
+    }
+
+    static String displayEffort(String effort) {
+        if (effort == null || CoachModels.LEVELS.contains(effort)) return effort;
+        return "저장된 추론 수준";
+    }
+
+    static List<String> displayEfforts(List<String> efforts) {
+        return CoachModels.LEVELS.stream().filter(efforts::contains).collect(java.util.stream.Collectors.toList());
+    }
+
+    static String displayModel(Context context, JSONObject slot, String model) {
+        List<CoachModels.Choice> choices = context == null || slot == null ? null : modelCatalog(context, slot);
+        Set<String> ids = new HashSet<>();
+        if (choices != null) for (CoachModels.Choice choice : choices) ids.add(choice.id());
+        return displayModel(model, ids, KNOWN_MODEL_WORDS);
+    }
+
+    static String displayModel(Context context, Connection connection) {
+        synchronized (LOCK) {
+            return displayModel(context, context == null ? null : displaySlot(context, connection, false), connection.model);
+        }
+    }
+
+    private static JSONObject displaySlot(Context context, Connection connection, boolean card) {
+        try {
+            String stored = cardPreference(preferencesDirectory(context), PREFS, ACTIVE, true);
+            if (stored == null) return null;
+            JSONObject json = new JSONObject(stored);
+            if (!connection.vendor.name().equals(json.getString("vendor"))) return null;
+            if (!connection.generation.equals(json.getString("generation"))
+                    && !(card && !connection.consented && connection == cached)) return null;
+            return json;
+        } catch (IOException | XmlPullParserException | JSONException invalid) {
+            return null;
+        }
+    }
+
+    private static File preferencesDirectory(Context context) {
+        return new File(context.getApplicationContext().getDataDir(), "shared_prefs");
+    }
+
+    private static CoachModelCatalog.Owner catalogOwner(JSONObject json) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String field : Arrays.asList("key", "iv")) {
+                byte[] value = Base64.decode(json.getString(field), Base64.NO_WRAP);
+                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
+                digest.update(value);
+            }
+            return new CoachModelCatalog.Owner(CoachModels.Vendor.valueOf(json.getString("vendor")),
+                    json.has("number") ? json.getInt("number") : 1,
+                    Base64.encodeToString(digest.digest(), Base64.NO_WRAP));
+        } catch (NoSuchAlgorithmException | JSONException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    private static List<CoachModels.Choice> modelCatalog(Context context, JSONObject slot) {
+        CoachModelCatalog.Models models = CoachModelCatalog.read(context, catalogOwner(slot));
+        return models == null ? null : models.choices();
+    }
+
+    private static Set<CoachModelCatalog.Owner> catalogOwners(Context context) {
+        Set<CoachModelCatalog.Owner> owners = new HashSet<>();
+        try {
+            for (Map.Entry<String, String> entry : modelPreferences(preferencesDirectory(context)).entrySet()) {
+                ModelSlot slot = modelSlot(entry.getKey(), entry.getValue());
+                if (slot != null) {
+                    CoachModelCatalog.Owner owner = catalogOwner(new JSONObject(slot.raw));
+                    if (owner != null) owners.add(owner);
+                }
+            }
+        } catch (IOException | XmlPullParserException | JSONException unreadable) {
+            // Final authorization separately fails closed if the selected slot cannot be read.
+        }
+        return owners;
+    }
+
+    enum ModelStatus { READY, DISCONNECTED, REVOKED, UNREADABLE }
+    enum ModelSave { SAVED, CHANGED, INVALID, KEY_UNREADABLE, FAILED }
+
+    /** The UI can retain and compare a choice without accessing the stored record. */
+    static final class ModelSelection {
+        private final ModelSlot parent;
+        private final ModelSlot target;
+
+        private ModelSelection(ModelSlot parent, ModelSlot target) {
+            this.parent = parent;
+            this.target = target;
+        }
+
+        String activeGeneration() { return parent == null ? null : restoreGeneration(parent.generation); }
+        String generation() { return restoreGeneration(target.generation); }
+
+        boolean same(ModelSelection other) {
+            return other != null && Objects.equals(parent, other.parent) && target.equals(other.target);
+        }
+    }
+
+    private static String restoreGeneration(String generation) {
+        try {
+            String canonical = UUID.fromString(generation).toString();
+            return canonical.equals(generation) ? canonical : null;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    static final class ModelSession {
+        private ModelSelection selected;
+        private ModelSelection confirmed;
+        private ModelRefresh refresh;
+
+        void select(ModelSelection selection) {
+            ModelRefresh cancelled = null;
+            synchronized (LOCK) {
+                if (selected == null || !selected.same(selection)) {
+                    confirmed = null;
+                    cancelled = detachRefresh();
+                }
+                selected = selection;
+            }
+            if (cancelled != null) cancelled.abort();
+        }
+
+        void cancelRefresh() {
+            ModelRefresh cancelled;
+            synchronized (LOCK) { cancelled = detachRefresh(); }
+            if (cancelled != null) cancelled.abort();
+        }
+
+        private ModelRefresh detachRefresh() {
+            ModelRefresh cancelled = refresh;
+            refresh = null;
+            if (cancelled != null) refreshes.remove(lineage(cancelled.selection.target), cancelled);
+            return cancelled;
+        }
+    }
+
+    record ModelChoice(String title, List<String> efforts) {}
+    record ModelOption(ModelSelection selection, CoachModels.Vendor vendor, int number, boolean active,
+                       String model, String effort, List<String> efforts, String catalogRevision,
+                       List<ModelChoice> choices, int savedIndex, boolean savedEffortValid) {}
+
+    record ModelSettings(ModelStatus status, List<ModelOption> options) {}
+
+    private record ModelSlot(String name, int number, CoachModels.Vendor vendor, String generation,
+                             boolean consented, String raw) {
+        @Override public String toString() { return vendor + " #" + number; }
+    }
+
+    private record ModelSlots(ModelStatus status, ModelSlot active, List<ModelSlot> eligible) {
+        ModelSlot target(ModelSelection selection) {
+            if (selection == null || !Objects.equals(active, selection.parent)
+                    || (status != ModelStatus.READY && status != ModelStatus.DISCONNECTED)) return null;
+            for (ModelSlot slot : eligible) if (slot.equals(selection.target)) return slot;
+            return null;
+        }
+    }
+
+    private static Map<String, String> modelPreferences(File directory)
+            throws IOException, XmlPullParserException {
+        File file = new File(directory, PREFS + ".xml.bak");
+        if (!file.isFile()) file = new File(directory, PREFS + ".xml");
+        Map<String, String> result = new HashMap<>();
+        if (!file.isFile()) return result;
+        try (FileInputStream stream = new FileInputStream(file)) {
+            XmlPullParser xml = Xml.newPullParser();
+            xml.setInput(stream, null);
+            xml.nextTag();
+            xml.require(XmlPullParser.START_TAG, null, "map");
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.getEventType() != XmlPullParser.START_TAG || xml.getDepth() != 2) continue;
+                String name = xml.getAttributeValue(null, "name");
+                if (name != null && (name.equals(ACTIVE) || name.startsWith(SAVED))) {
+                    String value = "string".equals(xml.getName()) ? xml.nextText() : null;
+                    if (result.containsKey(name)) value = null;
+                    result.put(name, value);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static ModelSlot modelSlot(String name, String raw) {
+        if (raw == null) return null;
+        try {
+            JSONObject json = new JSONObject(raw);
+            Object number = json.has("number") ? json.get("number") : 1;
+            if (!Integer.valueOf(1).equals(json.get("version")) || !(number instanceof Integer n)
+                    || n <= 0 || (!name.equals(ACTIVE) && !name.equals(SAVED + n))
+                    || !(json.get("generation") instanceof String generation) || generation.isEmpty()
+                    || !(json.get("model") instanceof String model) || model.isEmpty()
+                    || !(json.get("vendor") instanceof String owner)
+                    || !(json.get("consented") instanceof Boolean consented)
+                    || !(json.get("adaptive") instanceof Boolean)
+                    || !json.has("effort") || (!json.isNull("effort") && !(json.get("effort") instanceof String))
+                    || !(json.get("key") instanceof String key) || !(json.get("iv") instanceof String iv)
+                    || !sealedFormat(key, iv)) return null;
+            JSONArray efforts = json.getJSONArray("efforts");
+            for (int i = 0; i < efforts.length(); i++) if (!(efforts.get(i) instanceof String)) return null;
+            return new ModelSlot(name, n, CoachModels.Vendor.valueOf(owner), generation, consented, raw);
+        } catch (JSONException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    private static boolean sealedFormat(String key, String iv) {
+        return key.matches("[A-Za-z0-9+/]+={0,2}") && iv.matches("[A-Za-z0-9+/]+={0,2}")
+                && Base64.decode(key, Base64.NO_WRAP).length > 16 && Base64.decode(iv, Base64.NO_WRAP).length == 12;
+    }
+
+    private static boolean activeBlocked(ModelSlot slot) {
+        RequestPermit permit = requestPermits.get(lineage(slot));
+        return blocked.contains(slot.generation)
+                && (permit == null || !permit.previouslyBlocked || !ACTIVE.equals(permit.role)
+                    || cached != requestAnchor || !slot.raw.equals(requestActive));
+    }
+
+    private static ModelSlots modelSlots(Context context) {
+        try {
+            File directory = preferencesDirectory(context);
+            Map<String, String> stored = modelPreferences(directory);
+            ModelSlot current = modelSlot(ACTIVE, stored.get(ACTIVE));
+            if (current == null && stored.containsKey(ACTIVE)) {
+                return new ModelSlots(ModelStatus.UNREADABLE, null, Collections.emptyList());
+            }
+            if (current != null && (!current.consented || activeBlocked(current)
+                    || (loaded && cached != null && !cached.consented)
+                    || cardPreference(directory, TOMBSTONES, current.generation, false) != null)) {
+                return new ModelSlots(ModelStatus.REVOKED, current, Collections.emptyList());
+            }
+            if (current != null && (stored.containsKey(SAVED + current.number)
+                    || (loaded && (cached == null || !current.generation.equals(cached.generation))))) {
+                return new ModelSlots(ModelStatus.UNREADABLE, current, Collections.emptyList());
+            }
+            if (current == null && loaded && cached != null) {
+                return new ModelSlots(ModelStatus.UNREADABLE, null, Collections.emptyList());
+            }
+            List<ModelSlot> eligible = new ArrayList<>();
+            if (current != null) eligible.add(current);
+            for (Map.Entry<String, String> entry : stored.entrySet()) {
+                if (!entry.getKey().startsWith(SAVED)) continue;
+                ModelSlot slot = modelSlot(entry.getKey(), entry.getValue());
+                if (slot != null && slot.consented && (current == null || current.vendor != slot.vendor)
+                        && cardPreference(directory, TOMBSTONES, slot.generation, false) == null) {
+                    eligible.add(slot);
+                }
+            }
+            eligible.sort((a, b) -> Integer.compare(a.number, b.number));
+            return new ModelSlots(current == null ? ModelStatus.DISCONNECTED : ModelStatus.READY, current, eligible);
+        } catch (IOException | XmlPullParserException | RuntimeException invalid) {
+            return new ModelSlots(ModelStatus.UNREADABLE, null, Collections.emptyList());
+        }
+    }
+
+    static ModelSettings readModelSettings(Context context) {
+        synchronized (LOCK) {
+            ModelSlots slots = modelSlots(context);
+            List<ModelOption> options = new ArrayList<>();
+            for (ModelSlot slot : slots.eligible) {
+                try {
+                    JSONObject json = new JSONObject(slot.raw);
+                    String effort = json.isNull("effort") ? null : json.getString("effort");
+                    String model = json.getString("model");
+                    CoachModelCatalog.Models catalog = CoachModelCatalog.read(context, catalogOwner(json));
+                    List<ModelChoice> choices = new ArrayList<>();
+                    Set<String> ids = new HashSet<>();
+                    int savedIndex = -1;
+                    if (catalog != null) {
+                        for (CoachModels.Choice choice : catalog.choices()) {
+                            if (model.equals(choice.id())) savedIndex = choices.size();
+                            ids.add(choice.id());
+                            choices.add(new ModelChoice(choice.id(), displayEfforts(choice.efforts())));
+                        }
+                    }
+                    List<String> supported = displayEfforts(readEfforts(json));
+                    List<String> selectedLevels = savedIndex == -1 ? supported : choices.get(savedIndex).efforts();
+                    options.add(new ModelOption(new ModelSelection(slots.active, slot), slot.vendor, slot.number,
+                            slot.name.equals(ACTIVE), displayModel(model, ids, KNOWN_MODEL_WORDS),
+                            displayEffort(effort), supported, catalog == null ? null : catalog.revision(),
+                            Collections.unmodifiableList(choices), savedIndex,
+                            effort == null || selectedLevels.contains(effort)));
+                } catch (JSONException invalid) {
+                    return new ModelSettings(ModelStatus.UNREADABLE, Collections.emptyList());
+                }
+            }
+            return new ModelSettings(slots.status, Collections.unmodifiableList(options));
+        }
+    }
+
+    static boolean confirmModelSelection(Context context, ModelSession session, ModelSelection selection) {
+        synchronized (LOCK) {
+            if (selection == null || !selection.same(session.selected)) return false;
+            ModelSlot target = modelSlots(context).target(selection);
+            if (target == null || target.name.equals(ACTIVE)) return false;
+            session.confirmed = selection;
+            return true;
+        }
+    }
+
+    private static boolean authorized(ModelSlot slot, ModelSession session, ModelSelection selection) {
+        return slot != null && selection.same(session.selected)
+                && (slot.name.equals(ACTIVE) || selection.same(session.confirmed));
+    }
+
+    static ModelSave saveModelSettings(Context context, ModelSession session, ModelSelection selection,
+                                       String catalogRevision, int modelIndex, String effort) {
+        ModelSave result = commitModelSettings(context, session, selection, catalogRevision, modelIndex, effort);
+        if (result == ModelSave.SAVED) CoachLink.cancelStale(context);
+        return result;
+    }
+
+    private static ModelSave commitModelSettings(Context context, ModelSession session, ModelSelection selection,
+                                                String catalogRevision, int modelIndex, String effort) {
+        synchronized (LOCK) {
+            try {
+                if (loaded) syncRequestWindow(prefs(context));
+                ModelSlots slots = modelSlots(context);
+                ModelSlot slot = slots.target(selection);
+                if (!authorized(slot, session, selection)) return ModelSave.CHANGED;
+                SharedPreferences preferences = prefs(context);
+                syncRequestWindow(preferences);
+                if (!Objects.equals(selection.parent == null ? null : selection.parent.raw,
+                        preferences.getString(ACTIVE, null))
+                        || !slot.raw.equals(preferences.getString(slot.name, null))
+                        || tombstones(context).contains(slot.generation)) return ModelSave.CHANGED;
+                JSONObject edited = new JSONObject(slot.raw);
+                CoachModelCatalog.Models catalog = CoachModelCatalog.read(context, catalogOwner(edited));
+                if (!Objects.equals(catalogRevision, catalog == null ? null : catalog.revision())) {
+                    return ModelSave.CHANGED;
+                }
+                List<String> supported = readEfforts(edited);
+                if (catalog != null) {
+                    if (modelIndex < 0 || modelIndex >= catalog.choices().size()) return ModelSave.INVALID;
+                    CoachModels.Choice choice = catalog.choices().get(modelIndex);
+                    supported = choice.efforts();
+                    edited.put("model", choice.id()).put("efforts", new JSONArray(supported))
+                            .put("adaptive", choice.adaptive());
+                } else if (modelIndex != -1) {
+                    return ModelSave.INVALID;
+                }
+                if (effort != null && (!CoachModels.LEVELS.contains(effort) || !supported.contains(effort))) {
+                    return ModelSave.INVALID;
+                }
+                String key = modelKey(slot, edited);
+                if (key == null) return ModelSave.KEY_UNREADABLE;
+                edited.put("effort", effort == null ? JSONObject.NULL : effort);
+                Connection next = new Connection(slot.generation, slot.vendor, edited.getString("model"), effort,
+                        supported, edited.getBoolean("adaptive"), true, key);
+                Map<String, String> edits = new HashMap<>();
+                if (!slot.name.equals(ACTIVE)) {
+                    edits.put(slot.name, null);
+                    ModelSlot old = slots.active;
+                    if (old != null) {
+                        String archive = SAVED + old.number;
+                        if (preferences.contains(archive)) return ModelSave.CHANGED;
+                        edits.put(archive, old.raw);
+                    }
+                }
+                String raw = edited.toString();
+                edits.put(ACTIVE, raw);
+                if (!commitSlots(preferences, edits, modelCommit)) return ModelSave.FAILED;
+                publishModelChange(preferences, slots.active, slot, next, raw);
+                session.confirmed = null;
+                return ModelSave.SAVED;
+            } catch (RuntimeException | JSONException invalid) {
+                return ModelSave.FAILED;
+            }
+        }
+    }
+
+    private static final Map<KeyLineage, ModelRefresh> refreshes = new HashMap<>();
+
+    static final class ModelRefresh {
+        private final ModelSession session;
+        private final ModelSelection selection;
+        private Thread worker;
+
+        private ModelRefresh(ModelSession session, ModelSelection selection) {
+            this.session = session;
+            this.selection = selection;
+        }
+
+        boolean current() {
+            synchronized (LOCK) {
+                return session.refresh == this && refreshes.get(lineage(selection.target)) == this;
+            }
+        }
+
+        private void abort() {
+            Thread running;
+            synchronized (LOCK) { running = worker; }
+            if (running != null) {
+                running.interrupt();
+                CoachHttp.abort(running);
+            }
+        }
+
+        private ModelSlot authorizedSlot(Context context) {
+            if (!current()) return null;
+            ModelSlot slot = modelSlots(context).target(selection);
+            return authorized(slot, session, selection) ? slot : null;
+        }
+    }
+
+    static ModelRefresh beginModelRefresh(ModelSession session, ModelSelection selection) {
+        ModelRefresh previous;
+        ModelRefresh next;
+        synchronized (LOCK) {
+            if (session.refresh != null || !selection.same(session.selected)) return null;
+            next = new ModelRefresh(session, selection);
+            session.refresh = next;
+            previous = refreshes.put(lineage(selection.target), next);
+        }
+        if (previous != null) previous.abort();
+        return next;
+    }
+
+    static void endModelRefresh(ModelRefresh refresh) {
+        synchronized (LOCK) {
+            if (refresh.session.refresh == refresh) refresh.session.detachRefresh();
+        }
+    }
+
+    static void refreshModels(Context context, ModelRefresh refresh) throws DailyCoach.Failure {
+        Context app = context.getApplicationContext();
+        CoachModelCatalog.Owner owner;
+        String key;
+        KeyLineage target;
+        try {
+            synchronized (LOCK) {
+                ModelSlot slot = refresh.authorizedSlot(app);
+                if (slot == null) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+                JSONObject json = new JSONObject(slot.raw);
+                owner = catalogOwner(json);
+                if (owner == null) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
+                target = lineage(slot);
+                key = modelKey(slot, json);
+                if (key == null) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.AUTH);
+                refresh.worker = Thread.currentThread();
+            }
+            java.util.function.BooleanSupplier allowed = () -> {
+                synchronized (LOCK) {
+                    ModelSlot slot = refresh.authorizedSlot(app);
+                    if (slot == null) return false;
+                    try {
+                        return owner.equals(catalogOwner(new JSONObject(slot.raw)));
+                    } catch (JSONException invalid) {
+                        return false;
+                    }
+                }
+            };
+            List<CoachModels.Choice> choices = CoachModelCatalog.accept(owner.vendor(),
+                    CoachLink.refreshModels(owner.vendor(), key, target, allowed), key);
+            if (!CoachModelCatalog.replace(app, owner, choices, allowed, () -> catalogOwners(app))) {
+                throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+            }
+        } catch (IOException | JSONException | RuntimeException invalid) {
+            throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
+        } finally {
+            synchronized (LOCK) { refresh.worker = null; }
+        }
+    }
+
+    private static String modelKey(ModelSlot slot, JSONObject metadata) {
+        if (slot.name.equals(ACTIVE) && loaded && cached != null && cached.consented
+                && slot.generation.equals(cached.generation) && slot.vendor == cached.vendor) return cached.key();
+        try {
+            byte[] clear = decryptKey(metadata, slot.vendor);
+            if (clear == null) return null;
+            try {
+                return new String(clear, StandardCharsets.UTF_8);
+            } finally {
+                Arrays.fill(clear, (byte) 0);
+            }
+        } catch (GeneralSecurityException | IOException | JSONException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    record KeyLineage(CoachModels.Vendor vendor, int number, String generation) {}
+
+    static final class RequestPermit {
+        private final KeyLineage lineage;
+        private final boolean previouslyBlocked;
+        private String role;
+
+        private RequestPermit(KeyLineage lineage, String role, boolean previouslyBlocked) {
+            this.lineage = lineage;
+            this.role = role;
+            this.previouslyBlocked = previouslyBlocked;
+        }
+
+        boolean belongsTo(KeyLineage key) { return lineage.equals(key); }
+    }
+
+    private static final Map<KeyLineage, RequestPermit> requestPermits = new HashMap<>();
+    private static Connection requestAnchor;
+    private static String requestActive;
+    private static String requestCleared;
+
+    private static KeyLineage lineage(ModelSlot slot) {
+        return new KeyLineage(slot.vendor, slot.number, slot.generation);
+    }
+
+    private static void syncRequestWindow(SharedPreferences preferences) {
+        String active = preferences.getString(ACTIVE, null);
+        String cleared = preferences.getString(CLEARED, null);
+        if (requestAnchor != cached || !Objects.equals(requestActive, active)
+                || !Objects.equals(requestCleared, cleared)) requestPermits.clear();
+        requestAnchor = cached;
+        requestActive = active;
+        requestCleared = cleared;
+    }
+
+    static RequestPermit captureRequest(Context context, Connection connection) {
+        synchronized (LOCK) {
+            SharedPreferences preferences = prefs(context);
+            syncRequestWindow(preferences);
+            ModelSlot slot = modelSlot(ACTIVE, requestActive);
+            if (connection == null || !connection.consented || connection != requestAnchor
+                    || slot == null || connection.vendor != slot.vendor
+                    || !connection.generation.equals(slot.generation) || !slot.consented
+                    || activeBlocked(slot) || tombstones(context).contains(slot.generation)) return null;
+            return requestPermits.computeIfAbsent(lineage(slot),
+                    key -> new RequestPermit(key, ACTIVE, false));
+        }
+    }
+
+    static boolean canUseRequest(Context context, RequestPermit permit) {
+        if (permit == null) return false;
+        synchronized (LOCK) {
+            try {
+                SharedPreferences preferences = prefs(context);
+                syncRequestWindow(preferences);
+                if (requestPermits.get(permit.lineage) != permit) return false;
+                ModelSlot slot = modelSlot(permit.role, preferences.getString(permit.role, null));
+                if (slot != null && slot.consented && permit.lineage.equals(lineage(slot))
+                        && (!blocked.contains(slot.generation) || permit.previouslyBlocked)
+                        && !tombstones(context).contains(slot.generation)) return true;
+                requestPermits.remove(permit.lineage);
+                return false;
+            } catch (RuntimeException unreadable) {
+                requestPermits.clear();
+                return false;
+            }
+        }
+    }
+
+    static void retireDeletedKey(KeyLineage deleted) {
+        synchronized (LOCK) { requestPermits.remove(deleted); }
+    }
+
+    private static void publishModelChange(SharedPreferences preferences, ModelSlot previous, ModelSlot target,
+                                           Connection next, String raw) {
+        if (!ACTIVE.equals(target.name)) {
+            if (previous != null) {
+                RequestPermit outgoing = requestPermits.get(lineage(previous));
+                if (outgoing != null) outgoing.role = SAVED + previous.number;
+            }
+            RequestPermit incoming = requestPermits.computeIfAbsent(lineage(target),
+                    key -> new RequestPermit(key, ACTIVE, blocked.contains(target.generation)));
+            incoming.role = ACTIVE;
+        }
+        cached = next;
+        loaded = true;
+        requestAnchor = next;
+        requestActive = raw;
+        requestCleared = preferences.getString(CLEARED, null);
     }
 
     /** The generation of a consented connection, or null when nothing may be sent. */
@@ -320,10 +945,15 @@ final class CoachSettings {
 
     static boolean deleteSelected(Context context, SavedKey selected) {
         boolean removed;
+        KeyLineage deleted = null;
         synchronized (LOCK) {
             String slot = selected.active ? ACTIVE : SAVED + selected.number;
             String current = prefs(context).getString(slot, null);
             if (!selected.snapshot.equals(current)) return false;
+            if (!selected.active) {
+                ModelSlot target = modelSlot(slot, current);
+                if (target != null) deleted = lineage(target);
+            }
             if (selected.active) {
                 String generation = generationOf(current);
                 if (cached != null) blocked.add(cached.generation);
@@ -339,6 +969,7 @@ final class CoachSettings {
             removed = commitSlots(prefs(context), edits);
         }
         if (selected.active) CoachLink.cancelStale(context);
+        if (removed && deleted != null) CoachLink.cancelDeletedKey(deleted);
         return removed;
     }
 
@@ -348,6 +979,10 @@ final class CoachSettings {
             loaded = false;
             cached = null;
             blocked.clear();
+            requestPermits.clear();
+            requestAnchor = null;
+            requestActive = null;
+            requestCleared = null;
         }
     }
 
@@ -468,7 +1103,14 @@ final class CoachSettings {
 
     /** A failed SharedPreferences commit still mutates the live map. Undo only the slots we edited
      * under LOCK, so a later successful edit cannot flush a failed save or deletion to disk. */
+    static volatile Predicate<SharedPreferences.Editor> modelCommit;
+
     private static boolean commitSlots(SharedPreferences prefs, Map<String, String> edits) {
+        return commitSlots(prefs, edits, null);
+    }
+
+    private static boolean commitSlots(SharedPreferences prefs, Map<String, String> edits,
+                                       Predicate<SharedPreferences.Editor> commit) {
         SharedPreferences.Editor forward = prefs.edit();
         SharedPreferences.Editor rollback = prefs.edit();
         for (Map.Entry<String, String> entry : edits.entrySet()) {
@@ -477,16 +1119,20 @@ final class CoachSettings {
             rollback.putString(slot, prefs.getString(slot, null));
             forward.putString(slot, entry.getValue());
         }
-        if (forward.commit()) return true;
+        if (commit == null ? forward.commit() : commit.test(forward)) return true;
         rollback.commit();
         return false;
     }
 
     private static Connection read(Context context, String stored) {
-        return read(stored, generation -> revokedOnDisk(context, generation));
+        return read(stored, generation -> revokedOnDisk(context, generation), false);
     }
 
-    private static Connection read(String stored, Predicate<String> revoked) {
+    private static Connection readActive(Context context, String stored) {
+        return read(stored, generation -> revokedOnDisk(context, generation), true);
+    }
+
+    private static Connection read(String stored, Predicate<String> revoked, boolean activeOnly) {
         if (stored == null) return null;
         try {
             JSONObject json = new JSONObject(stored);
@@ -494,15 +1140,23 @@ final class CoachSettings {
             CoachModels.Vendor vendor = CoachModels.Vendor.valueOf(json.getString("vendor"));
             List<String> efforts = readEfforts(json);
             String effort = json.isNull("effort") ? null : json.getString("effort");
-            if (!CoachModels.selectable(efforts, effort)) return null;
             String generation = json.getString("generation");
             // A revoked generation stays revoked even if its consented snapshot is what the disk kept.
             boolean consented = json.getBoolean("consented") && !revoked.test(generation);
+            String model = json.getString("model");
+            boolean adaptive = json.getBoolean("adaptive");
+            if (activeOnly && !consented) {
+                return new Connection(generation, vendor, model, effort, efforts, adaptive, false, null);
+            }
+            if (!CoachModels.selectable(efforts, effort)) return null;
             byte[] clear = decryptKey(json, vendor);
             if (clear == null) return null;
-            String key = new String(clear, StandardCharsets.UTF_8);
-            return new Connection(generation, vendor, json.getString("model"), effort, efforts,
-                    json.getBoolean("adaptive"), consented, key);
+            try {
+                return new Connection(generation, vendor, model, effort, efforts, adaptive, consented,
+                        new String(clear, StandardCharsets.UTF_8));
+            } finally {
+                Arrays.fill(clear, (byte) 0);
+            }
         } catch (Exception unreadable) {
             // Damaged settings or a lost Keystore key read as "not connected". Nothing is sent.
             return null;
@@ -516,8 +1170,12 @@ final class CoachSettings {
         return efforts;
     }
 
+    static volatile Runnable onModelKeyCheck;
+
     private static byte[] decryptKey(JSONObject json, CoachModels.Vendor vendor)
             throws GeneralSecurityException, IOException, JSONException {
+        Runnable observer = onModelKeyCheck;
+        if (observer != null) observer.run();
         KeyStore store = KeyStore.getInstance(KEYSTORE);
         store.load(null);
         if (!store.containsAlias(ALIAS)) return null;

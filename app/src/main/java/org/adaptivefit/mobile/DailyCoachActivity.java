@@ -309,8 +309,8 @@ public final class DailyCoachActivity extends Activity {
         evidence.removeAllViews();
         CoachSettings.Connection saved = CoachSettings.active(this);
         connection.setText(saved == null ? getString(R.string.coach_settings_none)
-                : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(saved))
-                : getString(R.string.coach_settings_revoked, CoachLink.label(saved)));
+                : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(this, saved))
+                : getString(R.string.coach_settings_revoked, CoachLink.label(this, saved)));
         ZoneId zone = ZoneId.systemDefault();
         DailyGoals.Snapshot snapshot = goals.snapshot(exercise, question.getText().toString(), coaching.goal(),
                 LocalDate.now(zone), zone);
@@ -404,7 +404,7 @@ public final class DailyCoachActivity extends Activity {
         if (active != request || !resumed) return false;
         ZoneId zone = ZoneId.systemDefault();
         try {
-            if (!CoachSettings.isCurrent(this, activeLink.generation())) {
+            if (!activeLink.valid(this)) {
                 preview();
                 message(R.string.coach_error_changed);
                 return false;
@@ -477,7 +477,7 @@ public final class DailyCoachActivity extends Activity {
         try {
             // Generation and the goal row revision are checked together with the write.
             synchronized (CoachSettings.LOCK) {
-                if (!CoachSettings.isCurrent(this, activeLink.generation())) {
+                if (!activeLink.valid(this)) {
                     preview();
                     message(R.string.coach_error_changed);
                     return;
