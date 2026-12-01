@@ -12,7 +12,9 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -168,6 +170,39 @@ final class CatalogScreenEvidence {
             return null;
         });
         test.waitForIdleSync();
+    }
+
+    Rect revealInScrollViewport(View view) throws Exception {
+        ScrollView scroll = ui(() -> {
+            for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+                if (parent instanceof ScrollView viewport) return viewport;
+            }
+            return null;
+        });
+        check(scroll != null, "target has a vertical ScrollView");
+        return await(() -> ui(() -> {
+            if (scroll.isLayoutRequested() || view.isLayoutRequested() || !view.isShown()) return null;
+            int[] origin = new int[2];
+            scroll.getLocationOnScreen(origin);
+            Rect viewport = bounds(scroll);
+            Rect window = new Rect();
+            scroll.getWindowVisibleDisplayFrame(window);
+            if (!viewport.intersect(window) || !viewport.intersect(
+                    origin[0] + scroll.getPaddingLeft(), origin[1] + scroll.getPaddingTop(),
+                    origin[0] + scroll.getWidth() - scroll.getPaddingRight(),
+                    origin[1] + scroll.getHeight() - scroll.getPaddingBottom())) return null;
+
+            view.getLocationOnScreen(origin);
+            Rect target = new Rect(origin[0], origin[1], origin[0] + view.getWidth(), origin[1] + view.getHeight());
+            if (target.isEmpty()) return null;
+            if (viewport.contains(target) && bounds(view).contains(target)) return target;
+            if (target.bottom > viewport.bottom) {
+                scroll.scrollBy(0, target.bottom - viewport.bottom);
+            } else if (target.top < viewport.top) {
+                scroll.scrollBy(0, target.top - viewport.top);
+            }
+            return null;
+        }), "target fully visible inside the padded scroll viewport: " + ui(view::getTag));
     }
 
     void tap(View view) throws Exception {

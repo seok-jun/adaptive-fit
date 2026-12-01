@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -106,16 +107,24 @@ public final class CardioTypesFlowTest extends Instrumentation {
     private void checkReservedName(WorkoutStore store, String reserved, String capture) throws Exception {
         Button add = enterCardioName(reserved);
         visual.tap(add);
-        visual.reveal(add);
         Context context = getTargetContext();
         String label = context.getString(R.string.catalog_cardio_name);
         String action = context.getString(R.string.catalog_add_cardio);
         String message = "운동별 기록에 사용하는 이름입니다. 다른 이름을 입력해 주세요.";
+        TextView inlineError = visual.ui(() -> text("catalog_cardio_name:error"));
+        visual.await(() -> visual.ui(() -> inlineError.isShown() && !inlineError.isLayoutRequested()
+                && inlineError.getLayout() != null && message.contentEquals(inlineError.getText())
+                ? inlineError : null), "laid out cardio registration error for " + reserved);
+        Rect buttonBounds = visual.revealInScrollViewport(add);
         List<AccessibilityNodeInfo> nodes = visual.window(list -> {
             AccessibilityNodeInfo input = cardioNameInput(list, label);
+            AccessibilityNodeInfo button = CatalogScreenEvidence.named(list, action);
+            Rect nodeBounds = new Rect();
+            if (button != null) button.getBoundsInScreen(nodeBounds);
             return input != null && input.getText() != null && reserved.contentEquals(input.getText())
-                    && CatalogScreenEvidence.named(list, message) != null;
-        }, "active cardio registration error for " + reserved);
+                    && CatalogScreenEvidence.named(list, message) != null && button != null
+                    && button.isVisibleToUser() && buttonBounds.equals(nodeBounds);
+        }, "active cardio registration error and scrolled add button for " + reserved);
         AccessibilityNodeInfo input = cardioNameInput(nodes, label);
         AccessibilityNodeInfo inputLabel = input.getLabeledBy();
         AccessibilityNodeInfo error = CatalogScreenEvidence.named(nodes, message);
