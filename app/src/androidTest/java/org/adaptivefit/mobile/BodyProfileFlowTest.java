@@ -15,7 +15,6 @@ import android.content.res.Resources;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
@@ -132,6 +131,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             result.putString("stream", "\nPASS body profile " + phase + " on " + today + "\n");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
+            if ("display".equals(phase)) captureDisplayFailure(failure);
             result.putString("stream", "\nFAIL body profile " + stage + " · "
                     + android.util.Log.getStackTraceString(failure) + "\n");
         } finally {
@@ -455,7 +455,11 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         Configuration setup = page.getResources().getConfiguration();
         check(night(setup).equals(theme) && Math.abs(setup.fontScale - font) < .01f, "requested theme and font");
         assertHeading();
-        saveProfile();
+        // Keep today's composition empty so the first chart has exactly one point.
+        tap(findText(page, app.getString(R.string.goal_growth)));
+        save(0, STORED[0]);
+        save(3, STORED[3]);
+        save(4, STORED[4]);
         LocalDate first = today.minusDays(8), second = today.minusDays(6), third = today.minusDays(5);
         pick(first);
         save(1, "27.1");
@@ -463,14 +467,15 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         DashboardActivity visibleHome = goHome();
         await(() -> visibleHome.findViewById(R.id.body_fat) != null, "first normal home refresh");
         BodyDetailActivity single = clickAndScreen(visibleHome.findViewById(R.id.body_open_detail), BodyDetailActivity.class);
-        verifyPlot(single, R.id.body_fat_chart, new int[]{8}, new double[]{27.1});
-        verifyPlot(single, R.id.body_muscle_chart, new int[]{8}, new double[]{29.1});
+        verifyPlot(single, R.id.body_fat_chart, "single-fat", new int[]{8}, new double[]{27.1});
+        verifyPlot(single, R.id.body_muscle_chart, "single-muscle", new int[]{8}, new double[]{29.1});
         backTo(visibleHome);
         page = openFromMy(visibleHome);
         pick(second);
         save(1, "19.4");
         save(2, "37.2");
         pick(third);
+        save(0, "81.5");
         save(1, "25.6");
         save(2, "32.4");
         save(3, "161.2");
@@ -482,18 +487,20 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         tap(findText(page, app.getString(R.string.save_body_weight)));
         View error = findText(page, app.getString(R.string.profile_bad_range, 20, 300));
         check(error != null, "range error shown");
-        reveal(error);
+        screenshot(error, "error");
         assertTextLayout((TextView) error);
-        screenshot(theme, font, "error");
         pick(third);
+        tap(row(today).findViewById(R.id.profile_row_compare));
         for (int index = 0; index < DRAFTS.length; index++) input(index, DRAFTS[index]);
         String comparison = text(page.findViewById(R.id.profile_comparison));
+        check(comparison.equals(app.getString(R.string.weight_comparison,
+                ExerciseRecordsDates.format(today, today), app.getString(R.string.value_kg, "80"),
+                ExerciseRecordsDates.format(third, today), app.getString(R.string.value_kg, "81.5"),
+                app.getString(R.string.value_kg, "+1.5"))), "confirmed weight comparison before recreation");
         assertPrivateState();
         assertAccessibility();
-        reveal(page.findViewById(R.id.profile_heading));
-        screenshot(theme, font, "entry");
-        reveal(row(third).findViewById(R.id.profile_row_edit));
-        screenshot(theme, font, "history");
+        screenshot(page.findViewById(R.id.profile_heading), "entry");
+        screenshot(row(third), "history");
         if ("real".equals(args.getString("recreate"))) {
             int orientation = page.getResources().getConfiguration().orientation;
             waitForRecreation("rotation", page, activity -> activity.getResources().getConfiguration().orientation != orientation);
@@ -519,7 +526,9 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             check(comparison.equals(text(page.findViewById(R.id.profile_comparison))), "recreation preserves comparison");
         }
         DashboardActivity updated = goHome();
-        await(() -> updated.findViewById(R.id.body_bmi) != null, "first home refresh after committed profile");
+        await(() -> text(updated.findViewById(R.id.body_fat)).contains("25.6")
+                && text(updated.findViewById(R.id.body_muscle)).contains("32.4"),
+                "first home refresh after committed profile");
         check(text(updated.findViewById(R.id.body_bmi)).contains("31.3")
                 && text(updated.findViewById(R.id.body_remaining)).contains("-7.75")
                 && text(updated.findViewById(R.id.body_height)).contains("160")
@@ -529,20 +538,18 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         View weight = updated.findViewById(R.id.body_weight_chart);
         check(weight.getContentDescription().toString().contains(
                 app.getString(R.string.body_goal_legend, app.getString(R.string.body_weight_amount, "72.25"))), "goal legend");
-        Bitmap weightPlot = bitmap(weight.findViewById(R.id.body_chart_plot));
-        try {
+        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot))) {
             int inset = plotInset(updated);
-            check(horizontalDashes(weightPlot, weightPlot.getHeight() - inset, updated.getColor(R.color.ink), inset),
-                    "goal is rendered with ink dashes");
-        } finally {
-            weightPlot.recycle();
+            Rect plot = capture.sample();
+            int color = updated.getColor(R.color.ink);
+            int y = plot.bottom - inset;
+            if (!horizontalDashes(capture.image(), plot, y, color, inset)) {
+                throw plotFailure("weight", capture, "goal dashes at screen y=" + y + " expected " + argb(color));
+            }
         }
         BodyDetailActivity detail = clickAndScreen(updated.findViewById(R.id.body_open_detail), BodyDetailActivity.class);
-        verifyPlot(detail, R.id.body_fat_chart, new int[]{8, 6, 5}, new double[]{27.1, 19.4, 25.6});
-        verifyPlot(detail, R.id.body_muscle_chart, new int[]{8, 6, 5}, new double[]{29.1, 37.2, 32.4});
-        View plot = detail.findViewById(R.id.body_fat_chart).findViewById(R.id.body_chart_plot);
-        reveal(plot);
-        screenshot(theme, font, "detail");
+        verifyPlot(detail, R.id.body_fat_chart, "detail", new int[]{8, 6, 5}, new double[]{27.1, 19.4, 25.6});
+        verifyPlot(detail, R.id.body_muscle_chart, "detail-muscle", new int[]{8, 6, 5}, new double[]{29.1, 37.2, 32.4});
     }
 
     private DashboardActivity goHome() throws Exception {
@@ -605,7 +612,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 R.string.profile_height, R.string.profile_goal_weight};
         for (int index = 0; index < INPUTS.length; index++) {
             View editor = page.findViewById(INPUTS[index]);
-            reveal(editor);
+            View group = (View) editor.getParent();
+            reveal(group, true);
             var nodes = awaitWindowNodes(INPUTS[index]);
             check(nodes.size() == 1, "one node for input " + index);
             var node = nodes.get(0);
@@ -613,7 +621,6 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             check(node.isEditable() && node.isVisibleToUser() && EditText.class.getName().contentEquals(node.getClassName()),
                     "numeric editor role");
             check(label != null && app.getString(labels[index]).contentEquals(label.getText()), "unit-bearing accessibility label");
-            View group = (View) editor.getParent();
             check(group.getTop() > last, "numeric editors in visual and accessibility source order");
             last = group.getTop();
             checkTarget(editor);
@@ -708,33 +715,62 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4);
     }
 
-    private void verifyPlot(BodyDetailActivity detail, int chartId, int[] offsets, double[] values) throws Exception {
+    private void verifyPlot(BodyDetailActivity detail, int chartId, String name, int[] offsets, double[] values)
+            throws Exception {
         await(() -> detail.findViewById(chartId) != null, "body composition chart " + chartId);
-        View plot = detail.findViewById(chartId).findViewById(R.id.body_chart_plot);
-        reveal(plot);
-        Bitmap image = bitmap(plot);
-        try {
+        BodyChart chart = detail.findViewById(chartId);
+        try (Capture capture = capture((View) chart.getParent(), chart.findViewById(R.id.body_chart_plot))) {
+            Rect plot = capture.sample();
             int inset = plotInset(detail);
             int color = detail.getColor(R.color.chart_body_soft);
             double low = Arrays.stream(values).min().orElseThrow(), high = Arrays.stream(values).max().orElseThrow();
             double[] x = new double[values.length], y = new double[values.length];
             for (int index = 0; index < values.length; index++) {
-                x[index] = inset + (29 - offsets[index]) * (image.getWidth() - 2.0 * inset) / 29;
-                y[index] = low == high ? image.getHeight() / 2.0 : image.getHeight() - inset
-                        - (values[index] - low) / (high - low) * (image.getHeight() - 2.0 * inset);
-                check(pixelNear(image, color, x[index], y[index]), "measurement point " + index);
+                x[index] = plot.left + inset + (29 - offsets[index]) * (plot.width() - 2.0 * inset) / 29;
+                y[index] = low == high ? plot.exactCenterY() : plot.bottom - inset
+                        - (values[index] - low) / (high - low) * (plot.height() - 2.0 * inset);
+                assertPlotPixel(name, capture, color, x[index], y[index], true,
+                        "measurement point " + index + " (today-" + offsets[index] + ", value=" + values[index] + ")");
             }
             for (int index = 1; index < values.length; index++) {
                 for (double fraction : new double[]{.37, .63}) {
                     double px = x[index - 1] + fraction * (x[index] - x[index - 1]);
                     double py = y[index - 1] + fraction * (y[index] - y[index - 1]);
-                    check(pixelNear(image, color, px, py) == (offsets[index - 1] - offsets[index] == 1),
-                            "line exists only on consecutive dates");
+                    assertPlotPixel(name, capture, color, px, py, offsets[index - 1] - offsets[index] == 1,
+                            "line exists only on consecutive dates (segment " + index + ", fraction=" + fraction + ")");
                 }
             }
-        } finally {
-            image.recycle();
+            int last = values.length - 1;
+            String summary = detail.getString(R.string.body_chart_summary,
+                    detail.getString(chartId == R.id.body_fat_chart ? R.string.body_fat : R.string.body_muscle),
+                    values.length, ExerciseRecordsDates.format(today.minusDays(offsets[last]), today),
+                    detail.getString(chartId == R.id.body_fat_chart ? R.string.body_percent : R.string.body_weight_amount,
+                            BodyRecords.formatNumber(BigDecimal.valueOf(values[last]))));
+            if (!chart.summary().toString().contains(summary)) {
+                throw plotFailure(name, capture, "expected chart summary " + summary + ", actual " + chart.summary());
+            }
+            if ("detail".equals(name)) savePng(capture.image(), name);
         }
+    }
+
+    private void assertPlotPixel(String name, Capture capture, int color, double x, double y, boolean present,
+                                 String label) {
+        Bitmap image = capture.image();
+        if (pixelNear(image, color, x, y) == present) return;
+        int px = (int) Math.round(x), py = (int) Math.round(y);
+        StringBuilder pixels = new StringBuilder();
+        for (int cy = Math.max(0, py - 1); cy <= Math.min(image.getHeight() - 1, py + 1); cy++) {
+            pixels.append("\n  y=").append(cy).append(':');
+            for (int cx = Math.max(0, px - 1); cx <= Math.min(image.getWidth() - 1, px + 1); cx++) {
+                pixels.append(' ').append(cx).append('=').append(argb(image.getPixel(cx, cy)));
+            }
+        }
+        throw plotFailure(name, capture, label + " at screen (" + x + ", " + y + "), expected "
+                + argb(color) + (present ? " present" : " absent") + "; nearby pixels:" + pixels);
+    }
+
+    private static String argb(int color) {
+        return String.format(Locale.ROOT, "#%08X", color);
     }
 
     private static boolean pixelNear(Bitmap image, int color, double x, double y) {
@@ -751,10 +787,10 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return Math.round(BodyChart.PLOT_INSET_DP * context.getResources().getDisplayMetrics().density);
     }
 
-    private static boolean horizontalDashes(Bitmap image, int y, int color, int inset) {
+    private static boolean horizontalDashes(Bitmap image, Rect plot, int y, int color, int inset) {
         int changes = 0;
         boolean last = false;
-        for (int x = inset + 3; x < image.getWidth() - inset - 3; x++) {
+        for (int x = plot.left + inset + 3; x < plot.right - inset - 3; x++) {
             boolean current = image.getPixel(x, y) == color || image.getPixel(x, y - 1) == color;
             if (current != last) changes++;
             last = current;
@@ -762,27 +798,80 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         return changes >= 4;
     }
 
-    private Bitmap bitmap(View view) {
-        AtomicReference<Bitmap> image = new AtomicReference<>();
-        runOnMainSync(() -> {
-            Bitmap result = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-            view.draw(new Canvas(result));
-            image.set(result);
-        });
-        return image.get();
+    private record Capture(Bitmap image, Rect target, Rect sample) implements AutoCloseable {
+        @Override public void close() { image.recycle(); }
     }
 
-    private void screenshot(String theme, float font, String name) throws Exception {
-        waitForIdleSync();
-        SystemClock.sleep(150);
+    private Capture capture(View target, View sample) throws Exception {
+        Rect bounds = reveal(target, true);
+        AtomicReference<Rect> sampleBounds = new AtomicReference<>();
+        runOnMainSync(() -> sampleBounds.set(screenBounds(sample)));
+        Rect plot = sampleBounds.get();
+        Bitmap image = takeScreenshot();
+        AtomicReference<Boolean> stable = new AtomicReference<>();
+        runOnMainSync(() -> {
+            stable.set(layoutReady(target) && layoutReady(sample)
+                    && bounds.equals(revealBounds(target, windowViewport(target.getRootView()), true))
+                    && plot.equals(screenBounds(sample)));
+        });
+        Capture frame = new Capture(image, bounds, plot);
+        if (!stable.get() || !new Rect(0, 0, image.getWidth(), image.getHeight()).contains(bounds)
+                || plot.isEmpty() || !bounds.contains(plot)) {
+            try (frame) {
+                throw plotFailure(targetName(sample).replace('/', '-'), frame, "capture target moved or was clipped");
+            }
+        }
+        return frame;
+    }
+
+    private Bitmap takeScreenshot() {
+        Bitmap image = getUiAutomation().takeScreenshot();
+        check(image != null, "screen capture");
+        return image;
+    }
+
+    private void screenshot(View target, String name) throws Exception {
+        try (Capture frame = capture(target, target)) {
+            savePng(frame.image(), name);
+        }
+    }
+
+    private File captureFile(String name, String extension) {
         File directory = new File(app.getCacheDir(), "body-profile");
         check(directory.isDirectory() || directory.mkdirs(), "capture directory");
-        Bitmap image = getUiAutomation().takeScreenshot();
-        check(image != null, "window capture");
-        try (FileOutputStream output = new FileOutputStream(new File(directory, theme + "-" + (int) (font * 100) + "-" + name + ".png"))) {
+        String theme = args.getString("theme", "light");
+        int font = "large".equals(args.getString("font")) ? 200 : 100;
+        return new File(directory, theme + "-" + font + "-" + name + extension);
+    }
+
+    private void savePng(Bitmap image, String name) throws Exception {
+        try (FileOutputStream output = new FileOutputStream(captureFile(name, ".png"))) {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "capture saved");
+        }
+    }
+
+    private AssertionError plotFailure(String name, Capture capture, String message) {
+        String description = message + "\ntarget=" + capture.target() + ", sample=" + capture.sample()
+                + ", screenshot=" + capture.image().getWidth() + "x" + capture.image().getHeight();
+        AssertionError failure = new AssertionError(description);
+        try {
+            savePng(capture.image(), "failure-" + name);
+            write(captureFile("failure-" + name, ".txt"), description);
+        } catch (Exception | AssertionError evidenceFailure) {
+            failure.addSuppressed(evidenceFailure);
+        }
+        return failure;
+    }
+
+    private void captureDisplayFailure(Throwable failure) {
+        Bitmap image = null;
+        try {
+            image = takeScreenshot();
+            savePng(image, "failure");
+        } catch (Exception | AssertionError evidenceFailure) {
+            failure.addSuppressed(evidenceFailure);
         } finally {
-            image.recycle();
+            if (image != null) image.recycle();
         }
     }
 
@@ -1044,7 +1133,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             byte[] bytes = parcel.marshall();
             String encoded = new String(bytes, StandardCharsets.UTF_16LE);
             String utf8 = new String(bytes, StandardCharsets.UTF_8);
-            for (String value : List.of("83.46", "28.7", "169.9", "74.65", "25.6", "32.4", "72.25", "160", "80")) {
+            for (String value : List.of("83.46", "28.7", "169.9", "74.65", "25.6",
+                    "32.4", "72.25", "81.5", "160", "80")) {
                 check(!containsParcelString(bytes, value), "state contains no parcelled profile draft/value");
                 if (value.length() > 3) {
                     check(!encoded.contains(value) && !utf8.contains(value), "state contains no embedded profile draft/value");
@@ -1128,6 +1218,10 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     }
 
     private Rect reveal(View target) throws Exception {
+        return reveal(target, false);
+    }
+
+    private Rect reveal(View target, boolean full) throws Exception {
         check(target != null, "target exists");
         long end = SystemClock.uptimeMillis() + WAIT;
         AtomicReference<Rect> observed = new AtomicReference<>();
@@ -1141,7 +1235,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 if (viewport.isEmpty()) return;
                 target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), target.getHeight()), true);
                 scrollIntoViewport(target, viewport);
-                Rect bounds = visibleBounds(target, viewport);
+                Rect bounds = revealBounds(target, viewport, full);
                 if (bounds == null) return;
                 observed.set(bounds);
                 if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated()) {
@@ -1154,12 +1248,13 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             Rect before = observed.get();
             if (before != null && submitted.await(1, TimeUnit.SECONDS)) {
                 runOnMainSync(() -> observed.set(layoutReady(target)
-                        ? visibleBounds(target, windowViewport(target.getRootView())) : null));
+                        ? revealBounds(target, windowViewport(target.getRootView()), full) : null));
                 if (before.equals(observed.get())) return before;
             }
             SystemClock.sleep(35);
         }
-        throw new AssertionError("Timed out waiting for a focused, visible frame for " + targetName(target));
+        throw new AssertionError("Timed out waiting for a focused, " + (full ? "fully " : "")
+                + "visible frame for " + targetName(target));
     }
 
     private static boolean layoutReady(View target) {
@@ -1212,6 +1307,17 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         // The local visible rectangle uses content coordinates, including the view's own scroll.
         visible.offset(screen[0] - target.getScrollX(), screen[1] - target.getScrollY());
         return visible.intersect(viewport) ? visible : null;
+    }
+
+    private static Rect revealBounds(View target, Rect viewport, boolean full) {
+        Rect shown = visibleBounds(target, viewport);
+        return full && !screenBounds(target).equals(shown) ? null : shown;
+    }
+
+    private static Rect screenBounds(View target) {
+        int[] location = new int[2];
+        target.getLocationOnScreen(location);
+        return new Rect(location[0], location[1], location[0] + target.getWidth(), location[1] + target.getHeight());
     }
 
     private static String targetName(View target) {
