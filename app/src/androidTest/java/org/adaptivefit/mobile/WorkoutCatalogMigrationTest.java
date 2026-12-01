@@ -43,7 +43,7 @@ public final class WorkoutCatalogMigrationTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             if (phase.isEmpty()) {
-                for (int version = 1; version <= 5; version++) checkMigration(version);
+                checkMigrationsWithCoachConnection();
                 checkFailureAndRetry();
                 checkInitialSetScreens();
             } else if ("blankPeriod".equals(phase) || "blankCoach".equals(phase)) {
@@ -59,6 +59,19 @@ public final class WorkoutCatalogMigrationTest extends Instrumentation {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
         }
         finish(code, result);
+    }
+
+    private void checkMigrationsWithCoachConnection() throws Exception {
+        Context context = getTargetContext();
+        check(CoachSettings.cardConnection(context).status() == CoachSettings.CardStatus.DISCONNECTED
+                && CoachSettings.savedKeys(context, null).isEmpty(), "requires a fresh synthetic coach connection");
+        CoachSettings.save(context, CoachModels.Vendor.OPENAI, "gpt-6.2-sol", null,
+                List.of(), false, "synthetic-catalog-migration-key");
+        try {
+            for (int version = 1; version <= 5; version++) checkMigration(version);
+        } finally {
+            check(CoachSettings.delete(context), "remove synthetic coach connection");
+        }
     }
 
     private void checkInitialSetScreens() throws Exception {
@@ -280,8 +293,13 @@ public final class WorkoutCatalogMigrationTest extends Instrumentation {
                 "records snapshot and plan availability");
         WorkoutTabStatus status = WorkoutTabStatus.read(context);
         check(status.openWeight() == (fixtureVersion >= 2 ? 12 : 0), "tab matches stored open weight state");
-        check((CoachCardData.read(context, DAY, ZONE).latest() != null) == (fixtureVersion >= 4),
-                "coaching evidence availability");
+        CoachCardData coach = CoachCardData.read(context, DAY, ZONE);
+        String coachFixture = " (schema=" + schema + ", fixture=v" + fixtureVersion
+                + ", connection=" + coach.connection().status() + ", unavailable=" + coach.historyUnavailable()
+                + ", latest=" + (coach.latest() == null ? "none" : coach.latest().date()) + ")";
+        check(coach.connection().status() == CoachSettings.CardStatus.CONNECTED && !coach.historyUnavailable(),
+                "coaching history reader" + coachFixture);
+        check((coach.latest() != null) == (fixtureVersion >= 4), "coaching evidence availability" + coachFixture);
         try (CoachingStore coaching = new CoachingStore(context)) {
             FeedbackRepository.Result period = new FeedbackRepository(store, coaching).period(DAY, FeedbackRepository.Unit.DAY);
             check(period.current().sets() == 1 && period.current().minutes() == cardio

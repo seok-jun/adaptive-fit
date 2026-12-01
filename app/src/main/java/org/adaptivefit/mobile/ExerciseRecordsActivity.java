@@ -309,7 +309,7 @@ public final class ExerciseRecordsActivity extends Activity {
                 title = getString(R.string.records_weight);
                 tag = "records_weight";
             } else if (Category.CARDIO_ALL.equals(tab)) {
-                title = getString(R.string.records_cardio);
+                title = getString(R.string.records_cardio_all);
                 tag = "records_cardio";
             } else if (tab.unspecified()) {
                 title = getString(R.string.catalog_unspecified_cardio);

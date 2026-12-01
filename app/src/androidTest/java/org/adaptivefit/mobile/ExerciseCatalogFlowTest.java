@@ -2,10 +2,12 @@ package org.adaptivefit.mobile;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -16,6 +18,7 @@ import android.widget.Spinner;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -84,8 +87,9 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             }
             check(store.openWeight() == session, "restore changed session");
             checkConcurrentRegistration(store);
-            checkDraft(store, session);
-            result.putString("stream", "PASS catalog entry, validation, concurrent registration, hidden draft and coach selection");
+            String hideDialog = checkDraft(store, session);
+            result.putString("stream", "PASS catalog entry, validation, concurrent registration, hidden draft and coach selection"
+                    + "\nHide dialog: " + hideDialog);
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
@@ -111,7 +115,7 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
         }
     }
 
-    private void checkDraft(WorkoutStore store, long session) {
+    private String checkDraft(WorkoutStore store, long session) {
         closeScreen();
         Activity workout = startActivitySync(MainActivity.forRecording(getTargetContext()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Activity my = null;
@@ -132,17 +136,10 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             manager = openVia(ExerciseCatalogActivity.class,
                     () -> myPage.findViewById(R.id.my_exercises).performClick());
             Activity catalog = manager;
+            UiAutomation automation = getUiAutomation();
             runOnMainSync(() -> check(catalog.getWindow().getDecorView().findViewWithTag("catalog_item:" + NAME)
                     .performClick(), "hide confirmation entry"));
-            waitForIdleSync();
-            AccessibilityNodeInfo window = getUiAutomation().getRootInActiveWindow();
-            check(window != null && !window.findAccessibilityNodeInfosByText(NAME).isEmpty(),
-                    "hide dialog names the exact exercise");
-            AccessibilityNodeInfo hide = null;
-            for (AccessibilityNodeInfo node : window.findAccessibilityNodeInfosByText(getTargetContext().getString(R.string.catalog_hide))) {
-                if ("android.widget.Button".contentEquals(node.getClassName()) && node.isEnabled()) hide = node;
-            }
-            check(hide != null && hide.performAction(AccessibilityNodeInfo.ACTION_CLICK), "hide confirmation action");
+            String hideDialog = confirmHide(automation, catalog);
             waitForIdleSync();
             runOnMainSync(catalog::finish);
             manager = null;
@@ -165,12 +162,56 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
                 check(history.getCount() == 2 && history.moveToFirst() && "42.25".equals(history.getString(0)),
                         "restored edit saved exactly once with its weight");
             }
+            return hideDialog;
         } finally {
             if (manager != null) runOnMainSync(manager::finish);
             if (my != null) runOnMainSync(my::finish);
             runOnMainSync(workout::finish);
             waitForIdleSync();
         }
+    }
+
+    private static String confirmHide(UiAutomation automation, Context context) {
+        String title = context.getString(R.string.catalog_hide_prompt);
+        String action = context.getString(R.string.catalog_hide);
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        CharSequence activePackage;
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        do {
+            AccessibilityNodeInfo window = automation.getRootInActiveWindow();
+            activePackage = window == null ? null : window.getPackageName();
+            if (activePackage != null && context.getPackageName().contentEquals(activePackage)) {
+                nodes.clear();
+                collectVisibleText(window, nodes);
+                AccessibilityNodeInfo heading = exactText(nodes, title);
+                AccessibilityNodeInfo target = exactText(nodes, NAME);
+                AccessibilityNodeInfo hide = exactText(nodes, action);
+                if (heading != null && target != null && hide != null && hide.isEnabled()
+                        && "android.widget.Button".contentEquals(hide.getClassName())) {
+                    check(hide.performAction(AccessibilityNodeInfo.ACTION_CLICK), "hide confirmation action");
+                    return heading.getText() + " / " + target.getText() + " / " + hide.getText();
+                }
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("hide confirmation did not expose exact title, exercise and enabled button"
+                + "; active package=" + activePackage + "; visible app text="
+                + nodes.stream().map(AccessibilityNodeInfo::getText).collect(java.util.stream.Collectors.toList()));
+    }
+
+    private static void collectVisibleText(AccessibilityNodeInfo node, List<AccessibilityNodeInfo> nodes) {
+        if (node == null) return;
+        if (node.isVisibleToUser() && node.getText() != null) nodes.add(node);
+        for (int child = 0; child < node.getChildCount(); child++) {
+            collectVisibleText(node.getChild(child), nodes);
+        }
+    }
+
+    private static AccessibilityNodeInfo exactText(List<AccessibilityNodeInfo> nodes, String expected) {
+        for (AccessibilityNodeInfo node : nodes) {
+            if (expected.contentEquals(node.getText())) return node;
+        }
+        return null;
     }
 
     private Activity openVia(Class<? extends Activity> type, Runnable action) {
