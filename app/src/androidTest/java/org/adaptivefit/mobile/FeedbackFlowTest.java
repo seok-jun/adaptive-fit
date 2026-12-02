@@ -130,6 +130,7 @@ public final class FeedbackFlowTest extends Instrumentation {
             workouts.finishCardio(expired);
             throw new AssertionError("stale draft committed");
         } catch (IllegalStateException expected) { /* stale form */ }
+        workouts.selectCardioType(key, 1);
         for (String invalid : new String[]{"", "-1", "0", "5.5", "2147483648"}) {
             workouts.editCardio(key, invalid);
             try {
@@ -395,6 +396,7 @@ public final class FeedbackFlowTest extends Instrumentation {
             workouts.finishCardio(expired);
             throw new AssertionError("stale draft committed");
         } catch (IllegalStateException expected) { /* stale form */ }
+        workouts.selectCardioType(key, 1);
         for (String invalid : new String[]{"", "-1", "0", "5.5", "2147483648"}) {
             workouts.editCardio(key, invalid);
             try {
@@ -486,6 +488,7 @@ public final class FeedbackFlowTest extends Instrumentation {
         }
         launch("cardio", 0, "DAY", "2026-01-05");
         awaitText("13");
+        CardioTypesFlowTest.select(this, page, 2);
         click("feedback_finish_cardio");
         awaitText("13");
         String draft = getTargetContext().getSharedPreferences("feedback-test", 0).getString("draft", null);

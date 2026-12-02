@@ -21,7 +21,7 @@ final class DailyGoals {
     }
 
     DailyCoach.Target target(String exercise, LocalDate day) {
-        return readTarget(workouts.getReadableDatabase(), exercise, day);
+        return workouts.read((db, version) -> version < 3 ? null : readTarget(db, exercise, day));
     }
 
     private DailyCoach.Target readTarget(SQLiteDatabase db, String exercise, LocalDate day) {
@@ -39,13 +39,16 @@ final class DailyGoals {
     }
 
     DefaultCoach.State saved(String exercise, LocalDate day) {
-        try (Cursor row = workouts.getReadableDatabase().rawQuery("SELECT weight,reps,sets,minutes,feedback,citations"
-                + " FROM daily_goal WHERE day=? AND kind=? AND exercise=?", new String[]{day.toString(),
-                exercise == null ? "cardio" : "weight", exercise == null ? "" : exercise})) {
-            if (!row.moveToFirst()) return null;
-            return new DefaultCoach.State(DefaultCoach.Status.READY, targetFrom(row), row.getString(4),
-                    CoachCardCitations.read(row.getString(5)).texts());
-        }
+        return workouts.read((db, version) -> {
+            if (version < 3) return null;
+            String feedback = version >= 4 ? "feedback,citations" : "NULL,NULL";
+            try (Cursor row = db.rawQuery("SELECT weight,reps,sets,minutes," + feedback
+                    + " FROM daily_goal WHERE day=? AND kind=? AND exercise=?", key(exercise, day))) {
+                if (!row.moveToFirst()) return null;
+                return new DefaultCoach.State(DefaultCoach.Status.READY, targetFrom(row), row.getString(4),
+                        CoachCardCitations.read(row.getString(5)).texts());
+            }
+        });
     }
 
     /** A request and the revision of today's goal row it was built from (-1 when there was none). */
@@ -138,23 +141,22 @@ final class DailyGoals {
     }
 
     Snapshot snapshot(String exercise, String question, String goal, LocalDate day, ZoneId zone) {
-        SQLiteDatabase db = workouts.getReadableDatabase();
-        db.beginTransactionNonExclusive();
-        try {
+        return workouts.read((db, version) -> {
             LocalDate yesterday = day.minusDays(1);
             List<DailyCoach.Evidence> evidence = new ArrayList<>();
-            addDailyTotal(db, exercise, day, zone, evidence);
-            addDailyTotal(db, exercise, yesterday, zone, evidence);
-            addRecent(db, exercise, day, zone, evidence);
+            if (version >= (exercise == null ? 2 : 1)) {
+                addDailyTotal(db, exercise, day, zone, evidence);
+                addDailyTotal(db, exercise, yesterday, zone, evidence);
+                addRecent(db, exercise, day, zone, evidence);
+            }
+            DailyCoach.Target previous = version >= 3 ? readTarget(db, exercise, yesterday) : null;
+            DailyCoach.Target current = version >= 3 ? readTarget(db, exercise, day) : null;
             DailyCoach.Request request = new DailyCoach.Request(UUID.randomUUID().toString(), exercise, question,
-                    goal, day, zone, readTarget(db, exercise, yesterday), readTarget(db, exercise, day),
+                    goal, day, zone, previous, current,
                     Collections.unmodifiableList(evidence));
-            long revision = revision(db, exercise, day);
-            db.setTransactionSuccessful();
-            return new Snapshot(request, revision);
-        } finally {
-            db.endTransaction();
-        }
+            long seenRevision = version >= 5 ? revision(db, exercise, day) : current == null ? -1 : 0;
+            return new Snapshot(request, seenRevision);
+        });
     }
 
     private static String start(LocalDate day, ZoneId zone) {

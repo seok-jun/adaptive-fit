@@ -74,7 +74,12 @@ final class FeedbackRepository {
     }
 
     record Result(String kind, String goal, Range range, Range previousRange, boolean ongoing,
-                  Totals current, Totals previous, Measurements weights) {
+                  Totals current, Totals previous, Measurements weights, String cardioType) {
+        Result(String kind, String goal, Range range, Range previousRange, boolean ongoing,
+               Totals current, Totals previous, Measurements weights) {
+            this(kind, goal, range, previousRange, ongoing, current, previous, weights, null);
+        }
+
         boolean compareSets() { return current.sets > 0 && previous.sets > 0; }
         boolean compareMinutes() { return current.minutes > 0 && previous.minutes > 0; }
     }
@@ -86,20 +91,23 @@ final class FeedbackRepository {
         this.coaching = coaching;
     }
 
-    private static Totals totals(SQLiteDatabase db, Range range, Long session) {
+    private static Totals totals(SQLiteDatabase db, int version, Range range, Long session) {
         boolean period = session == null;
         String[] args = period ? new String[]{Long.toString(range.from()), Long.toString(range.until())}
                 : new String[]{Long.toString(session)};
         Builder result = new Builder();
+        if (db == null) return result.build();
         try (Cursor sets = db.rawQuery("SELECT exercise,weight,reps,partial FROM actual WHERE "
                 + (period ? "recorded_at>=? AND recorded_at<?" : "session_id=?"), args)) {
             while (sets.moveToNext()) {
                 result.set(sets.getString(0), new BigDecimal(sets.getString(1)), sets.getInt(2), sets.getInt(3));
             }
         }
-        try (Cursor rows = db.rawQuery("SELECT cardio_minutes FROM workout_session WHERE kind='cardio' AND "
-                + (period ? "ended_at>=? AND ended_at<?" : "id=?"), args)) {
-            while (rows.moveToNext()) result.cardio(rows.getLong(0));
+        if (version >= 2) {
+            try (Cursor rows = db.rawQuery("SELECT cardio_minutes FROM workout_session WHERE kind='cardio' AND "
+                    + (period ? "ended_at>=? AND ended_at<?" : "id=?"), args)) {
+                while (rows.moveToNext()) result.cardio(rows.getLong(0));
+            }
         }
         return result.build();
     }
@@ -126,21 +134,24 @@ final class FeedbackRepository {
         Range range = Range.of(day, unit, zone);
         Range before = Range.of(range.start.minusDays(1), unit, zone);
         LocalDate today = LocalDate.now(zone);
-        SQLiteDatabase db = workouts.getReadableDatabase();
-        Totals current, previous;
-        db.beginTransactionNonExclusive();
-        try {
-            current = totals(db, range, null);
-            previous = totals(db, before, null);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
+        Totals[] snapshot = workouts.read((db, version) -> new Totals[]{
+                totals(db, version, range, null), totals(db, version, before, null)});
         return new Result("period", goal, range, before, !today.isBefore(range.start) && today.isBefore(range.end),
-                current, previous, measurements(range));
+                snapshot[0], snapshot[1], measurements(range));
     }
 
     private record Session(long id, String kind, long ended, Range range) {}
+
+    private static String cardioType(SQLiteDatabase db, int version, long session) {
+        if (version < WorkoutStore.VERSION) return null;
+        try (Cursor row = db.rawQuery("SELECT s.cardio_type_id,t.name FROM workout_session s "
+                + "LEFT JOIN cardio_type t ON t.id=s.cardio_type_id WHERE s.id=?",
+                new String[]{Long.toString(session)})) {
+            if (!row.moveToFirst() || row.isNull(0)) return null;
+            if (row.isNull(1)) throw new android.database.sqlite.SQLiteException("Missing cardio type");
+            return row.getString(1);
+        }
+    }
     private static final String SESSION = "SELECT id,kind,ended_at,"
             + "(SELECT MIN(recorded_at) FROM actual WHERE session_id=workout_session.id) FROM workout_session ";
 
@@ -158,23 +169,19 @@ final class FeedbackRepository {
     Result receipt(long id) {
         ZoneId zone = ZoneId.systemDefault();
         String goal = coaching.goal();
-        SQLiteDatabase db = workouts.getReadableDatabase();
-        Session target, prior;
-        Totals current, previous;
-        db.beginTransactionNonExclusive();
-        try {
-            target = session(db, zone, "WHERE id=? AND ended_at IS NOT NULL", Long.toString(id));
+        Result result = workouts.read((db, version) -> {
+            if (version < 2) throw new IllegalStateException("Missing receipt");
+            Session target = session(db, zone, "WHERE id=? AND ended_at IS NOT NULL", Long.toString(id));
             if (target == null) throw new IllegalStateException("Missing receipt");
             String end = Long.toString(target.ended);
-            prior = session(db, zone, "WHERE kind=? AND (ended_at<? OR (ended_at=? AND id<?)) "
+            Session prior = session(db, zone, "WHERE kind=? AND (ended_at<? OR (ended_at=? AND id<?)) "
                     + "ORDER BY ended_at DESC,id DESC LIMIT 1", target.kind, end, end, Long.toString(id));
-            current = totals(db, target.range, target.id);
-            previous = prior == null ? new Builder().build() : totals(db, prior.range, prior.id);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
-        return new Result(target.kind, goal, target.range, prior == null ? null : prior.range, false,
-                current, previous, measurements(target.range));
+            Totals current = totals(db, version, target.range, target.id);
+            Totals previous = prior == null ? new Builder().build() : totals(db, version, prior.range, prior.id);
+            return new Result(target.kind, goal, target.range, prior == null ? null : prior.range, false,
+                    current, previous, null, "cardio".equals(target.kind) ? cardioType(db, version, id) : null);
+        });
+        return new Result(result.kind, goal, result.range, result.previousRange, false,
+                result.current, result.previous, measurements(result.range), result.cardioType);
     }
 }

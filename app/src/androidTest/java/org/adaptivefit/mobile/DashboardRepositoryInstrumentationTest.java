@@ -118,8 +118,8 @@ public final class DashboardRepositoryInstrumentationTest extends Instrumentatio
     private static void insertRecords(SQLiteDatabase db, Fixture fixture, CoachingStore coaching) throws Exception {
         long monday = DashboardDateRange.day(MONDAY, SEOUL).from();
         db.execSQL("INSERT INTO exercise VALUES(?, '60', 10)", new Object[]{EXERCISE});
-        db.execSQL("INSERT INTO workout_session VALUES(1,'weight','synthetic-weight',?,NULL)", new Object[]{monday});
-        db.execSQL("INSERT INTO workout_session VALUES(2,'cardio','synthetic-cardio',?,17)", new Object[]{monday});
+        db.execSQL("INSERT INTO workout_session(id,kind,request_key,ended_at,cardio_minutes) VALUES(1,'weight','synthetic-weight',?,NULL)", new Object[]{monday});
+        db.execSQL("INSERT INTO workout_session(id,kind,request_key,ended_at,cardio_minutes) VALUES(2,'cardio','synthetic-cardio',?,17)", new Object[]{monday});
         db.execSQL("INSERT INTO actual VALUES(1,?, '60',15,5,?,1)", new Object[]{EXERCISE, monday - 1});
         db.execSQL("INSERT INTO actual VALUES(2,?, '65',10,0,?,1)", new Object[]{EXERCISE, monday});
         db.execSQL("INSERT INTO actual VALUES(3,?, '70',5,0,?,NULL)", new Object[]{EXERCISE, monday});

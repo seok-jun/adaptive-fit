@@ -273,6 +273,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                 var range = FeedbackRepository.Unit.MONTH;
                 String cardio = workouts.newCardio();
                 workouts.editCardio(cardio, "15");
+                workouts.selectCardioType(cardio, 1);
                 long receipt = workouts.finishCardio(cardio);
                 var dashboard = new DashboardRepository(app);
                 var dates = new DashboardDateRange(past, today.plusDays(1), ZoneId.systemDefault());

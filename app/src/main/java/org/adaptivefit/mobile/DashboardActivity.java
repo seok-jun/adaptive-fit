@@ -120,19 +120,20 @@ public final class DashboardActivity extends Activity {
             }
             CoachCardData coach = CoachCardData.read(getApplicationContext(), dates.today(), dates.zone());
             publish(loading, () -> home.showCoach(coach, dates.today()));
-            DashboardAggregation.Snapshot snapshot;
+            DashboardHomeWorkouts.Snapshot workout;
             try {
-                snapshot = DashboardHomeWorkouts.read(getApplicationContext(), dates.range());
+                workout = DashboardHomeWorkouts.read(getApplicationContext(), dates.range());
             } catch (RuntimeException failure) {
                 publish(loading, home::showReadError);
                 return;
             }
+            DashboardAggregation.Snapshot snapshot = workout.aggregation();
             load(loading, R.id.home_volume, () -> DashboardHomeData.volume(dates, snapshot,
-                    ExerciseBodyPart.forCatalog(getResources())), home::showVolume);
+                    workout.parts()), home::showVolume);
             load(loading, R.id.home_consistency, () -> DashboardHomeData.consistency(dates, snapshot),
                     home::showConsistency);
             load(loading, R.id.home_balance, () -> DashboardHomeData.balance(dates, snapshot,
-                    ExerciseBodyPart.forCatalog(getResources())), home::showBalance);
+                    workout.parts()), home::showBalance);
         });
     }
 

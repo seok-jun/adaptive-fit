@@ -94,7 +94,10 @@ public final class DashboardRepository {
     }
 
     private static void readVersioned(SQLiteDatabase db, int version, Runnable query) {
-        if (db.getVersion() != version) throw new SQLiteException("Dashboard database schema is not ready");
+        int actual = db.getVersion();
+        if (actual != version && !(version == 5 && actual == WorkoutStore.VERSION)) {
+            throw new SQLiteException("Dashboard database schema is not ready");
+        }
         query.run();
     }
 

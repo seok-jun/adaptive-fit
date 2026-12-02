@@ -32,9 +32,12 @@ final class ExerciseRecordsData {
     }
 
     enum Verdict { MET, PARTIAL, BELOW, MISSED }
-    record Category(boolean weights, String cardioType) {
-        static final Category WEIGHT = new Category(true, null);
-        static Category cardio(String type) { return new Category(false, type); }
+    record Category(boolean weights, Long cardioType, boolean unspecified) {
+        static final Category WEIGHT = new Category(true, null, false);
+        static final Category CARDIO_ALL = cardio(null);
+        static final Category CARDIO_UNSPECIFIED = new Category(false, null, true);
+
+        static Category cardio(Long type) { return new Category(false, type, false); }
     }
 
     record WeekGoal(long met, long planned, double percent, int roundedPercent) {
@@ -63,7 +66,12 @@ final class ExerciseRecordsData {
     }
 
     record Weekly(LocalDate monday, BigDecimal actual, BigDecimal planned) {}
-    record CardioSessions(long minutes, long count) {}
+    record CardioSessions(long minutes, long count) {
+        CardioSessions plus(CardioSessions next) {
+            return new CardioSessions(minutes + next.minutes, count + next.count);
+        }
+    }
+    record CardioTypeSessions(String name, Map<LocalDate, CardioSessions> sessions) {}
     record CardioDay(LocalDate date, long minutes, Integer target) {}
     record Cardio(List<CardioDay> days, long total, Double average, int streak) {}
     record Session(LocalDate date, List<SetPoint> sets, Verdict verdict, boolean evidence) {}
@@ -83,14 +91,13 @@ final class ExerciseRecordsData {
 
     private static final int PREVIEW_SIZE = 5;
     private static final int RECENT_SESSIONS = 12;
-    private static final Category UNTYPED_CARDIO = Category.cardio(null);
     final LocalDate today;
     final LocalDate monday;
     final boolean dailyPlansAvailable;
     final List<Exercise> exercises;
     final List<Category> categories;
     final GoalProgress cardioProgress;
-    private final Map<Category, Cardio> cardioReports;
+    private final Map<Category, CardioTypeSessions> cardioTypes;
     private final Map<LocalDate, DashboardAggregation.Day> days;
     private final Map<LocalDate, CardioSessions> cardioSessions;
     private final Set<LocalDate> activeCardioWeeks = new HashSet<>();
@@ -106,6 +113,14 @@ final class ExerciseRecordsData {
                         Map<LocalDate, CardioSessions> cardioSessions, Map<String, ExerciseBodyPart> parts,
                         Map<String, GoalProgress> goals, boolean dailyPlansAvailable,
                         Map<Long, LocalDate> cardioCitationDates) {
+        this(today, snapshot, sessions, cardioSessions, parts, goals, dailyPlansAvailable, cardioCitationDates,
+                Collections.emptyMap());
+    }
+
+    ExerciseRecordsData(LocalDate today, DashboardAggregation.Snapshot snapshot, Map<Long, Long> sessions,
+                        Map<LocalDate, CardioSessions> cardioSessions, Map<String, ExerciseBodyPart> parts,
+                        Map<String, GoalProgress> goals, boolean dailyPlansAvailable,
+                        Map<Long, LocalDate> cardioCitationDates, Map<Category, CardioTypeSessions> cardioTypes) {
         this.today = today;
         this.dailyPlansAvailable = dailyPlansAvailable;
         monday = DashboardDateRange.week(today, snapshot.range().zone()).start();
@@ -140,12 +155,17 @@ final class ExerciseRecordsData {
             if (!date.isAfter(today) && day.cardioMinutes() > 0) activeCardioWeeks.add(mondayOf(date));
         });
         cardioProgress = goals.getOrDefault(GoalAchievement.CARDIO, GoalProgress.EMPTY);
-        // Future cardio types can populate this map without routing through an exercise list.
-        cardioReports = activeCardioWeeks.isEmpty() ? Collections.emptyMap()
-                : Collections.singletonMap(UNTYPED_CARDIO, cardioWeek(monday));
+        Map<Category, CardioTypeSessions> visibleTypes = new LinkedHashMap<>();
+        cardioTypes.forEach((category, type) -> {
+            if (type.sessions().keySet().stream().anyMatch(date -> !date.isAfter(today))) {
+                visibleTypes.put(category, type);
+            }
+        });
+        this.cardioTypes = Collections.unmodifiableMap(visibleTypes);
         List<Category> present = new ArrayList<>();
         if (!exercises.isEmpty()) present.add(Category.WEIGHT);
-        present.addAll(cardioReports.keySet());
+        if (!activeCardioWeeks.isEmpty()) present.add(Category.CARDIO_ALL);
+        present.addAll(visibleTypes.keySet());
         categories = Collections.unmodifiableList(present);
     }
 
@@ -171,16 +191,34 @@ final class ExerciseRecordsData {
         return null;
     }
 
-    Cardio cardio(Category category) { return cardioReports.get(category); }
+    String cardioTypeName(Category category) {
+        return cardioTypes.get(category).name();
+    }
+
+    LocalDate cardioStart(Category category) {
+        if (Category.CARDIO_ALL.equals(category)) return monday;
+        return cardioTypes.get(category).sessions().keySet().stream().filter(date -> !date.isAfter(today))
+                .max(LocalDate::compareTo).map(ExerciseRecordsData::mondayOf).orElse(monday);
+    }
+
+    Cardio cardio(Category category) {
+        return categories.contains(category) && !category.weights() ? cardio(category, cardioStart(category)) : null;
+    }
 
     Cardio cardio(Category category, LocalDate week) {
-        if (UNTYPED_CARDIO.equals(category) && !monday.equals(week)) return cardioWeek(week);
-        return cardio(category);
+        if (Category.CARDIO_ALL.equals(category)) return cardioWeek(week, null, activeCardioWeeks);
+        CardioTypeSessions type = cardioTypes.get(category);
+        if (type == null) return null;
+        Set<LocalDate> weeks = new HashSet<>();
+        for (LocalDate date : type.sessions().keySet()) {
+            if (!date.isAfter(today)) weeks.add(mondayOf(date));
+        }
+        return cardioWeek(week, type.sessions(), weeks);
     }
 
     Map<Long, LocalDate> cardioCitationDates() { return cardioCitationDates; }
 
-    private Cardio cardioWeek(LocalDate start) {
+    private Cardio cardioWeek(LocalDate start, Map<LocalDate, CardioSessions> scoped, Set<LocalDate> activeWeeks) {
         long weeklyMinutes = 0;
         long weeklySessions = 0;
         boolean matchingSessionTotals = true;
@@ -188,22 +226,26 @@ final class ExerciseRecordsData {
         for (int offset = 0; offset < 7; offset++) {
             LocalDate date = start.plusDays(offset);
             DashboardAggregation.Day day = days.get(date);
-            long minutes = day == null || date.isAfter(today) ? 0 : day.cardioMinutes();
+            CardioSessions daily = (scoped == null ? cardioSessions : scoped).get(date);
+            long minutes = 0;
+            if (!date.isAfter(today)) {
+                if (scoped == null && day != null) minutes = day.cardioMinutes();
+                if (scoped != null && daily != null) minutes = daily.minutes();
+            }
             if (minutes > 0) {
                 weeklyMinutes += minutes;
-                CardioSessions daily = cardioSessions.get(date);
                 if (daily == null || daily.minutes() != minutes) matchingSessionTotals = false;
                 else weeklySessions += daily.count();
             }
             Integer target = null;
-            if (day != null) {
+            if (scoped == null && day != null) {
                 for (DailyGoal goal : day.goals()) if ("cardio".equals(goal.kind())) target = goal.minutes();
             }
             week.add(new CardioDay(date, minutes, target));
         }
-        LocalDate last = activeCardioWeeks.contains(start) ? start : start.minusWeeks(1);
+        LocalDate last = activeWeeks.contains(start) ? start : start.minusWeeks(1);
         int streak = 0;
-        while (activeCardioWeeks.contains(last)) {
+        while (activeWeeks.contains(last)) {
             streak++;
             last = last.minusWeeks(1);
         }

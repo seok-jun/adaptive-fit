@@ -2,11 +2,4 @@
     <string name="chart_shoulder_label">어깨</string>
     <string name="chart_arm_label">팔</string>
     <string name="chart_core_label">복근</string>
-    <!-- Same order as R.array.exercises. -->
-    <string-array name="chart_exercise_body_parts" translatable="false">
-        <item>LOWER</item>
-        <item>CHEST</item>
-        <item>BACK</item>
-        <item>LOWER</item>
-    </string-array>
 </resources>

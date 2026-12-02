@@ -154,6 +154,10 @@ public final class MyPageActivity extends Activity {
                 }
             });
             row.setOnClickListener(view -> startActivity(new Intent(this, BodyProfileActivity.class)));
+        } else if (id == R.id.my_exercises) {
+            row.setContentDescription(getString(title));
+            row.setFocusable(true);
+            row.setOnClickListener(view -> startActivity(new Intent(this, ExerciseCatalogActivity.class)));
         } else if (id == R.id.my_settings) {
             row.setContentDescription(getString(title));
             row.setFocusable(true);

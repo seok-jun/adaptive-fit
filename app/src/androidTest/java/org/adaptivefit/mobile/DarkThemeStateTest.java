@@ -210,6 +210,7 @@ public final class DarkThemeStateTest extends Instrumentation {
                         && "17".equals(draft.getString(1)) && draft.isNull(2), "same unsubmitted cardio draft");
             }
         }
+        CardioTypesFlowTest.select(this, screen, 1);
         onMain(this, () -> screen.findViewById(android.R.id.content).findViewWithTag("feedback_finish_cardio").performClick());
         long receipt = workouts.cardioReceipt(key);
         try (Cursor row = workouts.getReadableDatabase().rawQuery(

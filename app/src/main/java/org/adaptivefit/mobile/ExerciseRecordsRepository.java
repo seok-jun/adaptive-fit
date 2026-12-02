@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -22,7 +23,9 @@ final class ExerciseRecordsRepository {
         Map<String, ExerciseRecordsData.GoalProgress> read(DashboardAggregation.Snapshot snapshot, LocalDate today);
     }
 
-    private record WorkoutSnapshot(DashboardAggregation.Snapshot aggregation, boolean hasDailyPlans) {}
+    private record WorkoutSnapshot(DashboardAggregation.Snapshot aggregation, boolean hasDailyPlans,
+                                   Map<String, ExerciseBodyPart> parts,
+                                   Map<ExerciseRecordsData.Category, ExerciseRecordsData.CardioTypeSessions> cardioTypes) {}
 
     // A caller can read records without a fulfillment provider.
     private static final Goals NO_GOAL_RESULTS = (snapshot, today) -> Collections.emptyMap();
@@ -62,8 +65,8 @@ final class ExerciseRecordsRepository {
                 cardioEvidence, citedDates, true);
         DashboardAggregation.Snapshot snapshot = workouts.aggregation();
         return new ExerciseRecordsData(today, snapshot, sessionIds, cardioSessions,
-                ExerciseBodyPart.forCatalog(context.getResources()), goals.read(snapshot, today),
-                workouts.hasDailyPlans(), citedDates);
+                workouts.parts(), goals.read(snapshot, today),
+                workouts.hasDailyPlans(), citedDates, workouts.cardioTypes());
     }
 
     DashboardAggregation.Snapshot readGoalWindow(LocalDate today, ZoneId zone) {
@@ -82,7 +85,8 @@ final class ExerciseRecordsRepository {
             Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
             Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates, boolean includeHistory) {
         File path = new File(context.getDataDir(), "databases/workouts.db");
-        if (!path.exists()) return new WorkoutSnapshot(new DashboardAggregation.Builder(fallback).build(), false);
+        if (!path.exists()) return new WorkoutSnapshot(new DashboardAggregation.Builder(fallback).build(), false,
+                ExerciseBodyPart.forCatalog(context.getResources()), Collections.emptyMap());
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
                 damaged -> { throw new SQLiteDatabaseCorruptException("Cannot access exercise records"); })) {
             if (Build.VERSION.SDK_INT >= 35) {
@@ -110,7 +114,7 @@ final class ExerciseRecordsRepository {
             Map<Long, Long> sessionIds, Map<LocalDate, ExerciseRecordsData.CardioSessions> cardioSessions,
             Set<Long> cardioEvidence, Map<Long, LocalDate> citedDates, boolean includeHistory) {
         int version = db.getVersion();
-        if (version < 1 || version > 5) throw new SQLiteException("Unsupported workout database schema");
+        if (version < 1 || version > WorkoutStore.VERSION) throw new SQLiteException("Unsupported workout database schema");
         boolean hasSessions = version >= 2;
         boolean hasPlans = version >= 3;
         DashboardDateRange range = includeHistory ? historyRange(db, fallback, hasSessions, hasPlans) : fallback;
@@ -127,23 +131,44 @@ final class ExerciseRecordsRepository {
                 if (!sets.isNull(6)) sessionIds.put(id, sets.getLong(6));
             }
         }
+        Map<ExerciseRecordsData.Category, ExerciseRecordsData.CardioTypeSessions> types = new LinkedHashMap<>();
         if (hasSessions) {
-            try (Cursor cardio = db.rawQuery("SELECT ended_at,cardio_minutes,id FROM workout_session"
-                    + " WHERE kind='cardio' AND ended_at>=? AND ended_at<?", times)) {
+            String sessions = version >= WorkoutStore.VERSION && includeHistory
+                    ? "SELECT s.ended_at,s.cardio_minutes,s.id,s.cardio_type_id,t.name FROM workout_session s "
+                        + "LEFT JOIN cardio_type t ON t.id=s.cardio_type_id "
+                        + "WHERE s.kind='cardio' AND s.ended_at>=? AND s.ended_at<? "
+                        + "ORDER BY s.cardio_type_id IS NULL,s.cardio_type_id"
+                    : "SELECT ended_at,cardio_minutes,id,NULL,NULL FROM workout_session "
+                        + "WHERE kind='cardio' AND ended_at>=? AND ended_at<?";
+            try (Cursor cardio = db.rawQuery(sessions, times)) {
                 while (cardio.moveToNext()) {
                     long endedAt = cardio.getLong(0), minutes = cardio.getLong(1);
                     result.cardio(endedAt, minutes);
+                    if (!includeHistory) continue;
                     LocalDate date = range.date(endedAt);
                     long id = cardio.getLong(2);
                     if (cardioEvidence.contains(id)) citedDates.put(id, date);
-                    cardioSessions.merge(date, new ExerciseRecordsData.CardioSessions(minutes, 1),
-                            (first, next) -> new ExerciseRecordsData.CardioSessions(
-                                    first.minutes() + next.minutes(), first.count() + next.count()));
+                    ExerciseRecordsData.CardioSessions session = new ExerciseRecordsData.CardioSessions(minutes, 1);
+                    cardioSessions.merge(date, session, ExerciseRecordsData.CardioSessions::plus);
+                    ExerciseRecordsData.Category category = ExerciseRecordsData.Category.CARDIO_UNSPECIFIED;
+                    String name = null;
+                    if (!cardio.isNull(3)) {
+                        if (cardio.isNull(4)) throw new SQLiteException("Missing cardio type");
+                        category = ExerciseRecordsData.Category.cardio(cardio.getLong(3));
+                        name = cardio.getString(4);
+                    }
+                    ExerciseRecordsData.CardioTypeSessions type = types.get(category);
+                    if (type == null) {
+                        type = new ExerciseRecordsData.CardioTypeSessions(name, new HashMap<>());
+                        types.put(category, type);
+                    }
+                    type.sessions().merge(date, session, ExerciseRecordsData.CardioSessions::plus);
                 }
             }
         }
         if (hasPlans) readPlans(db, range, result);
-        return new WorkoutSnapshot(result.build(), hasPlans);
+        return new WorkoutSnapshot(result.build(), hasPlans, includeHistory
+                ? ExerciseCatalog.parts(context.getResources(), db, version) : Collections.emptyMap(), types);
     }
 
     private static DashboardDateRange historyRange(SQLiteDatabase db, DashboardDateRange fallback,

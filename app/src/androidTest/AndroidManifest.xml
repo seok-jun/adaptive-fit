@@ -31,4 +31,8 @@
     <instrumentation android:name="org.adaptivefit.mobile.DarkThemeStateTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DarkThemeScreenshotTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.SystemBarsScreenshotTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.WorkoutCatalogMigrationTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.ExerciseCatalogFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.CardioTypesFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.CatalogRecordsFlowTest" android:targetPackage="org.adaptivefit.mobile" />
 </manifest>

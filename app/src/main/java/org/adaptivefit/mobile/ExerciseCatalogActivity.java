@@ -1,0 +1,327 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class ExerciseCatalogActivity extends Activity {
+    private WorkoutStore store;
+    private LinearLayout page;
+    private EditText name, weight, goal, cardioName;
+    private Spinner part;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        store = new WorkoutStore(this);
+        render(state);
+    }
+
+    private void render(Bundle draft) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(getColor(R.color.canvas));
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setFocusableInTouchMode(true);
+        Foundation.pad(page, R.dimen.page_margin);
+        scroll.addView(page);
+        setContentView(scroll);
+        Foundation.applySystemBars(getWindow(), scroll, true);
+        label(getString(R.string.my_exercises), true);
+        label(getString(R.string.catalog_weight_section), true);
+
+        try {
+            for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
+                Button item = button("", null);
+                item.setTag("catalog_item:" + entry.name());
+                bindVisibility(item, entry);
+            }
+        } catch (RuntimeException failure) {
+            label(getString(R.string.coaching_read_failed), false);
+            button(getString(R.string.feedback_retry), () -> render(draft));
+            return;
+        }
+
+        name = field(R.string.catalog_name, "catalog_name", InputType.TYPE_CLASS_TEXT, value(draft, "name", ""));
+        part = new Spinner(this);
+        part.setId(View.generateViewId());
+        part.setTag("catalog_part");
+        TextView partLabel = label(getString(R.string.catalog_body_part), false);
+        partLabel.setLabelFor(part.getId());
+        part.setContentDescription(partLabel.getText());
+        part.setMinimumHeight(Foundation.size(this, R.dimen.touch));
+        List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.catalog_pick_part));
+        for (ExerciseBodyPart value : ExerciseBodyPart.values()) labels.add(getString(value.labelResource));
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        part.setAdapter(adapter);
+        part.setSelection(draft == null ? 0 : draft.getInt("part"));
+        page.addView(part);
+        weight = field(R.string.initial_weight, "catalog_weight",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, value(draft, "weight", ""));
+        goal = field(R.string.goal, "catalog_goal", InputType.TYPE_CLASS_NUMBER, value(draft, "goal", "10"));
+        button(getString(R.string.catalog_save_exercise), this::register).setTag("catalog_save");
+
+        label(getString(R.string.catalog_cardio_section), true);
+        try {
+            for (CardioTypes.Type type : store.cardioTypesForScreen()) label(type.name(), false);
+        } catch (RuntimeException failure) {
+            label(getString(R.string.coaching_read_failed), false);
+            button(getString(R.string.feedback_retry), () -> render(draft()));
+            return;
+        }
+        cardioName = field(R.string.catalog_cardio_name, "catalog_cardio_name", InputType.TYPE_CLASS_TEXT,
+                value(draft, "cardioName", ""));
+        button(getString(R.string.catalog_add_cardio), this::registerCardio).setTag("catalog_cardio_save");
+    }
+
+    private void registerCardio() {
+        String input = cardioName.getText().toString();
+        String comparison = ExerciseCatalog.comparisonName(input);
+        if (comparison.isEmpty()) {
+            error(cardioName, R.string.catalog_name_required);
+            return;
+        }
+        if (CardioTypes.reserved(comparison)) {
+            error(cardioName, R.string.catalog_reserved_cardio);
+            return;
+        }
+        try {
+            store.registerCardioType(input);
+            Bundle draft = draft();
+            draft.remove("cardioName");
+            render(draft);
+        } catch (CardioTypes.DuplicateName duplicate) {
+            error(cardioName, R.string.catalog_duplicate_cardio);
+        } catch (RuntimeException failure) {
+            showSaveFailure();
+        }
+    }
+
+    private static String value(Bundle draft, String key, String fallback) {
+        return draft == null ? fallback : draft.getString(key, fallback);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putAll(draft());
+    }
+
+    private Bundle draft() {
+        Bundle state = new Bundle();
+        if (name != null) {
+            state.putString("name", name.getText().toString());
+            state.putString("weight", weight.getText().toString());
+            state.putString("goal", goal.getText().toString());
+            state.putInt("part", part.getSelectedItemPosition());
+        }
+        if (cardioName != null) state.putString("cardioName", cardioName.getText().toString());
+        return state;
+    }
+
+    @Override protected void onDestroy() {
+        store.close();
+        super.onDestroy();
+    }
+
+    private TextView label(String text, boolean heading) {
+        TextView view = Foundation.text(this, heading ? R.style.FitHeading : R.style.FitBody, heading);
+        view.setText(text);
+        Foundation.add(page, view, R.dimen.space_small);
+        return view;
+    }
+
+    private EditText field(int caption, String tag, int type, String initial) {
+        TextView label = label(getString(caption), false);
+        EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        input.setTag(tag);
+        input.setSingleLine(true);
+        input.setInputType(type);
+        input.setMinimumHeight(Foundation.size(this, R.dimen.touch));
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setText(initial);
+        label.setLabelFor(input.getId());
+        page.addView(input);
+        TextView validation = label("", false);
+        validation.setTag(tag + ":error");
+        validation.setTextColor(getColor(R.color.error));
+        validation.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        validation.setVisibility(View.GONE);
+        input.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (validation.getVisibility() == View.VISIBLE) {
+                    info.setContentInvalid(true);
+                    info.setError(validation.getText());
+                }
+            }
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                validation.setVisibility(View.GONE);
+            }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+        return input;
+    }
+
+    private Button button(String text, Runnable action) {
+        Button view = new Button(this);
+        view.setText(text);
+        view.setAllCaps(false);
+        view.setMinHeight(Foundation.size(this, R.dimen.touch));
+        if (action != null) view.setOnClickListener(button -> action.run());
+        Foundation.add(page, view, R.dimen.space_small);
+        return view;
+    }
+
+    private void bindVisibility(Button item, ExerciseCatalog.Entry entry) {
+        String body = getString(entry.part() == null ? R.string.catalog_unclassified : entry.part().labelResource);
+        int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
+        item.setText(getString(R.string.catalog_entry_action, entry.name(), body, getString(action)));
+        item.setOnClickListener(view -> changeVisibility(item, entry));
+    }
+
+    private void changeVisibility(Button item, ExerciseCatalog.Entry entry) {
+        int title = entry.hidden() ? R.string.catalog_show_prompt : R.string.catalog_hide_prompt;
+        int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setMessage(entry.name())
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(action, (window, which) -> {
+                    try {
+                        boolean hidden = !entry.hidden();
+                        store.setExerciseHidden(entry.name(), hidden);
+                        bindVisibility(item, new ExerciseCatalog.Entry(entry.name(), entry.part(), hidden));
+                    } catch (RuntimeException failure) {
+                        showSaveFailure();
+                    }
+                }).create();
+        dialog.setOnDismissListener(window -> item.post(item::requestFocus));
+        showDialog(dialog);
+    }
+
+    private void register() {
+        String input = name.getText().toString();
+        String comparison = ExerciseCatalog.comparisonName(input);
+        if (comparison.isEmpty()) {
+            error(name, R.string.catalog_name_required);
+            return;
+        }
+        if (comparison.equals(ExerciseCatalog.comparisonName(getString(R.string.daily_coach_cardio)))) {
+            error(name, R.string.catalog_reserved_exercise);
+            return;
+        }
+        int selected = part.getSelectedItemPosition();
+        if (selected < 1) {
+            part.performClick();
+            return;
+        }
+        BigDecimal kg;
+        int reps;
+        try {
+            kg = new BigDecimal(weight.getText().toString());
+            if (kg.signum() < 0) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+            error(weight, R.string.invalid_weight);
+            return;
+        }
+        try {
+            reps = Integer.parseInt(goal.getText().toString());
+            if (reps < 1 || reps > 100) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+            error(goal, R.string.goal_range);
+            return;
+        }
+        try {
+            ExerciseCatalog.Registration result = store.registerExercise(input,
+                    ExerciseBodyPart.values()[selected - 1], kg, reps);
+            showRegistration(input, result);
+        } catch (RuntimeException failure) {
+            showSaveFailure();
+        }
+    }
+
+    private void showRegistration(String input, ExerciseCatalog.Registration result) {
+        if (result == ExerciseCatalog.Registration.SUCCESS) {
+            Bundle fields = draft();
+            fields.remove("name");
+            fields.remove("weight");
+            fields.remove("goal");
+            fields.remove("part");
+            render(fields);
+        } else if (result.duplicate()) {
+            error(name, R.string.catalog_duplicate);
+        } else if (result.hiddenMatches().size() == 1) {
+            confirmRestore(input, result.hiddenMatches().get(0));
+        } else {
+            String[] choices = result.hiddenMatches().toArray(new String[0]);
+            showDialog(new AlertDialog.Builder(this).setTitle(R.string.catalog_choose_hidden)
+                    .setItems(choices, (dialog, index) -> confirmRestore(input, choices[index]))
+                    .setNegativeButton(android.R.string.cancel, null).create());
+        }
+    }
+
+    private void confirmRestore(String input, String match) {
+        confirm(R.string.catalog_show_prompt, match, R.string.catalog_show, () -> {
+            try {
+                showRegistration(input, store.restoreRegisteredExercise(input, match));
+            } catch (RuntimeException failure) {
+                showSaveFailure();
+            }
+        });
+    }
+
+    private void confirm(int title, String target, int action, Runnable accepted) {
+        showDialog(new AlertDialog.Builder(this).setTitle(title).setMessage(target)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(action, (dialog, which) -> accepted.run()).create());
+    }
+
+    private void showSaveFailure() {
+        showDialog(new AlertDialog.Builder(this).setMessage(R.string.catalog_save_failed)
+                .setPositiveButton(android.R.string.ok, null).create());
+    }
+
+    private void showDialog(AlertDialog dialog) {
+        dialog.show();
+        int ink = getColor(R.color.ink);
+        Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (cancel != null) cancel.setTextColor(ink);
+        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (confirm != null) confirm.setTextColor(ink);
+    }
+
+    private void error(EditText input, int message) {
+        TextView validation = page.findViewWithTag(input.getTag() + ":error");
+        validation.setText(message);
+        validation.setVisibility(View.VISIBLE);
+        input.requestFocus();
+        validation.post(() -> validation.requestRectangleOnScreen(
+                new Rect(0, 0, validation.getWidth(), validation.getHeight())));
+    }
+}

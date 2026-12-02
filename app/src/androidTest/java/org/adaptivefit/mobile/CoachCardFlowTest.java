@@ -222,14 +222,17 @@ public final class CoachCardFlowTest extends Instrumentation {
         db.execSQL("INSERT INTO daily_goal(day,kind,exercise,reps,sets,minutes,feedback,citations) "
                 + "VALUES(?,'cardio','',0,0,20,'이전 코칭',?)", new Object[]{day.toString(),
                 new org.json.JSONArray().put(sentence).toString()});
-        for (int version = 1; version <= 3; version++) {
-            db.setVersion(version);
-            check(CoachCardData.read(context, today, zone).latest() == null, "pre-coaching schema returned history");
+        try {
+            for (int version = 1; version <= 3; version++) {
+                db.setVersion(version);
+                check(CoachCardData.read(context, today, zone).latest() == null, "pre-coaching schema returned history");
+            }
+            db.setVersion(4);
+            CoachCardData.Coaching oldCoaching = CoachCardData.read(context, today, zone).latest();
+            check(oldCoaching != null && !oldCoaching.hasRefs() && oldCoaching.date().equals(day), "v4 coach history");
+        } finally {
+            db.setVersion(6);
         }
-        db.setVersion(4);
-        CoachCardData.Coaching oldCoaching = CoachCardData.read(context, today, zone).latest();
-        check(oldCoaching != null && !oldCoaching.hasRefs() && oldCoaching.date().equals(day), "v4 coach history");
-        db.setVersion(5);
 
         DefaultCoach.State saved = new DailyGoals(store).saved(null, day);
         check(saved.citations().equals(List.of(sentence)), "legacy citation display text");
