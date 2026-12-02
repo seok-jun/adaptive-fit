@@ -234,7 +234,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         tap(button(workout, exercise));
         verifyDraft(workout);
         tap(button(workout, app.getString(R.string.coaching_title)));
-        Activity coaching = screen(CoachingActivity.class);
+        Activity coaching = screen(BodyProfileActivity.class);
         require(ui(() -> coaching.findViewById(R.id.top_level_tabs) == null), "no tabs on coaching child");
         back();
         require(screen(MainActivity.class) == workout, "child Back returns to set input");
@@ -341,7 +341,10 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 require(name.contentEquals(label.getText()), "menu name");
                 verifyText(label);
                 AccessibilityNodeInfo node = row.createAccessibilityNodeInfo();
-                if (id == R.id.my_settings) {
+                if (id == R.id.my_personal) {
+                    require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
+                            && name.contentEquals(node.getContentDescription()), "Personal is an accessible entry");
+                } else if (id == R.id.my_settings) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
                             && name.contentEquals(node.getContentDescription()), "Settings is an accessible entry");
                 } else if (opensAbility) {
@@ -362,7 +365,17 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 return null;
             });
             tap(row);
-            if (id == R.id.my_settings) {
+            if (id == R.id.my_personal) {
+                BodyProfileActivity profile = screen(BodyProfileActivity.class);
+                ui(() -> {
+                    TextView heading = profile.findViewById(R.id.profile_heading);
+                    require(name.contentEquals(heading.getText()), "personal screen heading");
+                    require(profile.findViewById(R.id.top_level_tabs) == null, "personal has no tabs");
+                    return null;
+                });
+                back();
+                require(screen(MyPageActivity.class) == my, "Personal Back returns to My");
+            } else if (id == R.id.my_settings) {
                 screen(SettingsActivity.class);
                 back();
                 require(screen(MyPageActivity.class) == my, "Settings Back returns to My");

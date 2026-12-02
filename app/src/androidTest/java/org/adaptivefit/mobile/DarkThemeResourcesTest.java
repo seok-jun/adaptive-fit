@@ -54,7 +54,7 @@ public final class DarkThemeResourcesTest extends Instrumentation {
                     == PackageManager.PERMISSION_GRANTED, "grant camera permission to the synthetic fixture");
             boolean dark = "dark".equals(expectedMode);
             verify(MainActivity.class, dark, false);
-            verify(CoachingActivity.class, dark, false);
+            verify(BodyProfileActivity.class, dark, false);
             verify(FeedbackActivity.class, dark, false);
             verify(DailyCoachActivity.class, dark, false);
             verify(CoachSettingsActivity.class, dark, true);
