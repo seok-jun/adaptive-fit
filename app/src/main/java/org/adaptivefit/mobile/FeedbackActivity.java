@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -35,7 +34,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-public final class FeedbackActivity extends Activity {
+public final class FeedbackActivity extends AppThemeActivity {
     static Intent forDay(Context context, LocalDate day) {
         return new Intent(context, FeedbackActivity.class)
                 .putExtra("mode", "period")

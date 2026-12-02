@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -17,7 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public final class DashboardActivity extends Activity {
+public final class DashboardActivity extends AppThemeActivity {
     interface CardCheck { void before(int card); }
 
     // The app uses the system clock and stored workout actuals. Instrumentation can

@@ -21,6 +21,7 @@
     <item type="id" name="tab_workout" />
     <item type="id" name="tab_my" />
     <item type="id" name="home_dashboard" />
+    <item type="id" name="my_scroll" />
     <item type="id" name="my_profile" />
     <item type="id" name="my_goal" />
     <item type="id" name="my_weight" />

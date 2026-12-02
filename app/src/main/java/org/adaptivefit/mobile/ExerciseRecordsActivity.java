@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
@@ -41,7 +40,7 @@ import static org.adaptivefit.mobile.DashboardAggregation.SetPoint;
 import static org.adaptivefit.mobile.ExerciseRecordsData.Category;
 import static org.adaptivefit.mobile.ExerciseRecordsData.Period;
 
-public final class ExerciseRecordsActivity extends Activity {
+public final class ExerciseRecordsActivity extends AppThemeActivity {
     private static final String EXERCISE = "exercise";
     private static final String PART = "part";
     private static final String COACHED_AT = "coachedAt";

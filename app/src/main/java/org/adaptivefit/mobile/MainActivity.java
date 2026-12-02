@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -19,7 +18,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
     private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
     private static final String RECORDING_ENTRY = "recordingEntry";

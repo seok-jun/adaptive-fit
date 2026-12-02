@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,7 +27,7 @@ import java.util.List;
  * Connects one provider with the user's own key. Opening this screen sends nothing. Listing models
  * sends only the key to the chosen provider; workout data is sent only after the saved consent.
  */
-public final class CoachSettingsActivity extends Activity {
+public final class CoachSettingsActivity extends AppThemeActivity {
     private static final CoachModels.Vendor[] VENDORS = {CoachModels.Vendor.OPENAI, CoachModels.Vendor.ANTHROPIC};
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<CoachModels.Choice> models = new ArrayList<>();

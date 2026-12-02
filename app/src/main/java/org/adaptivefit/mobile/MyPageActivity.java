@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,7 +19,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class MyPageActivity extends Activity {
+public final class MyPageActivity extends AppThemeActivity {
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private ScrollView scroll;
     private TextView purpose;
@@ -30,6 +29,7 @@ public final class MyPageActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         scroll = new ScrollView(this);
+        scroll.setId(R.id.my_scroll);
         scroll.setFillViewport(true);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);

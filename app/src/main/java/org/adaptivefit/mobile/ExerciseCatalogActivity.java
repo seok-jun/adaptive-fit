@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Rect;
 import android.os.Bundle;
@@ -21,7 +20,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class ExerciseCatalogActivity extends Activity {
+public final class ExerciseCatalogActivity extends AppThemeActivity {
     private WorkoutStore store;
     private LinearLayout page;
     private EditText name, weight, goal, cardioName;

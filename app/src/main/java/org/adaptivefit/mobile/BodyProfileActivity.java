@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.BroadcastReceiver;
@@ -31,7 +30,7 @@ import java.util.Map;
 
 import static org.adaptivefit.mobile.BodyProfileInput.Field;
 
-public final class BodyProfileActivity extends Activity {
+public final class BodyProfileActivity extends AppThemeActivity {
     private record Draft(LocalDate selected, Map<Field, String> dirty) {}
 
     private record Editor(LinearLayout group, EditText input, TextView confirmed, TextView status, int label) {}

@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -26,7 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /** Edits a local draft without receiving authentication material. */
-public final class CoachModelSettingsActivity extends Activity {
+public final class CoachModelSettingsActivity extends AppThemeActivity {
     private final ExecutorService storage = Executors.newSingleThreadExecutor();
     private final CoachSettings.ModelSession session = new CoachSettings.ModelSession();
     private ScrollView scroll;
