@@ -29,6 +29,7 @@ public final class MyPageActivity extends AppThemeActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         scroll = new ScrollView(this);
+        scroll.setId(R.id.my_scroll);
         scroll.setFillViewport(true);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);

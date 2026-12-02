@@ -25,6 +25,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.text.Layout;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -49,6 +50,7 @@ import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,6 +63,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -70,12 +73,23 @@ public final class AppThemeFlowTest extends Instrumentation {
     private static final long TIMEOUT_MS = 8000;
     private static final int LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-    private static final List<Class<? extends Activity>> SCREENS = List.of(
-            AbilityActivity.class, BodyDetailActivity.class, BodyProfileActivity.class,
-            CameraSelectionActivity.class, CoachModelSettingsActivity.class, CoachSettingsActivity.class,
-            DailyCoachActivity.class, DashboardActivity.class, ExerciseCatalogActivity.class,
-            ExerciseRecordsActivity.class, FeedbackActivity.class, MainActivity.class,
-            MyPageActivity.class, SettingsActivity.class, ThemeSettingsActivity.class);
+    private static final String THEME_XML = "shared_prefs/" + AppTheme.PREFERENCES + ".xml";
+    private static final Map<Class<? extends Activity>, Function<Activity, TextView>> BODY_LABELS = Map.ofEntries(
+            Map.entry(AbilityActivity.class, activity -> content(activity).findViewWithTag("ability_title")),
+            Map.entry(BodyDetailActivity.class, activity -> activity.findViewById(R.id.body_status)),
+            Map.entry(BodyProfileActivity.class, activity -> activity.findViewById(R.id.profile_heading)),
+            Map.entry(CameraSelectionActivity.class, activity -> bodyText(activity, R.string.camera_guide)),
+            Map.entry(CoachModelSettingsActivity.class, activity -> bodyText(activity, R.string.model_switch_consent)),
+            Map.entry(CoachSettingsActivity.class, activity -> bodyText(activity, R.string.coach_settings_byok)),
+            Map.entry(DailyCoachActivity.class, activity -> bodyText(activity, R.string.daily_coach_title)),
+            Map.entry(DashboardActivity.class, activity -> activity.findViewById(R.id.home_goal)),
+            Map.entry(ExerciseCatalogActivity.class, activity -> bodyText(activity, R.string.catalog_weight_section)),
+            Map.entry(ExerciseRecordsActivity.class, activity -> content(activity).findViewWithTag("records_title")),
+            Map.entry(FeedbackActivity.class, activity -> content(activity).findViewWithTag("feedback_goal")),
+            Map.entry(MainActivity.class, activity -> bodyText(activity, R.string.choose_exercise)),
+            Map.entry(MyPageActivity.class, activity -> activity.findViewById(R.id.my_goal)),
+            Map.entry(SettingsActivity.class, activity -> activity.findViewById(R.id.settings_status)),
+            Map.entry(ThemeSettingsActivity.class, activity -> activity.findViewById(R.id.theme_device)));
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Activity> open = new ArrayList<>();
@@ -143,13 +157,16 @@ public final class AppThemeFlowTest extends Instrumentation {
                 case "display" -> display();
                 case "prepare" -> prepareRestart();
                 case "afterRestart" -> afterRestart();
-                default -> throw new AssertionError("supply phase matrix, draft, display, prepare or afterRestart");
+                case "prepareStale" -> prepareStale();
+                case "afterStaleRestart" -> afterStaleRestart();
+                default -> throw new AssertionError(
+                        "supply phase matrix, draft, display, prepare, afterRestart, prepareStale or afterStaleRestart");
             }
         } catch (Throwable error) {
             failure = error;
         } finally {
             try {
-                cleanup();
+                cleanup(phase.equals("prepareStale") && failure == null);
                 check(providerCalls.get() == 0, "opening screens or changing a theme contacted a provider");
             } catch (Throwable cleanupError) {
                 if (failure == null) failure = cleanupError;
@@ -172,7 +189,7 @@ public final class AppThemeFlowTest extends Instrumentation {
         }
     }
 
-    private void cleanup() throws Exception {
+    private void cleanup(boolean keepStaleMode) throws Exception {
         try {
             ui(() -> {
                 new ArrayList<>(open).forEach(Activity::finish);
@@ -183,7 +200,7 @@ public final class AppThemeFlowTest extends Instrumentation {
             try {
                 ui(() -> {
                     // Reset the OS copy while keeping the persisted choice available for the restart pair.
-                    if ("platform".equals(route)) AppTheme.applyPlatform(app, AppTheme.currentDecision(DEVICE));
+                    if ("platform".equals(route) && !keepStaleMode) applyPlatform(DEVICE);
                     return null;
                 });
             } finally {
@@ -202,7 +219,9 @@ public final class AppThemeFlowTest extends Instrumentation {
                 app.getPackageName(), PackageManager.GET_ACTIVITIES).activities;
         Set<String> declared = Arrays.stream(manifest).map(info -> info.name)
                 .filter(name -> name.startsWith(app.getPackageName() + ".")).collect(Collectors.toSet());
-        check(declared.equals(SCREENS.stream().map(Class::getName).collect(Collectors.toSet())),
+        List<Class<? extends Activity>> screens = new ArrayList<>(BODY_LABELS.keySet());
+        screens.sort(Comparator.comparing(Class::getName));
+        check(declared.equals(screens.stream().map(Class::getName).collect(Collectors.toSet())),
                 "matrix includes every app Activity in the manifest");
 
         for (boolean deviceDark : new boolean[]{false, true}) {
@@ -216,7 +235,7 @@ public final class AppThemeFlowTest extends Instrumentation {
                 ThemeSettingsActivity picker = select(launch(ThemeSettingsActivity.class), choice, dark);
                 assertPalette(picker, dark);
                 close(picker);
-                for (Class<? extends Activity> type : SCREENS) {
+                for (Class<? extends Activity> type : screens) {
                     if (type == ThemeSettingsActivity.class) continue;
                     stage = "matrix deviceDark=" + deviceDark + " choice=" + choice + " " + type.getSimpleName();
                     Activity activity = launch(type);
@@ -226,6 +245,23 @@ public final class AppThemeFlowTest extends Instrumentation {
                 }
             }
         }
+
+        stage = "follow device night in the open picker after returning from an explicit choice";
+        ThemeSettingsActivity picker = launch(ThemeSettingsActivity.class);
+        picker = select(picker, LIGHT, false);
+        picker = select(picker, DEVICE, true);
+        assertPalette(picker, true);
+        picker = followDeviceNight(picker, false);
+        close(followDeviceNight(picker, true));
+    }
+
+    private ThemeSettingsActivity followDeviceNight(ThemeSettingsActivity previous, boolean dark) throws Exception {
+        requestNight(dark);
+        ThemeSettingsActivity picker = screen(ThemeSettingsActivity.class, screen -> screen != previous
+                && DarkThemeResourcesTest.isDark(screen) == dark);
+        assertPalette(picker, dark);
+        assertOptionsInWindow(picker, DEVICE);
+        return picker;
     }
 
     private void draft() throws Exception {
@@ -267,7 +303,7 @@ public final class AppThemeFlowTest extends Instrumentation {
             ui(() -> {
                 EditText weight = first(replacement, EditText.class);
                 Spinner partial = first(replacement, Spinner.class);
-                check(weight.isShown() && "95".contentEquals(weight.getText()), "weight and open editor restored");
+                check(weight.isShown() && TextUtils.equals("95", weight.getText()), "weight and open editor restored");
                 check(first(replacement, Switch.class).isChecked()
                         && partial.isShown() && partial.getSelectedItemPosition() == 2, "partial reps restored");
                 View reps = content(replacement).findViewWithTag(7);
@@ -318,6 +354,7 @@ public final class AppThemeFlowTest extends Instrumentation {
 
     private ThemeSettingsActivity freshPicker() throws Exception {
         Map<String, String> before = storage();
+        check(before.isEmpty(), "fresh app has no databases or shared_prefs directory");
         SettingsActivity settings = fromHomeToSettings(launch(DashboardActivity.class));
         assertSummary(settings, DEVICE);
         ThemeSettingsActivity picker = openPicker(settings);
@@ -365,6 +402,77 @@ public final class AppThemeFlowTest extends Instrumentation {
         Files.delete(marker.toPath());
     }
 
+    private void prepareStale() throws Exception {
+        stage = "leave the OS in dark mode with no app preference";
+        check(route.equals("platform") && originalNight == UiModeManager.MODE_NIGHT_NO,
+                "stale-mode pair requires route platform and device night no");
+        ui(() -> {
+            applyPlatform(DARK);
+            return null;
+        });
+        check(storage().isEmpty(), "seeding the OS mode must leave app storage empty");
+        Files.write(staleMarker().toPath(), processIdentity().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void afterStaleRestart() throws Exception {
+        stage = "repair stale platform dark on the first screen with no stored choice";
+        check(route.equals("platform") && originalNight == UiModeManager.MODE_NIGHT_NO,
+                "stale-mode pair requires route platform and device night no");
+        File marker = staleMarker();
+        String previous = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8);
+        check(!previous.equals(processIdentity()), "process was not restarted after seeding the OS mode");
+        DashboardActivity home = launch(DashboardActivity.class);
+        assertPalette(home, false);
+        SettingsActivity settings = fromHomeToSettings(home);
+        assertSummary(settings, DEVICE);
+        assertPalette(settings, false);
+        ThemeSettingsActivity picker = openPicker(settings);
+        assertPalette(picker, false);
+        assertOptionsInWindow(picker, DEVICE);
+        check(storage().isEmpty(), "startup repair must leave app storage empty");
+
+        stage = "reselect device with stale platform dark and no saved key";
+        picker = changePlatformMode(picker, DARK, DEVICE, true);
+        picker = select(picker, DEVICE, false);
+        assertPalette(picker, false);
+        checkOnlyThemePreferences(DEVICE);
+
+        stage = "reselect saved dark with stale platform device mode";
+        picker = select(picker, DARK, true);
+        picker = changePlatformMode(picker, DEVICE, DARK, false);
+        picker = select(picker, DARK, true);
+        assertPalette(picker, true);
+        assertOptionsInWindow(picker, DARK);
+        checkOnlyThemePreferences(DARK);
+        close(picker);
+        settings = screen(SettingsActivity.class, DarkThemeResourcesTest::isDark);
+        assertSummary(settings, DARK);
+        assertPalette(settings, true);
+        Files.delete(marker.toPath());
+    }
+
+    private ThemeSettingsActivity changePlatformMode(ThemeSettingsActivity previous, AppTheme.Choice mode,
+                                                     AppTheme.Choice selected, boolean dark) throws Exception {
+        ui(() -> {
+            applyPlatform(mode);
+            return null;
+        });
+        ThemeSettingsActivity picker = screen(ThemeSettingsActivity.class, screen -> screen != previous
+                && DarkThemeResourcesTest.isDark(screen) == dark);
+        assertPalette(picker, dark);
+        assertOptionsInWindow(picker, selected);
+        check(AppTheme.selected(app) == selected, "OS-only change must preserve the app selection");
+        return picker;
+    }
+
+    private void applyPlatform(AppTheme.Choice choice) {
+        AppTheme.applyPlatform(app, AppTheme.currentDecision(choice));
+    }
+
+    private File staleMarker() throws IOException {
+        return new File(directory(), "restart-platform-stale.txt");
+    }
+
     private File restartMarker(AppTheme.Choice choice) throws IOException {
         return new File(directory(), "restart-" + route + "-" + choice.value + ".txt");
     }
@@ -381,8 +489,8 @@ public final class AppThemeFlowTest extends Instrumentation {
     }
 
     private void checkOnlyThemePreferences(AppTheme.Choice choice) throws Exception {
-        check(storage().keySet().equals(Set.of("shared_prefs/" + AppTheme.PREFERENCES + ".xml")),
-                "only the theme preferences file may be created");
+        check(storage().keySet().equals(Set.of("shared_prefs/", THEME_XML)),
+                "only the shared_prefs directory and theme preferences file may be created");
         check(AppTheme.preferences(app).getAll().equals(Map.of(AppTheme.KEY, choice.value)), "one persisted choice");
     }
 
@@ -419,9 +527,10 @@ public final class AppThemeFlowTest extends Instrumentation {
         ui(() -> {
             ViewGroup row = settings.findViewById(R.id.settings_theme);
             String choice = settings.getString(expected.label);
-            check(choice.contentEquals(((TextView) row.getChildAt(1)).getText()), "settings theme summary text");
-            check(settings.getString(R.string.my_menu_accessibility, settings.getString(R.string.settings_theme),
-                    choice).contentEquals(row.getContentDescription()), "accessible settings theme summary");
+            check(TextUtils.equals(choice, ((TextView) row.getChildAt(1)).getText()), "settings theme summary text");
+            check(TextUtils.equals(settings.getString(R.string.my_menu_accessibility,
+                    settings.getString(R.string.settings_theme), choice), row.getContentDescription()),
+                    "accessible settings theme summary");
             return null;
         });
     }
@@ -441,15 +550,20 @@ public final class AppThemeFlowTest extends Instrumentation {
             TypedValue value = new TypedValue();
             check(activity.getTheme().resolveAttribute(android.R.attr.windowBackground, value, true)
                     && value.data == canvas, name + " window background");
-            Set<Integer> foregrounds = Set.of(0xffe8efea, 0xff152b22, 0xff9db0a6, 0xff465c50);
-            TextView label = find(root, TextView.class, text -> text.isShown() && text.length() > 0
-                    && foregrounds.contains(text.getCurrentTextColor()));
-            check(label != null && (label.getCurrentTextColor() == ink || label.getCurrentTextColor() == muted),
-                    name + " rendered Foundation label uses the expected foreground");
+            TextView label = BODY_LABELS.get(activity.getClass()).apply(activity);
+            check(label != null && label.isShown() && label.length() > 0, name + " representative body label");
+            int foreground = activity instanceof SettingsActivity ? muted : ink;
+            check(label.getCurrentTextColor() == foreground, name + " body label uses its expected role color");
             int actual = activity.getWindow().getInsetsController().getSystemBarsAppearance() & LIGHT_BARS;
             check(actual == (dark ? 0 : LIGHT_BARS), name + " status and navigation icon appearance");
             return null;
         });
+    }
+
+    private static TextView bodyText(Activity activity, int text) {
+        String label = activity.getString(text);
+        return find(content(activity), TextView.class, view -> view.getClass() == TextView.class
+                && TextUtils.equals(label, view.getText()));
     }
 
     private void assertPickerLayout(ThemeSettingsActivity picker, double font) throws Exception {
@@ -475,7 +589,7 @@ public final class AppThemeFlowTest extends Instrumentation {
 
     private static void assertUnclipped(TextView label, String expected) {
         Layout layout = label.getLayout();
-        check(expected.contentEquals(label.getText()) && layout != null && layout.getLineCount() == 1,
+        check(TextUtils.equals(expected, label.getText()) && layout != null && layout.getLineCount() == 1,
                 expected + " full label and line count");
         check(layout.getEllipsisCount(0) == 0 && layout.getLineEnd(0) == expected.length()
                 && layout.getLineBottom(0) <= label.getHeight() - label.getTotalPaddingTop()
@@ -484,27 +598,27 @@ public final class AppThemeFlowTest extends Instrumentation {
     }
 
     private void assertOptionsInWindow(ThemeSettingsActivity picker, AppTheme.Choice selected) throws Exception {
-        AccessibilityNodeInfo root = await(() -> automate(() -> {
+        String heading = picker.getString(R.string.settings_theme);
+        await(() -> automate(() -> {
             AccessibilityNodeInfo window = getUiAutomation().getRootInActiveWindow();
-            if (window == null || !app.getPackageName().contentEquals(window.getPackageName())) return null;
-            return findNode(window, node -> picker.getString(R.string.settings_theme).contentEquals(node.getText())
-                    && node.isVisibleToUser() && node.isHeading()) == null ? null : window;
-        }), "picker heading in actual window");
-        automate(() -> {
+            if (window == null || !TextUtils.equals(app.getPackageName(), window.getPackageName())
+                    || findNode(window, node -> node.isVisibleToUser() && node.isHeading()
+                            && TextUtils.equals(heading, node.getText())) == null) return false;
             int lastBottom = 0;
             for (AppTheme.Choice option : AppTheme.Choice.values()) {
                 String label = picker.getString(option.label);
-                AccessibilityNodeInfo node = findNode(root, candidate -> label.contentEquals(candidate.getText()));
-                check(node != null && node.isVisibleToUser() && node.isEnabled() && node.isClickable()
-                        && RadioButton.class.getName().contentEquals(node.getClassName()) && node.isCheckable()
+                AccessibilityNodeInfo node = findNode(window, candidate -> TextUtils.equals(label, candidate.getText()));
+                if (node == null || !node.isVisibleToUser()) return false;
+                check(node.isEnabled() && node.isClickable()
+                        && TextUtils.equals(RadioButton.class.getName(), node.getClassName()) && node.isCheckable()
                         && node.isChecked() == (selected == option), "radio role, name and checked state " + label);
                 Rect bounds = new Rect();
                 node.getBoundsInScreen(bounds);
                 check(bounds.top >= lastBottom, "radio order " + label);
                 lastBottom = bounds.bottom;
             }
-            return null;
-        });
+            return true;
+        }), "picker heading and radio options in actual window");
     }
 
     private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo node, Predicate<AccessibilityNodeInfo> test) {
@@ -636,8 +750,11 @@ public final class AppThemeFlowTest extends Instrumentation {
         Map<String, String> files = new TreeMap<>();
         MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
         for (String name : List.of("databases", "shared_prefs")) {
-            File[] entries = new File(app.getDataDir(), name).listFiles();
-            if (entries == null) continue;
+            File directory = new File(app.getDataDir(), name);
+            if (!directory.exists()) continue;
+            files.put(name + "/", "");
+            File[] entries = directory.listFiles();
+            check(entries != null, "list " + name + " directory");
             for (File entry : entries) {
                 byte[] digest = sha256.digest(Files.readAllBytes(entry.toPath()));
                 files.put(name + "/" + entry.getName(), Arrays.toString(digest));
@@ -651,7 +768,7 @@ public final class AppThemeFlowTest extends Instrumentation {
     }
 
     private static Button button(Activity activity, String title) {
-        Button result = find(content(activity), Button.class, view -> title.contentEquals(view.getText()));
+        Button result = find(content(activity), Button.class, view -> TextUtils.equals(title, view.getText()));
         check(result != null, "button " + title);
         return result;
     }

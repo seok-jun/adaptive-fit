@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Build;
 
+import java.io.File;
+
 final class AppTheme {
     static final String PREFERENCES = "app_theme";
     static final String KEY = "choice";
@@ -57,6 +59,11 @@ final class AppTheme {
     }
 
     static Choice selected(Context context) {
+        File directory = new File(context.getDataDir(), "shared_prefs");
+        // Opening a SharedPreferences instance can create its directory even on a read.
+        // Allow the framework to recover a backup left by an interrupted write.
+        if (!new File(directory, PREFERENCES + ".xml").exists()
+                && !new File(directory, PREFERENCES + ".xml.bak").exists()) return Choice.DEVICE;
         return selected(preferences(context));
     }
 
@@ -78,12 +85,11 @@ final class AppTheme {
     }
 
     static Context attach(Context base) {
-        SharedPreferences preferences = preferences(base);
-        Object stored = preferences.getAll().get(KEY);
-        Decision decision = currentDecision(Choice.read(stored));
+        Decision decision = currentDecision(selected(base));
         if (decision.platform()) {
             if (!platformInitialized) {
-                if (stored != null) applyPlatform(base, decision);
+                // The OS retains its own copy across process restarts, including when the app key is absent.
+                applyPlatform(base, decision);
                 platformInitialized = true;
             }
         } else if (decision.nightOverride() != Configuration.UI_MODE_NIGHT_UNDEFINED) {

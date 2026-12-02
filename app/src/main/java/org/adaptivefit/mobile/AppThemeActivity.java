@@ -31,12 +31,12 @@ abstract class AppThemeActivity extends Activity {
         SharedPreferences preferences = AppTheme.preferences(this);
         AppTheme.Choice previous = AppTheme.selected(preferences);
         if (!AppTheme.save(preferences, choice)) return false;
-        if (previous == choice) return true;
 
         AppTheme.Decision decision = AppTheme.currentDecision(choice);
         if (decision.platform()) {
+            // Reassert the stored choice even on re-selection if the independent OS copy has drifted.
             AppTheme.applyPlatform(this, decision);
-        } else {
+        } else if (previous != choice) {
             for (AppThemeActivity screen : new ArrayList<>(legacyWindows)) {
                 if (!screen.isFinishing()) screen.recreate();
             }
