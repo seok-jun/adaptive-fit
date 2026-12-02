@@ -12,11 +12,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** The one way automatic and manual coaching read the connection. */
 final class CoachLink {
-    /** A captured connection. Replies are honoured only while its generation is still current. */
-    record Link(String generation, String label, DailyCoach.Provider provider) {}
+    /** A request keeps its provider and its permission from the moment it captures the connection. */
+    record Link(String generation, String label, DailyCoach.Provider provider, CoachSettings.RequestPermit permit) {
+        boolean valid(Context context) { return CoachSettings.canUseRequest(context, permit); }
+    }
 
     // Tests may replace how a stored connection becomes a provider. The stored settings still gate it.
     static volatile Function<CoachSettings.Connection, DailyCoach.Provider> providers = CoachLink::provider;
@@ -24,20 +27,20 @@ final class CoachLink {
     private static final Set<Call> calls = new HashSet<>();
 
     /**
-     * One send on its worker thread. Admitted to the wire only while its generation is still current
+     * One send on its worker thread. Admitted to the wire only while its authorization is still valid
      * and the caller still wants exactly this request.
      */
     private static final class Call implements CoachHttp.Gate {
-        final Context context;
-        final String generation;
+        final BooleanSupplier authorized;
+        final Predicate<CoachSettings.KeyLineage> matchesKey;
         final BooleanSupplier wanted;
         final Thread worker = Thread.currentThread();
         HttpURLConnection connection;
         boolean cancelled;
 
-        Call(Context context, String generation, BooleanSupplier wanted) {
-            this.context = context;
-            this.generation = generation;
+        Call(BooleanSupplier authorized, Predicate<CoachSettings.KeyLineage> matchesKey, BooleanSupplier wanted) {
+            this.authorized = authorized;
+            this.matchesKey = matchesKey;
             this.wanted = wanted;
         }
 
@@ -51,7 +54,7 @@ final class CoachLink {
 
         @Override public boolean admit(HttpURLConnection next) {
             synchronized (CoachSettings.LOCK) {
-                if (cancelled || !CoachSettings.isCurrent(context, generation) || !wanted()) return false;
+                if (cancelled || !authorized.getAsBoolean() || !wanted()) return false;
                 connection = next;
                 return true;
             }
@@ -61,14 +64,23 @@ final class CoachLink {
     private CoachLink() {}
 
     static Link connect(Context context) {
-        CoachSettings.Connection connection = CoachSettings.active(context);
-        if (connection == null || !connection.consented) return null;
-        return new Link(connection.generation, label(connection), providers.apply(connection));
+        synchronized (CoachSettings.LOCK) {
+            CoachSettings.Connection connection = CoachSettings.active(context);
+            CoachSettings.RequestPermit permit = CoachSettings.captureRequest(context, connection);
+            if (permit == null) return null;
+            return new Link(connection.generation, label(context, connection), providers.apply(connection), permit);
+        }
     }
 
     static String label(CoachSettings.Connection connection) {
-        return (connection.vendor == CoachModels.Vendor.OPENAI ? "OpenAI" : "Claude") + " · " + connection.model
-                + " · " + (connection.effort == null ? "기본 추론" : "추론 " + connection.effort);
+        return label(null, connection);
+    }
+
+    static String label(Context context, CoachSettings.Connection connection) {
+        String effort = CoachSettings.displayEffort(connection.effort);
+        return (connection.vendor == CoachModels.Vendor.OPENAI ? "OpenAI" : "Claude") + " · "
+                + CoachSettings.displayModel(context, connection)
+                + " · " + (effort == null ? "기본 추론" : "추론 " + effort);
     }
 
     static DailyCoach.Provider provider(CoachSettings.Connection connection) {
@@ -83,6 +95,27 @@ final class CoachLink {
 
     static List<CoachModels.Choice> models(CoachModels.Vendor vendor, String key) throws DailyCoach.Failure {
         return vendor == CoachModels.Vendor.OPENAI ? OpenAiCoach.models(key) : AnthropicCoach.models(key);
+    }
+
+    static List<CoachModels.Choice> refreshModels(CoachModels.Vendor vendor, String key,
+                                                 CoachSettings.KeyLineage lineage, BooleanSupplier authorized)
+            throws DailyCoach.Failure {
+        Call call = new Call(authorized, candidate -> candidate.vendor() == lineage.vendor()
+                && candidate.number() == lineage.number() && candidate.generation().equals(lineage.generation()),
+                () -> true);
+        synchronized (CoachSettings.LOCK) {
+            if (!authorized.getAsBoolean()) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+            calls.add(call);
+        }
+        CoachHttp.gate.set(call);
+        try {
+            List<CoachModels.Choice> result = models(vendor, key);
+            if (!authorized.getAsBoolean()) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+            return result;
+        } finally {
+            CoachHttp.gate.remove();
+            synchronized (CoachSettings.LOCK) { calls.remove(call); }
+        }
     }
 
     /**
@@ -101,8 +134,8 @@ final class CoachLink {
 
     /**
      * Runs on a worker thread for automatic and manual coaching. {@code live} is the caller's own
-     * cancellation. Generation, cancellation and {@link #fresh} are checked when the call registers and
-     * again at the transport handoff right before the first byte; the generation once more when the reply
+     * cancellation. Authorization, cancellation and {@link #fresh} are checked when the call registers and
+     * again at the transport handoff right before the first byte; authorization once more when the reply
      * arrives. A change in between cancels the call; a reply is kept only if the app could verify it.
      */
     static DailyCoach.Response send(Context context, Link link, DailyCoach.Request request, BooleanSupplier live)
@@ -118,9 +151,9 @@ final class CoachLink {
 
     private static DailyCoach.Response exchange(Context context, Link link, DailyCoach.Request request,
                                                 BooleanSupplier wanted) throws Exception {
-        Call call = new Call(context, link.generation(), wanted);
+        Call call = new Call(() -> link.valid(context), link.permit()::belongsTo, wanted);
         synchronized (CoachSettings.LOCK) {
-            if (!CoachSettings.isCurrent(context, link.generation()) || !call.wanted()) {
+            if (!link.valid(context) || !call.wanted()) {
                 throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             }
             calls.add(call);
@@ -131,7 +164,7 @@ final class CoachLink {
             response = link.provider().answer(request);
         } catch (Exception failure) {
             // A call cut off by a settings change reports the change, not the network error it caused.
-            if (!CoachSettings.isCurrent(context, link.generation())) {
+            if (!link.valid(context)) {
                 throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             }
             throw failure;
@@ -141,20 +174,28 @@ final class CoachLink {
                 calls.remove(call);
             }
         }
-        if (!CoachSettings.isCurrent(context, link.generation())) {
+        if (!link.valid(context)) {
             throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
         }
         if (response == null || !response.valid(request)) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
         return response;
     }
 
-    /** Called after settings changed: calls of any other generation stop and their exchange is closed. */
     static void cancelStale(Context context) {
+        cancel(call -> !call.authorized.getAsBoolean());
+    }
+
+    static void cancelDeletedKey(CoachSettings.KeyLineage deleted) {
+        CoachSettings.retireDeletedKey(deleted);
+        cancel(call -> call.matchesKey.test(deleted));
+    }
+
+    private static void cancel(Predicate<Call> matches) {
         List<HttpURLConnection> open = new ArrayList<>();
         synchronized (CoachSettings.LOCK) {
             for (Iterator<Call> each = calls.iterator(); each.hasNext(); ) {
                 Call call = each.next();
-                if (CoachSettings.isCurrent(context, call.generation)) continue;
+                if (!matches.test(call)) continue;
                 call.cancelled = true;
                 // Still registered, so the worker is inside send when the interrupt lands.
                 call.worker.interrupt();

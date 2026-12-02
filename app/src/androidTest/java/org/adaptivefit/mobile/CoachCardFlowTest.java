@@ -138,7 +138,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         CoachSettings.save(context, CoachModels.Vendor.ANTHROPIC, CLAUDE, null, ANTHROPIC_LEVELS, true, ANTHROPIC_KEY);
         returnToDashboard(settings);
         awaitText(home, "coach_card_provider", "Anthropic Claude");
-        awaitText(home, "coach_card_model", CLAUDE);
+        awaitText(home, "coach_card_model", "저장된 모델");
         awaitText(home, "coach_card_effort", "추론 수준 기본값");
         check(ui(() -> tag(home, "coach_card_meter") == null), "default effort has meter cells");
         CoachSettings.save(context, CoachModels.Vendor.ANTHROPIC, CLAUDE, "max", ANTHROPIC_LEVELS, true, ANTHROPIC_KEY);
@@ -150,7 +150,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         CoachSettings.revoke(context);
         refresh();
         awaitText(home, "coach_card_status", "동의 철회됨");
-        awaitText(home, "coach_card_model", CLAUDE);
+        awaitText(home, "coach_card_model", "저장된 모델");
         awaitText(home, "coach_card_settings", "연결 설정");
 
         stage = "cold revocation from stored consent";
@@ -205,12 +205,12 @@ public final class CoachCardFlowTest extends Instrumentation {
         CoachSettings.CardConnection revoked = CoachSettings.cardConnection(context, keyChecks::incrementAndGet);
         check(keyChecks.get() == 0, "cold revoked connection attempted a key check");
         check(revoked.status() == CoachSettings.CardStatus.REVOKED
-                && revoked.vendor() == CoachModels.Vendor.ANTHROPIC && CLAUDE.equals(revoked.model()),
+                && revoked.vendor() == CoachModels.Vendor.ANTHROPIC && "저장된 모델".equals(revoked.model()),
                 "cold revoked connection lost saved metadata");
         refresh();
         awaitText(home, "coach_card_status", "동의 철회됨");
         awaitText(home, "coach_card_provider", "Anthropic Claude");
-        awaitText(home, "coach_card_model", CLAUDE);
+        awaitText(home, "coach_card_model", "저장된 모델");
         awaitText(home, "coach_card_settings", "연결 설정");
     }
 
