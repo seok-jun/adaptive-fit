@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -18,7 +17,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class BodyDetailActivity extends Activity {
+public final class BodyDetailActivity extends AppThemeActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<BodyRecords.Period, Button> buttons = new EnumMap<>(BodyRecords.Period.class);
     final BroadcastReceiver timeChanged = new BroadcastReceiver() {

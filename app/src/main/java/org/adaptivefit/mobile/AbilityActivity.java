@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
@@ -33,7 +32,7 @@ import java.util.concurrent.FutureTask;
 
 import org.adaptivefit.mobile.AbilityEntry.Metric;
 
-public final class AbilityActivity extends Activity {
+public final class AbilityActivity extends AppThemeActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final EnumSet<Metric> expanded = EnumSet.noneOf(Metric.class);
     private ScrollView scroll;

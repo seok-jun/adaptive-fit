@@ -27,6 +27,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
+import android.widget.RadioButton;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -126,7 +127,7 @@ public final class SettingsFlowTest extends Instrumentation {
         summary("미연결", null, null);
         check(before.equals(storage()) && requests.get() == 0, "fresh Settings created files or sent a request");
 
-        stage = "model editor and theme placeholder";
+        stage = "model editor and theme picker";
         verifyOptions();
         CoachModelSettingsActivity editor = open(CoachModelSettingsActivity.class,
                 settings.findViewById(R.id.settings_model_inference));
@@ -138,8 +139,10 @@ public final class SettingsFlowTest extends Instrumentation {
             return null;
         });
         backTo(settings);
-        tap(settings.findViewById(R.id.settings_theme));
-        check(ui(settings::hasWindowFocus), "theme placeholder navigated away");
+        ThemeSettingsActivity picker = open(ThemeSettingsActivity.class, settings.findViewById(R.id.settings_theme));
+        check(ui(() -> ((RadioButton) picker.findViewById(R.id.theme_device)).isChecked()),
+                "device theme is selected");
+        backTo(settings);
         check(before.equals(storage()) && requests.get() == 0, "settings entries changed files or made a request");
     }
 
@@ -308,7 +311,7 @@ public final class SettingsFlowTest extends Instrumentation {
         ui(() -> {
             verifyRow(model, "AI 모델·추론");
             verifyText((TextView) model.getChildAt(0), "AI 모델·추론", R.color.surface);
-            verifyOption(theme, "화면 테마");
+            verifyThemeRow(theme);
             ViewGroup page = (ViewGroup) title.getParent();
             ArrayList<View> order = new ArrayList<>();
             page.addChildrenForAccessibility(order);
@@ -319,10 +322,10 @@ public final class SettingsFlowTest extends Instrumentation {
         });
     }
 
-    private void verifyOption(ViewGroup row, String title) {
-        verifyRow(row, title + ", 준비 중");
-        verifyText((TextView) row.getChildAt(0), title, R.color.surface);
-        verifyText((TextView) row.getChildAt(1), "준비 중", R.color.surface);
+    private void verifyThemeRow(ViewGroup row) {
+        verifyRow(row, "화면 테마, 기기 설정");
+        verifyText((TextView) row.getChildAt(0), "화면 테마", R.color.surface);
+        verifyText((TextView) row.getChildAt(1), "기기 설정", R.color.surface);
     }
 
     private void verifyRow(ViewGroup row, String expected) {

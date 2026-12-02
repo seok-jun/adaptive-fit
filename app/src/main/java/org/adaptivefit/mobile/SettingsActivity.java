@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.TypedArray;
@@ -11,18 +10,19 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.StringJoiner;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class SettingsActivity extends Activity {
+public final class SettingsActivity extends AppThemeActivity {
     private static final String SCROLL_POSITION = "settings_scroll";
 
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private ScrollView scroll;
     private SettingRow connection;
+    private SettingRow theme;
+    private TextView themeChoice;
     private TextView provider;
     private TextView model;
     private TextView status;
@@ -64,13 +64,18 @@ public final class SettingsActivity extends Activity {
         models.setContentDescription(getString(R.string.settings_model_inference));
         models.setOnClickListener(view -> startActivity(new Intent(this, CoachModelSettingsActivity.class)));
         Foundation.add(page, models, R.dimen.space_small);
-        Foundation.add(page, placeholder(R.id.settings_theme, R.string.settings_theme), R.dimen.space_small);
+        theme = row(R.id.settings_theme, R.string.settings_theme);
+        themeChoice = label(theme, R.style.FitLabel, View.NO_ID);
+        bindTheme();
+        theme.setOnClickListener(view -> startActivity(new Intent(this, ThemeSettingsActivity.class)));
+        Foundation.add(page, theme, R.dimen.space_small);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        bindTheme();
         int reading = ++request;
         reader.execute(() -> {
             SettingsSummary summary = SettingsSummary.from(CoachSettings.cardConnection(getApplicationContext()));
@@ -127,13 +132,10 @@ public final class SettingsActivity extends Activity {
         view.setVisibility(value == null ? View.GONE : View.VISIBLE);
     }
 
-    private SettingRow placeholder(int id, int title) {
-        SettingRow row = row(id, title);
-        label(row, R.style.FitLabel, View.NO_ID).setText(R.string.my_unavailable);
-        row.setContentDescription(getString(R.string.my_menu_accessibility,
-                getString(title), getString(R.string.my_unavailable)));
-        row.setOnClickListener(view -> Toast.makeText(this, R.string.my_unavailable, Toast.LENGTH_SHORT).show());
-        return row;
+    private void bindTheme() {
+        themeChoice.setText(AppTheme.selected(this).label);
+        theme.setContentDescription(getString(R.string.my_menu_accessibility,
+                getString(R.string.settings_theme), themeChoice.getText()));
     }
 
     private SettingRow row(int id, int title) {

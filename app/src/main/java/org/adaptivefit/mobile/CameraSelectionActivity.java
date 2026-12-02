@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.Manifest;
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
@@ -43,7 +42,7 @@ import ai.onnxruntime.OrtException;
 import org.json.JSONException;
 
 @SuppressWarnings("deprecation")
-public final class CameraSelectionActivity extends Activity
+public final class CameraSelectionActivity extends AppThemeActivity
         implements SurfaceHolder.Callback, DisplayManager.DisplayListener {
     static final String EXTRA_EXERCISE = "org.adaptivefit.mobile.CONFIRMED_EXERCISE";
     private static final int REQUEST_PERMISSION = 1;

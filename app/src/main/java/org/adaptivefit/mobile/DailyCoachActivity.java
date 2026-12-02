@@ -1,6 +1,5 @@
 package org.adaptivefit.mobile;
 
-import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -33,7 +32,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class DailyCoachActivity extends Activity {
+public final class DailyCoachActivity extends AppThemeActivity {
     private WorkoutStore workouts;
     private CoachingStore coaching;
     private DailyGoals goals;
