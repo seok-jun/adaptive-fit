@@ -96,4 +96,6 @@
     <string name="camera_existing">내 종목에서 선택</string>
     <string name="camera_restore">%1$s · 다시 표시하고 선택</string>
     <string name="camera_selected">%1$s 운동을 선택했어요.</string>
+    <string name="camera_created">%1$s 종목을 추가했어요.</string>
+    <string name="camera_restored">%1$s 종목을 다시 표시했어요.</string>
 </resources>

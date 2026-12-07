@@ -121,7 +121,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
                     String title = entry.hidden() ? getString(R.string.camera_restore, entry.name()) : entry.name();
                     button(title, () -> {
                         if (entry.hidden()) confirmRestore(entry.name(), entry.name());
-                        else returnExercise(entry.name());
+                        else returnExercise(entry.name(), R.string.camera_selected);
                     }).setTag("camera_item:" + entry.name());
                 }
             } catch (RuntimeException failure) {
@@ -271,11 +271,12 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         showDialog(dialog);
     }
 
-    private void returnExercise(String saved) {
+    static final String OUTCOME = "catalogOutcome";
+
+    private void returnExercise(String saved, int outcome) {
         if (isFinishing()) return;
-        android.widget.Toast.makeText(this, getString(R.string.camera_selected, saved),
-                android.widget.Toast.LENGTH_SHORT).show();
-        setResult(RESULT_OK, new Intent().putExtra(CameraSelectionActivity.EXTRA_EXERCISE, saved));
+        setResult(RESULT_OK, new Intent().putExtra(CameraSelectionActivity.EXTRA_EXERCISE, saved)
+                .putExtra(OUTCOME, outcome));
         finish();
     }
 
@@ -286,7 +287,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
             if (!key.equals(ExerciseCatalog.comparisonName(entry.name()))) continue;
             if (!entry.hidden()) {
                 confirm(R.string.catalog_duplicate, entry.name(), R.string.camera_confirm,
-                        () -> returnExercise(entry.name()));
+                        () -> returnExercise(entry.name(), R.string.camera_selected));
                 return true;
             }
             hidden.add(entry.name());
@@ -349,7 +350,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
     private void showRegistration(String input, ExerciseCatalog.Registration result) {
         if (result == ExerciseCatalog.Registration.SUCCESS) {
             if (camera) {
-                returnExercise(ExerciseCatalog.displayName(input));
+                returnExercise(ExerciseCatalog.displayName(input), R.string.camera_created);
                 return;
             }
             Bundle fields = draft();
@@ -374,7 +375,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         confirm(R.string.catalog_show_prompt, match, R.string.catalog_show, () -> {
             try {
                 ExerciseCatalog.Registration restored = store.restoreRegisteredExercise(input, match);
-                if (camera && restored == ExerciseCatalog.Registration.SUCCESS) returnExercise(match);
+                if (camera && restored == ExerciseCatalog.Registration.SUCCESS) returnExercise(match, R.string.camera_restored);
                 else showRegistration(input, restored);
             } catch (RuntimeException failure) {
                 showSaveFailure();

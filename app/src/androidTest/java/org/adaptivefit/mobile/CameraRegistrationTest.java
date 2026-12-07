@@ -12,6 +12,9 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
 import java.util.List;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.math.BigDecimal;
 
 public final class CameraRegistrationTest extends Instrumentation {
     private static final String FLY = "펙덱 플라이";
@@ -32,15 +35,38 @@ public final class CameraRegistrationTest extends Instrumentation {
         int status = Activity.RESULT_CANCELED;
         try (WorkoutStore store = new WorkoutStore(getTargetContext())) {
             if (!restart) exerciseFlow(store);
+            else checkRestart(store);
             check(store.catalogForScreen().stream().filter(e -> FLY.equals(e.name())
                     && e.part() == ExerciseBodyPart.CHEST && !e.hidden()).count() == 1, "visible chest");
             check(count(store) == 1, "one actual");
-            result.putString("stream", restart ? "PASS restart" : "PASS cancel, recreation, rollback/retry, validation, register, one set, duplicate and restore");
+            result.putString("stream", restart ? "PASS restart, My, ability, goal, report and chest aggregation" : "PASS cancel, recreation, rollback/retry, validation, register, one set, duplicate and restore");
             status = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
         }
         finish(status, result);
+    }
+
+    private void checkRestart(WorkoutStore store) throws Exception {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate today = LocalDate.now(zone);
+        AbilityCatalog.Snapshot ability = AbilityCatalog.read(getTargetContext(), today, zone);
+        check(!ability.catalogFailed() && ability.weights().contains(FLY)
+                && ability.weightEstimate(FLY) != null, "ability");
+        DailyCoach.Target target = new DailyGoals(store).target(FLY, today);
+        check(target != null && target.reps() == 10 && target.sets() == 1, "goal");
+        ExerciseRecordsData.Exercise report = new ExerciseRecordsRepository(getTargetContext(), new GoalAchievementRecords())
+                .read(today, zone).exercise(FLY);
+        check(report.part == ExerciseBodyPart.CHEST && report.latestSession.size() == 1
+                && report.progress.days().containsKey(today), "report");
+        DashboardHomeWorkouts.Snapshot home = DashboardHomeWorkouts.read(getTargetContext(),
+                DashboardDateRange.day(today, zone));
+        check(home.parts().get(FLY) == ExerciseBodyPart.CHEST
+                && home.aggregation().exercises().get(FLY).sets() == 1, "chest totals");
+        Activity my = startActivitySync(new Intent(getTargetContext(), ExerciseCatalogActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        check(ui.ui(() -> my.getWindow().getDecorView().findViewWithTag("catalog_item:" + FLY) != null), "My");
+        runOnMainSync(my::finish);
     }
 
     private void exerciseFlow(WorkoutStore store) throws Exception {
@@ -55,7 +81,11 @@ public final class CameraRegistrationTest extends Instrumentation {
         check(ui.ui(() -> part() == ExerciseBodyPart.CHEST.ordinal() + 1
                 && FLY.contentEquals(field("name").getText()) && "10".contentEquals(field("goal").getText())), "fly");
         View save = ui.ui(() -> tagged("catalog_save"));
-        ui.reveal(save);
+        for (String tag : new String[]{"camera_retake", "catalog_name", "catalog_part",
+                "catalog_weight", "catalog_goal", "catalog_save", "camera_item:레그 프레스"}) {
+            ui.revealInScrollViewport(ui.ui(() -> tagged(tag)));
+        }
+        ui.revealInScrollViewport(save);
         check(ui.ui(() -> save.isShown() && save.createAccessibilityNodeInfo().isClickable()), "accessible save");
         ui.ui(() -> { field("weight").setText("20"); field("goal").setText("101"); return save.performClick(); });
         check(ui.ui(() -> field("goal").createAccessibilityNodeInfo().getError() != null), "goal error");
@@ -94,10 +124,11 @@ public final class CameraRegistrationTest extends Instrumentation {
             action.performClick();
             return action.performClick();
         });
-        waitSet();
+        waitSet(R.string.camera_created);
         check(count(store) == 0, "registration created a set");
         ui.ui(() -> workout.getWindow().getDecorView().findViewWithTag(10).performClick());
         ui.await(() -> count(store) == 1 ? true : null, "one rep selection");
+        new DailyGoals(store).save(FLY, LocalDate.now(), new DailyCoach.Target(BigDecimal.valueOf(20), 10, 1, 0));
         for (boolean hidden : new boolean[]{false, true}) {
             ui.ui(() -> workout.findViewById(R.id.tab_workout).performClick());
             waitChooser();
@@ -107,7 +138,7 @@ public final class CameraRegistrationTest extends Instrumentation {
             String label = catalog.getString(hidden ? R.string.catalog_show : R.string.camera_confirm);
             List<AccessibilityNodeInfo> nodes = ui.window(list -> CatalogScreenEvidence.named(list, label) != null, label);
             check(CatalogScreenEvidence.named(nodes, label).performAction(AccessibilityNodeInfo.ACTION_CLICK), label);
-            waitSet();
+            waitSet(hidden ? R.string.camera_restored : R.string.camera_selected);
         }
     }
 
@@ -133,9 +164,14 @@ public final class CameraRegistrationTest extends Instrumentation {
                 ? button(workout.getWindow().getDecorView(), workout.getString(R.string.camera_entry)) : null), "chooser");
     }
 
-    private void waitSet() throws Exception {
+    private void waitSet(int outcome) throws Exception {
         ui.await(() -> ui.ui(() -> workout.hasWindowFocus()
                 ? workout.getWindow().getDecorView().findViewWithTag(10) : null), "set input");
+        String expected = workout.getString(outcome, FLY);
+        View notice = ui.ui(() -> workout.getWindow().getDecorView().findViewWithTag("camera_outcome"));
+        ui.revealInScrollViewport(notice);
+        check(ui.ui(() -> notice.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE
+                && expected.contentEquals(notice.createAccessibilityNodeInfo().getText())), "result announcement");
     }
 
     private View tagged(String tag) { return catalog.getWindow().getDecorView().findViewWithTag(tag); }

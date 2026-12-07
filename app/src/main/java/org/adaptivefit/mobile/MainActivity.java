@@ -234,6 +234,17 @@ public final class MainActivity extends AppThemeActivity {
             return;
         }
         selectExercise(name);
+        if (request == REQUEST_CATALOG) {
+            int outcome = data.getIntExtra(ExerciseCatalogActivity.OUTCOME, R.string.camera_selected);
+            if (outcome != R.string.camera_created && outcome != R.string.camera_restored) {
+                outcome = R.string.camera_selected;
+            }
+            TextView status = Foundation.text(this, R.style.FitBody, false);
+            status.setTag("camera_outcome");
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            page.addView(status, 1);
+            status.setText(getString(outcome, name));
+        }
     }
 
     private EditText field(int resource, int flags) {
