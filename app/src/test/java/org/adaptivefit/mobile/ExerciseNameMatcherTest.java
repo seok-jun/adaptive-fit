@@ -101,4 +101,15 @@ public final class ExerciseNameMatcherTest {
         assertNull(match("CHEST FLY", "LEG PRESS"));
         assertNull(match("레그 프레스", "체스트 플라이"));
     }
+
+    @Test public void neverSelectsOnlyOneFragmentOfAMultiLinePlate() {
+        assertNull(match("HACK", "SQUAT"));
+        assertNull(match("SQUAT", "MACHINE"));
+        assertNull(ExerciseNameMatcher.match(Arrays.asList(Collections.singletonList("HACK"),
+                Collections.singletonList("SQUAT")), CATALOG).exercise);
+        assertNull(ExerciseNameMatcher.match(Collections.singletonList(
+                Arrays.asList("PECTORAL FLY /", "REAR DELTOID")), new String[]{"Rear Deltoid"}).exercise);
+        assertEquals("Hack Squat", ExerciseNameMatcher.match(Collections.singletonList(
+                Arrays.asList("HACK", "SQUAT")), new String[]{"스쿼트", "Hack Squat"}).exercise);
+    }
 }

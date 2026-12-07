@@ -28,6 +28,7 @@ final class ExerciseNameMatcher {
     static final class Result {
         static final Result NO_NAME = new Result(null);
         static final Result UNKNOWN_PLATE = new Result(null);
+        static final Result HIDDEN = new Result(null);
         static final Result CONFLICT = new Result(null);
         final String exercise;
 
@@ -71,41 +72,41 @@ final class ExerciseNameMatcher {
         for (String alias : ALIASES.keySet()) longest = Math.max(longest, alias.length());
         Result candidate = null;
         boolean hasText = false;
-        boolean rearDelt = false;
-        String recognized = null;
         for (List<String> block : blocks) {
-            String[] lines = block.stream().map(compare).map(ExerciseNameMatcher::normalize).toArray(String[]::new);
-            for (int start = 0; start < lines.length; start++) {
-                if (!lines[start].isEmpty()) hasText = true;
+            String[] lines = block.stream().map(compare).map(ExerciseNameMatcher::normalize)
+                    .filter(line -> !line.isEmpty()).toArray(String[]::new);
+            if (lines.length > 0) hasText = true;
+            // Consume the entire plate. A known suffix alone (e.g. HACK / SQUAT) is unsafe.
+            for (int start = 0; start < lines.length;) {
+                if (BRAND.matcher(lines[start]).replaceFirst("").isEmpty()
+                        || lines[start].matches("serial[0-9]+")) {
+                    start++;
+                    continue;
+                }
                 StringBuilder label = new StringBuilder();
+                Result best = null;
+                int next = start;
                 for (int end = start; end < lines.length; end++) {
-                    if (lines[end].isEmpty()) break;
                     label.append(lines[end]);
                     int left = 0, right = label.length();
                     while (left < right && label.charAt(left) == '|') left++;
                     while (right > left && label.charAt(right - 1) == '|') right--;
                     if (left == right) break;
                     String text = BRAND.matcher(label.substring(left, right)).replaceFirst("");
-                    if (text.contains("reardelt") || text.contains("리어델트")) rearDelt = true;
-                    if (text.length() > longest) break;
-                    String alias = ALIASES.get(text);
-                    if (alias != null) {
-                        // A second exercise on a plate matters even when it is absent from the catalog.
-                        if (recognized != null && !recognized.equals(alias)) return Result.CONFLICT;
-                        recognized = alias;
-                    }
-                    Result hit = index.get(alias == null ? text : alias);
+                    if (text.length() > longest || text.contains("/")) break;
+                    Result hit = index.get(ALIASES.getOrDefault(text, text));
                     if (hit != null) {
-                        if (candidate != null && candidate != hit) return Result.CONFLICT;
-                        candidate = hit;
+                        best = hit;
+                        next = end + 1;
                     }
                     if (right < label.length()) break;
                 }
+                if (best == null) return Result.UNKNOWN_PLATE;
+                if (candidate != null && candidate != best) return Result.CONFLICT;
+                candidate = best;
+                start = next;
             }
         }
-        if (candidate != null && recognized != null && (candidate.exercise == null
-                || !recognized.equals(key(candidate.exercise, compare)))) return Result.CONFLICT;
-        if (rearDelt && "펙덱 플라이".equals(recognized)) return Result.CONFLICT;
         if (candidate != null) return candidate;
         return hasText ? Result.UNKNOWN_PLATE : Result.NO_NAME;
     }

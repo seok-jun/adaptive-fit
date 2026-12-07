@@ -278,16 +278,18 @@ public final class CameraSelectionActivity extends AppThemeActivity
                         screen.cancel(R.string.camera_unrecognized);
                         return;
                     }
-                    String[] catalog;
+                    List<ExerciseCatalog.Entry> entries;
                     try (WorkoutStore store = new WorkoutStore(screen)) {
-                        catalog = ExerciseCatalog.visibleNames(store.catalogForScreen());
+                        entries = store.catalogForScreen();
                     } catch (RuntimeException unavailable) {
                         screen.cancel(R.string.coaching_read_failed);
                         return;
                     }
-                    ExerciseNameMatcher.Result result = readName(task.getResult(), catalog);
+                    ExerciseNameMatcher.Result result = readCatalogName(task.getResult(), entries);
                     if (result.allowsShape()) {
-                        transferred = screen.startShape(owner, pixels, width, height, rotation, catalog);
+                        transferred = screen.startShape(owner, pixels, width, height, rotation, ExerciseCatalog.visibleNames(entries));
+                    } else if (result == ExerciseNameMatcher.Result.HIDDEN) {
+                        screen.cancel(R.string.camera_hidden_label);
                     } else if (result == ExerciseNameMatcher.Result.UNKNOWN_PLATE) {
                         screen.cancel(R.string.camera_unknown_label);
                     } else {
@@ -303,6 +305,18 @@ public final class CameraSelectionActivity extends AppThemeActivity
             CameraSelectionActivity screen = owner.get();
             if (screen != null) screen.cancel(R.string.camera_unrecognized);
         }
+    }
+
+    static ExerciseNameMatcher.Result readCatalogName(Text text, List<ExerciseCatalog.Entry> entries) {
+        String[] hidden = entries.stream().filter(ExerciseCatalog.Entry::hidden)
+                .map(ExerciseCatalog.Entry::name).toArray(String[]::new);
+        if (hidden.length != 0) {
+            ExerciseNameMatcher.Result hit = readName(text, hidden);
+            if (hit.exercise != null || hit == ExerciseNameMatcher.Result.CONFLICT) {
+                return ExerciseNameMatcher.Result.HIDDEN;
+            }
+        }
+        return readName(text, ExerciseCatalog.visibleNames(entries));
     }
 
     static ExerciseNameMatcher.Result readName(Text text, String[] catalog) {

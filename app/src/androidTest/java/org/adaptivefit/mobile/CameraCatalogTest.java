@@ -45,6 +45,7 @@ public final class CameraCatalogTest extends Instrumentation {
             check(defaults.length == 4, "default catalog");
             checkChestFly(defaults);
             deliver(Activity.RESULT_CANCELED, false);
+            checkPermissionDenied();
             check(!context.getDatabasePath("workouts.db").exists(), "cancel created a database");
             store.registerExercise(NAME, ExerciseBodyPart.BACK, BigDecimal.valueOf(23), 10);
             String[] names = ExerciseCatalog.visibleNames(store.catalogForScreen());
@@ -57,7 +58,7 @@ public final class CameraCatalogTest extends Instrumentation {
             try (android.database.Cursor history = store.history(NAME)) {
                 check(history.getCount() == 0, "unexpected set");
             }
-            report.putString("stream", "PASS synthetic ML Kit CHEST FLY, cancel, custom name, draft restored, stale hidden result, no sets");
+            report.putString("stream", "PASS denial/manual, hidden alias, synthetic ML Kit CHEST FLY, cancel, custom name, draft restored, stale hidden result, no sets");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
@@ -77,11 +78,42 @@ public final class CameraCatalogTest extends Instrumentation {
             Text text = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
             ExerciseNameMatcher.Result result = CameraSelectionActivity.readName(text, defaults);
             check(!result.allowsShape() && result.exercise == null, "unregistered chest fly must stop");
+            ExerciseNameMatcher.Result hidden = CameraSelectionActivity.readCatalogName(text, Arrays.asList(
+                    new ExerciseCatalog.Entry("Chest Fly", ExerciseBodyPart.CHEST, true),
+                    new ExerciseCatalog.Entry("펙덱 플라이", ExerciseBodyPart.CHEST, false)));
+            check(hidden == ExerciseNameMatcher.Result.HIDDEN && !hidden.allowsShape(), "hidden alias");
             String[] registered = {"레그 프레스", "체스트 플라이"};
             check("체스트 플라이".equals(CameraSelectionActivity.readName(text, registered).exercise),
                     "registered chest fly must use saved name");
         } finally {
             bitmap.recycle();
+        }
+    }
+
+    // The test device denies CAMERA with user-fixed before this runner starts.
+    private void checkPermissionDenied() {
+        Context context = getTargetContext();
+        check(context.checkSelfPermission(android.Manifest.permission.CAMERA)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED, "requires CAMERA denied, user-fixed");
+        Activity screen = startActivitySync(MainActivity.forRecording(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            View root = screen.getWindow().getDecorView();
+            runOnMainSync(() -> find(root, context.getString(R.string.camera_entry)).performClick());
+            long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
+            boolean[] ready = {false};
+            do {
+                android.os.SystemClock.sleep(150);
+                runOnMainSync(() -> ready[0] = screen.hasWindowFocus()
+                        && find(root, context.getString(R.string.camera_entry)) != null);
+            } while (!ready[0] && android.os.SystemClock.elapsedRealtime() < deadline);
+            check(ready[0], "permission denial did not return");
+            runOnMainSync(() -> find(root, context.getString(R.string.exercise_leg_press)).performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> ready[0] = visibleInput(root) != null);
+            check(ready[0], "manual entry after denial");
+        } finally {
+            runOnMainSync(screen::finish);
+            waitForIdleSync();
         }
     }
 
