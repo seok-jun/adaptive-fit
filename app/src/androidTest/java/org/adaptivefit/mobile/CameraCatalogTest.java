@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
@@ -56,7 +57,7 @@ public final class CameraCatalogTest extends Instrumentation {
             try (android.database.Cursor history = store.history(NAME)) {
                 check(history.getCount() == 0, "unexpected set");
             }
-            report.putString("stream", "PASS synthetic ML Kit CHEST FLY, cancel, custom name, actual activity return, stale hidden result, no sets");
+            report.putString("stream", "PASS synthetic ML Kit CHEST FLY, cancel, custom name, draft restored, stale hidden result, no sets");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
@@ -105,11 +106,37 @@ public final class CameraCatalogTest extends Instrumentation {
                 ui[1] = find(root, context.getString(R.string.edit_weight, "23")) != null;
             });
             check(ui[0] != opens && ui[1] == opens, "wrong return screen " + Arrays.toString(ui));
+            if (opens) {
+                runOnMainSync(() -> {
+                    find(root, context.getString(R.string.edit_weight, "23")).performClick();
+                    visibleInput(root).setText("24.25");
+                    screen.findViewById(R.id.tab_workout).performClick();
+                    find(root, context.getString(R.string.camera_entry)).performClick();
+                });
+                waitForIdleSync();
+                String[] restored = new String[1];
+                runOnMainSync(() -> {
+                    EditText input = visibleInput(root);
+                    if (input != null) restored[0] = input.getText().toString();
+                });
+                check(monitor.getHits() == 2 && "24.25".equals(restored[0]), "camera lost edited weight");
+            }
         } finally {
             removeMonitor(monitor);
             runOnMainSync(screen::finish);
             waitForIdleSync();
         }
+    }
+
+    private static EditText visibleInput(View view) {
+        if (view instanceof EditText input && input.isShown()) return input;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                EditText found = visibleInput(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static Button find(View view, String text) {
