@@ -80,6 +80,8 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         label(getString(R.string.catalog_weight_section), true);
 
         if (!camera) {
+            button(getString(R.string.alias_manage), () -> new ExerciseAliasDialogs(this).manage())
+                    .setTag("alias_manage");
             try {
                 for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
                     Button item = button("", null);
