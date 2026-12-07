@@ -23,7 +23,8 @@ public class ExerciseAliasRulesTest {
             assertTrue(label, ExerciseAliasRules.valid(label, NORMAL));
         }
         for (String label : new String[]{"", "  ", "Life Fitness", "라이프 피트니스", "Technogym", "Matrix",
-                "Hammer Strength", "123", "Serial 123", "Life Fitness Chest Fly", "LEG PRESS + SQUAT",
+                "Hammer Strength", "123", "Serial 123", "Moon Arc SERIAL 87362941", "Moon Serial-42 Arc",
+                "Moon Arc 일련번호 123", "Life Fitness Chest Fly", "LEG PRESS + SQUAT",
                 "Chest Fly / Rear Delt", "Fly AND Row", "Fly & Row", "Dual Fly", "Pectoral Fly Rear Deltoid",
                 "Leg Press Squat", "Fly\nRow", "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw"}) {
             assertFalse(label, ExerciseAliasRules.valid(label, NORMAL));
@@ -44,6 +45,17 @@ public class ExerciseAliasRulesTest {
         assertSame(ExerciseNameMatcher.Result.HIDDEN, resolve(lines, Collections.emptyList(), other));
         assertSame(ExerciseNameMatcher.Result.HIDDEN, resolve(lines, Collections.singletonList(
                 new ExerciseCatalog.Entry(NAME, null, true)), other));
+    }
+
+    @Test public void separateLineAliasesCannotBeSilentlyCombined() {
+        Map<String, ExerciseAliasRules.Link> links = new java.util.HashMap<>(LINKS);
+        links.put("moon", new ExerciseAliasRules.Link("Moon", "A"));
+        links.put("arc", new ExerciseAliasRules.Link("Arc", "B"));
+        assertSame(ExerciseNameMatcher.Result.CONFLICT, ExerciseAliasRules.resolve(
+                Collections.singletonList(Arrays.asList("Moon", "Arc")), links, VISIBLE,
+                ExerciseNameMatcher.Result.UNKNOWN_PLATE, NORMAL));
+        assertEquals(NAME, ExerciseAliasRules.resolve(Collections.singletonList(Collections.singletonList("Moon Arc")),
+                links, VISIBLE, ExerciseNameMatcher.Result.UNKNOWN_PLATE, NORMAL).exercise);
     }
 
     @Test public void shortAliasDoesNotSuppressUnrelatedCatalogName() {

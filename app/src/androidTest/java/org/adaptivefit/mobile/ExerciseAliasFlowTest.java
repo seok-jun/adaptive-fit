@@ -126,6 +126,12 @@ public final class ExerciseAliasFlowTest extends Instrumentation {
         check(ui.ui(() -> root().findViewWithTag(10) != null && root().findViewWithTag("alias_remember") != null),
                 "remember after setup");
         editLabel();
+        typeLabel("Moon Arc SERIAL 87362941");
+        tap(R.string.alias_save);
+        ui.window(nodes -> CatalogScreenEvidence.find(nodes, n -> n.isEditable() && n.getError() != null) != null,
+                "reject serial before opening storage");
+        check(!aliasFile().exists(), "invalid input created storage");
+        typeLabel(LABEL);
         // Fail the first open without touching workouts.db, then simulate an interrupted v0 creation.
         File file = aliasFile();
         check(file.mkdir(), "block first create");
@@ -143,11 +149,15 @@ public final class ExerciseAliasFlowTest extends Instrumentation {
 
     private void editLabel() throws Exception {
         ui.ui(() -> root().findViewWithTag("alias_remember").performClick());
+        typeLabel(LABEL);
+    }
+
+    private void typeLabel(String value) throws Exception {
         List<AccessibilityNodeInfo> nodes = ui.window(list ->
                 CatalogScreenEvidence.find(list, AccessibilityNodeInfo::isEditable) != null
                         && CatalogScreenEvidence.named(list, context.getString(R.string.alias_save)) != null, "editor");
         Bundle args = new Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, LABEL);
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
         check(CatalogScreenEvidence.find(nodes, AccessibilityNodeInfo::isEditable)
                 .performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args), "enter label");
         waitForIdleSync();

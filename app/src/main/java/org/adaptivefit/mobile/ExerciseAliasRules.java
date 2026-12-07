@@ -25,7 +25,7 @@ final class ExerciseAliasRules {
         if (label.codePointCount(0, label.length()) > 48 || !NAME.matcher(label).matches()
                 || label.codePoints().noneMatch(Character::isLetter) || MULTIPLE.matcher(label).find()) return false;
         String key = key(label, compare);
-        return !key.isEmpty() && !BRAND.matcher(key).find() && !key.startsWith("serial")
+        return !key.isEmpty() && !BRAND.matcher(key).find() && !key.contains("serial") && !key.contains("일련번호")
                 && !key.startsWith("dual") && !key.matches(".+reardelt.*|reardelt(?:oid)?.*(?:fly|deck).*")
                 && !ExerciseNameMatcher.combined(key);
     }
@@ -39,11 +39,16 @@ final class ExerciseAliasRules {
         boolean partial = false;
         for (List<String> block : blocks) {
             StringBuilder group = new StringBuilder();
+            boolean prefixMatch = false;
             for (String line : block) {
                 String part = key(line, compare);
                 if (part.isEmpty() || part.matches("serial[0-9]+") || PREFIX.matcher(part).matches()) continue;
+                // A remembered line or prefix followed by another name is not a unique plate.
+                if (prefixMatch || (group.length() > 0 && links.containsKey(PREFIX.matcher(part).replaceFirst("")))) {
+                    return ExerciseNameMatcher.Result.CONFLICT;
+                }
                 group.append(part);
-                partial |= links.containsKey(PREFIX.matcher(part).replaceFirst(""));
+                prefixMatch = links.containsKey(PREFIX.matcher(group).replaceFirst(""));
             }
             String text = PREFIX.matcher(group).replaceFirst("");
             if (!text.isEmpty()) {
