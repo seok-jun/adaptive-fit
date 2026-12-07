@@ -36,7 +36,7 @@ final class ExerciseNameMatcher {
             return this == NO_NAME;
         }
 
-        private Result(String exercise) {
+        Result(String exercise) {
             this.exercise = exercise;
         }
     }
@@ -46,9 +46,16 @@ final class ExerciseNameMatcher {
         for (String name : names) ALIASES.put(normalize(name), key);
     }
 
-    private static String normalize(String line) {
+    static String normalize(String line) {
         String normalized = Normalizer.normalize(line, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         return SEPARATORS.matcher(normalized).replaceAll("");
+    }
+
+    static boolean combined(String label) {
+        for (String first : ALIASES.keySet()) {
+            if (label.startsWith(first) && ALIASES.containsKey(label.substring(first.length()))) return true;
+        }
+        return false;
     }
 
     static Result match(List<List<String>> blocks, String[] catalog) {

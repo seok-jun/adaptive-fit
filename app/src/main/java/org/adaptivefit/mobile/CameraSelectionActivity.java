@@ -287,7 +287,14 @@ public final class CameraSelectionActivity extends AppThemeActivity
                         screen.cancel(R.string.coaching_read_failed);
                         return;
                     }
-                    ExerciseNameMatcher.Result result = readCatalogName(task.getResult(), entries);
+                    ExerciseNameMatcher.Result result;
+                    try {
+                        result = readCatalogName(screen, task.getResult(), entries);
+                    } catch (RuntimeException unavailable) {
+                        Toast.makeText(screen, R.string.alias_read_error, Toast.LENGTH_LONG).show();
+                        screen.pick(null);
+                        return;
+                    }
                     if (result.allowsShape()) {
                         transferred = screen.startShape(owner, pixels, width, height, rotation, ExerciseCatalog.visibleNames(entries));
                     } else if (result.exercise == null) {
@@ -314,6 +321,16 @@ public final class CameraSelectionActivity extends AppThemeActivity
         }
     }
 
+    static ExerciseNameMatcher.Result readCatalogName(android.content.Context context, Text text,
+            List<ExerciseCatalog.Entry> entries) {
+        ExerciseNameMatcher.Result ordinary = readCatalogName(text, entries);
+        if (ordinary.allowsShape()) return ordinary;
+        try (ExerciseAliasStore aliases = new ExerciseAliasStore(context)) {
+            return ExerciseAliasRules.resolve(lines(text), aliases.read(), entries, ordinary,
+                    ExerciseCatalog::comparisonName);
+        }
+    }
+
     static ExerciseNameMatcher.Result readCatalogName(Text text, List<ExerciseCatalog.Entry> entries) {
         String[] hidden = entries.stream().filter(ExerciseCatalog.Entry::hidden)
                 .map(ExerciseCatalog.Entry::name).toArray(String[]::new);
@@ -327,13 +344,17 @@ public final class CameraSelectionActivity extends AppThemeActivity
     }
 
     static ExerciseNameMatcher.Result readName(Text text, String[] catalog) {
+        return ExerciseNameMatcher.match(lines(text), catalog, ExerciseCatalog::comparisonName);
+    }
+
+    private static List<List<String>> lines(Text text) {
         List<List<String>> blocks = new ArrayList<>();
         for (Text.TextBlock block : text.getTextBlocks()) {
             List<String> lines = new ArrayList<>();
             for (Text.Line line : block.getLines()) lines.add(line.getText());
             blocks.add(lines);
         }
-        return ExerciseNameMatcher.match(blocks, catalog, ExerciseCatalog::comparisonName);
+        return blocks;
     }
 
     private boolean startShape(WeakReference<CameraSelectionActivity> owner, byte[] pixels,

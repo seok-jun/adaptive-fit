@@ -29,4 +29,21 @@
     <string name="catalog_reserved_cardio">운동별 기록에 사용하는 이름입니다. 다른 이름을 입력해 주세요.</string>
     <string name="catalog_unspecified_cardio">종류 없음</string>
     <string name="catalog_cardio_changed">선택한 종류가 바뀌었습니다. 종류를 확인하고 다시 마치세요.</string>
+    <string name="alias_remember">이름표 기억</string>
+    <string name="alias_manage">이름표 연결 관리</string>
+    <string name="alias_prompt">%1$s에 연결할 이름표의 운동명만 입력하세요. 제조사와 일련번호는 빼 주세요.</string>
+    <string name="alias_hint">예시 · Chest Fly</string>
+    <string name="alias_invalid">한글이나 영문이 포함된 운동명 하나만 48자 이내로 입력하세요.</string>
+    <string name="alias_save">연결 저장</string>
+    <string name="alias_change">운동 변경</string>
+    <string name="alias_remove">연결 해제</string>
+    <string name="alias_empty">기억한 이름표가 없습니다. 기구를 촬영하고 운동을 고른 뒤 이름표를 기억할 수 있어요.</string>
+    <string name="alias_pair">%1$s → %2$s</string>
+    <string name="alias_replace">%1$s의 연결을 %2$s에서 %3$s로 바꿀까요?</string>
+    <string name="alias_forget">%1$s 연결을 해제할까요? 운동 기록은 그대로 남습니다.</string>
+    <string name="alias_done">이름표 연결을 저장했습니다.</string>
+    <string name="alias_removed">이름표 연결을 해제했습니다.</string>
+    <string name="alias_existing">이미 %1$s에 연결되어 있습니다. 마이의 이름표 연결 관리에서 변경하세요.</string>
+    <string name="alias_stale">연결이나 운동 목록이 바뀌었습니다. 다시 확인해 주세요.</string>
+    <string name="alias_read_error">이름표 연결을 읽지 못했습니다. 다시 시도하거나 운동을 직접 고르세요.</string>
 </resources>

@@ -29,6 +29,7 @@ public final class MainActivity extends AppThemeActivity {
     private String exercise;
     private LinearLayout feedbackActions;
     private boolean awaitingCameraSelection;
+    private boolean cameraExercise;
     private String draftExercise;
     private Bundle tabDraft;
 
@@ -54,6 +55,7 @@ public final class MainActivity extends AppThemeActivity {
         defaultCoach = new DefaultCoach(this, store);
         if (state != null) {
             exercise = state.getString(ACTIVE_EXERCISE);
+            cameraExercise = state.getBoolean("cameraExercise");
             awaitingCameraSelection = state.getBoolean(CAMERA_PENDING);
             draftExercise = state.getString(DRAFT_EXERCISE);
             tabDraft = state.getBundle(SET_DRAFT);
@@ -98,6 +100,7 @@ public final class MainActivity extends AppThemeActivity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString(ACTIVE_EXERCISE, exercise);
+        state.putBoolean("cameraExercise", cameraExercise);
         state.putBoolean(CAMERA_PENDING, awaitingCameraSelection);
         Bundle activeDraft = setInput == null ? null : setInput.saveDraft();
         if (activeDraft != null) {
@@ -171,6 +174,7 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void choose() {
+        cameraExercise = false;
         exercise = null;
         if (!inWorkoutTab()) getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
         page(R.string.choose_exercise);
@@ -233,6 +237,7 @@ public final class MainActivity extends AppThemeActivity {
             choose();
             return;
         }
+        cameraExercise = true;
         selectExercise(name);
         if (request == REQUEST_CATALOG) {
             int outcome = data.getIntExtra(ExerciseCatalogActivity.OUTCOME, R.string.camera_selected);
@@ -297,6 +302,10 @@ public final class MainActivity extends AppThemeActivity {
     private void openExercise(Bundle draft) {
         page(R.string.choose_exercise);
         button(getString(R.string.choose_exercise), this::choose);
+        if (cameraExercise) {
+            button(getString(R.string.alias_remember), () -> new ExerciseAliasDialogs(this).remember(exercise))
+                    .setTag("alias_remember");
+        }
         coachingButton();
         coachView = new DefaultCoachView(this, false);
         page.addView(coachView);
