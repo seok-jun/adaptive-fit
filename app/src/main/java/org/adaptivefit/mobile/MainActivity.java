@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 
 public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
+    private static final int REQUEST_CATALOG = 72;
     private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
     private static final String RECORDING_ENTRY = "recordingEntry";
     private static final String ACTIVE_EXERCISE = "activeExercise";
@@ -206,9 +207,22 @@ public final class MainActivity extends AppThemeActivity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != REQUEST_CAMERA_SELECTION || !awaitingCameraSelection) return;
+        if ((request != REQUEST_CAMERA_SELECTION && request != REQUEST_CATALOG)
+                || !awaitingCameraSelection) return;
         awaitingCameraSelection = false;
-        if (result != RESULT_OK || data == null || exercise != null) return;
+        if (exercise != null) return;
+        if (request == REQUEST_CAMERA_SELECTION && result == CameraSelectionActivity.PICK && data != null) {
+            awaitingCameraSelection = true;
+            startActivityForResult(ExerciseCatalogActivity.forCamera(this,
+                    data.getStringExtra(CameraSelectionActivity.SUGGESTION)), REQUEST_CATALOG);
+            return;
+        }
+        if (request == REQUEST_CATALOG && result == ExerciseCatalogActivity.RETAKE) {
+            awaitingCameraSelection = true;
+            startActivityForResult(new Intent(this, CameraSelectionActivity.class), REQUEST_CAMERA_SELECTION);
+            return;
+        }
+        if (result != RESULT_OK || data == null) return;
         String name = data.getStringExtra(CameraSelectionActivity.EXTRA_EXERCISE);
         try {
             if (!ExerciseCatalog.isVisible(store.catalogForScreen(), name)) {
@@ -220,6 +234,17 @@ public final class MainActivity extends AppThemeActivity {
             return;
         }
         selectExercise(name);
+        if (request == REQUEST_CATALOG) {
+            int outcome = data.getIntExtra(ExerciseCatalogActivity.OUTCOME, R.string.camera_selected);
+            if (outcome != R.string.camera_created && outcome != R.string.camera_restored) {
+                outcome = R.string.camera_selected;
+            }
+            TextView status = Foundation.text(this, R.style.FitBody, false);
+            status.setTag("camera_outcome");
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            page.addView(status, 1);
+            status.setText(getString(outcome, name));
+        }
     }
 
     private EditText field(int resource, int flags) {

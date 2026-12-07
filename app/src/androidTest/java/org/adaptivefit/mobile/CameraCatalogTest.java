@@ -43,8 +43,9 @@ public final class CameraCatalogTest extends Instrumentation {
             check(!context.getDatabasePath("workouts.db").exists(), "requires a fresh fixture");
             String[] defaults = ExerciseCatalog.visibleNames(store.catalogForScreen());
             check(defaults.length == 4, "default catalog");
-            checkChestFly(defaults);
+            // Launch the app before asking its startup provider for the ML Kit context.
             deliver(Activity.RESULT_CANCELED, false);
+            checkChestFly(defaults);
             checkPermissionDenied();
             check(!context.getDatabasePath("workouts.db").exists(), "cancel created a database");
             store.registerExercise(NAME, ExerciseBodyPart.BACK, BigDecimal.valueOf(23), 10);
@@ -78,6 +79,11 @@ public final class CameraCatalogTest extends Instrumentation {
             Text text = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
             ExerciseNameMatcher.Result result = CameraSelectionActivity.readName(text, defaults);
             check(!result.allowsShape() && result.exercise == null, "unregistered chest fly must stop");
+            check("펙덱 플라이".equals(CameraSelectionActivity.suggestion(text)), "fly suggestion");
+            canvas.drawColor(Color.WHITE);
+            canvas.drawText("LEG EXTENSION", 30, 210, paint);
+            Text leg = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
+            check("레그 익스텐션".equals(CameraSelectionActivity.suggestion(leg)), "leg suggestion");
             ExerciseNameMatcher.Result hidden = CameraSelectionActivity.readCatalogName(text, Arrays.asList(
                     new ExerciseCatalog.Entry("Chest Fly", ExerciseBodyPart.CHEST, true),
                     new ExerciseCatalog.Entry("펙덱 플라이", ExerciseBodyPart.CHEST, false)));
