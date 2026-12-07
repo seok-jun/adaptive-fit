@@ -36,6 +36,14 @@ final class ExerciseCatalog {
         return UCharacter.foldCase(compact.toString(), true);
     }
 
+    static String[] visibleNames(List<Entry> entries) {
+        return entries.stream().filter(entry -> !entry.hidden()).map(Entry::name).toArray(String[]::new);
+    }
+
+    static boolean isVisible(List<Entry> entries, String name) {
+        return entries.stream().anyMatch(entry -> !entry.hidden() && entry.name().equals(name));
+    }
+
     static boolean hasDatabaseDirectory(Context context) {
         return new File(context.getDataDir(), "databases").isDirectory();
     }
