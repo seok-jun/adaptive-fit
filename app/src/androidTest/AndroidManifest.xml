@@ -38,4 +38,5 @@
     <instrumentation android:name="org.adaptivefit.mobile.CardioTypesFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CatalogRecordsFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.CameraCatalogTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.CameraRegistrationTest" android:targetPackage="org.adaptivefit.mobile" />
 </manifest>

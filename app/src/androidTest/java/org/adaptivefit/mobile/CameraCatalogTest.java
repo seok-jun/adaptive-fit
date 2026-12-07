@@ -78,6 +78,11 @@ public final class CameraCatalogTest extends Instrumentation {
             Text text = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
             ExerciseNameMatcher.Result result = CameraSelectionActivity.readName(text, defaults);
             check(!result.allowsShape() && result.exercise == null, "unregistered chest fly must stop");
+            check("펙덱 플라이".equals(CameraSelectionActivity.suggestion(text)), "fly suggestion");
+            canvas.drawColor(Color.WHITE);
+            canvas.drawText("LEG EXTENSION", 30, 210, paint);
+            Text leg = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
+            check("레그 익스텐션".equals(CameraSelectionActivity.suggestion(leg)), "leg suggestion");
             ExerciseNameMatcher.Result hidden = CameraSelectionActivity.readCatalogName(text, Arrays.asList(
                     new ExerciseCatalog.Entry("Chest Fly", ExerciseBodyPart.CHEST, true),
                     new ExerciseCatalog.Entry("펙덱 플라이", ExerciseBodyPart.CHEST, false)));

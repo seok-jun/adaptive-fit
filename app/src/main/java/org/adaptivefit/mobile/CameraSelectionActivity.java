@@ -44,6 +44,8 @@ import org.json.JSONException;
 @SuppressWarnings("deprecation")
 public final class CameraSelectionActivity extends AppThemeActivity
         implements SurfaceHolder.Callback, DisplayManager.DisplayListener {
+    static final int PICK = RESULT_FIRST_USER;
+    static final String SUGGESTION = "cameraSuggestion";
     static final String EXTRA_EXERCISE = "org.adaptivefit.mobile.CONFIRMED_EXERCISE";
     private static final int REQUEST_PERMISSION = 1;
     private enum Stage { PERMISSION, PREVIEW, FRAME, READING, SHAPE, CANDIDATE, FINISHED }
@@ -288,10 +290,15 @@ public final class CameraSelectionActivity extends AppThemeActivity
                     ExerciseNameMatcher.Result result = readCatalogName(task.getResult(), entries);
                     if (result.allowsShape()) {
                         transferred = screen.startShape(owner, pixels, width, height, rotation, ExerciseCatalog.visibleNames(entries));
-                    } else if (result == ExerciseNameMatcher.Result.HIDDEN) {
-                        screen.cancel(R.string.camera_hidden_label);
-                    } else if (result == ExerciseNameMatcher.Result.UNKNOWN_PLATE) {
-                        screen.cancel(R.string.camera_unknown_label);
+                    } else if (result.exercise == null) {
+                        String suggestion = result == ExerciseNameMatcher.Result.UNKNOWN_PLATE
+                                ? suggestion(task.getResult()) : null;
+                        if (result == ExerciseNameMatcher.Result.HIDDEN) {
+                            Toast.makeText(screen, R.string.camera_hidden_label, Toast.LENGTH_LONG).show();
+                        } else if (result == ExerciseNameMatcher.Result.UNKNOWN_PLATE && suggestion == null) {
+                            Toast.makeText(screen, R.string.camera_unknown_label, Toast.LENGTH_LONG).show();
+                        }
+                        screen.pick(suggestion);
                     } else {
                         screen.showCandidate(result.exercise);
                     }
@@ -361,15 +368,38 @@ public final class CameraSelectionActivity extends AppThemeActivity
         }
     }
 
+    static String suggestion(Text text) {
+        return readName(text, new String[]{"펙덱 플라이", "레그 익스텐션"}).exercise;
+    }
+
+    private void pick(String suggestion) {
+        if (stage == Stage.FINISHED) return;
+        if (attempt != null) attempt.ended = true;
+        handler.removeCallbacks(timeout);
+        stage = Stage.FINISHED;
+        setResult(PICK, new Intent().putExtra(SUGGESTION, suggestion));
+        finish();
+    }
+
     private void showCandidate(String candidate) {
-        if (candidate == null || !attempt.isCurrent()) {
+        if (!attempt.isCurrent()) {
             cancel(R.string.camera_unrecognized);
+            return;
+        }
+        if (candidate == null) {
+            pick(null);
             return;
         }
         handler.removeCallbacks(timeout);
         attempt.ended = true;
         stage = Stage.CANDIDATE;
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         page.removeAllViews();
+        LinearLayout container = page;
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(page);
+        container.addView(scroll);
         TextView heading = Foundation.text(this, R.style.FitTitle, true);
         heading.setText(candidate);
         page.addView(heading);
@@ -379,6 +409,7 @@ public final class CameraSelectionActivity extends AppThemeActivity
             setResult(RESULT_OK, new Intent().putExtra(EXTRA_EXERCISE, candidate));
             finish();
         });
+        button(R.string.camera_other, () -> pick(null));
         button(R.string.camera_select_manually, () -> cancel(0));
     }
 

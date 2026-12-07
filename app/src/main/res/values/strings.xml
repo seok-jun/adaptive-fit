@@ -9,7 +9,7 @@
     <string name="camera_confirm">이 운동 선택</string>
     <string name="camera_permission_denied">카메라 권한이 없어 운동 목록으로 돌아갑니다.</string>
     <string name="camera_unavailable">카메라를 사용할 수 없습니다. 운동을 직접 선택하세요.</string>
-    <string name="camera_hidden_label">숨긴 종목과 일치해요. 종목 관리에서 다시 표시할 수 있어요.</string>
+    <string name="camera_hidden_label">숨긴 종목과 일치해요. 아래 목록에서 다시 표시할 수 있어요.</string>
     <string name="camera_unknown_label">이름표와 일치하는 종목이 없어요. 직접 선택하거나 다시 촬영하세요.</string>
     <string name="camera_unrecognized">운동 하나를 확인할 수 없습니다. 직접 선택하세요.</string>
     <string name="exercise_leg_press">레그 프레스</string>
@@ -88,4 +88,12 @@
     <string name="feedback_actuals">실제 기록</string>
     <string name="daily_lift_target">오늘 목표 · %1$d세트 × %2$s kg × %3$d회</string>
     <string name="daily_minutes_target">오늘 유산소 목표 · 총 %1$d분</string>
+    <string name="camera_other">다른 종목 찾기 또는 추가</string>
+    <string name="camera_choose">촬영한 기구의 운동 선택</string>
+    <string name="camera_retake">다시 촬영</string>
+    <string name="camera_pick_hint">새 종목의 정보를 확인하거나 아래 목록에서 기존 종목을 선택하세요.</string>
+    <string name="camera_register">종목 추가하고 운동 시작</string>
+    <string name="camera_existing">내 종목에서 선택</string>
+    <string name="camera_restore">%1$s · 다시 표시하고 선택</string>
+    <string name="camera_selected">%1$s 운동을 선택했어요.</string>
 </resources>
