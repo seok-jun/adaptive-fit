@@ -282,6 +282,9 @@ public final class CatalogRecordsFlowTest extends Instrumentation {
                 SystemClock.sleep(25);
                 pointer(down, MotionEvent.ACTION_MOVE, start - distance * step / 12, viewport.centerY());
             }
+            // Finish the drag at rest so a fling cannot consume the next tap.
+            SystemClock.sleep(150);
+            pointer(down, MotionEvent.ACTION_MOVE, start - distance, viewport.centerY());
             pointer(down, MotionEvent.ACTION_UP, start - distance, viewport.centerY());
             SystemClock.sleep(350);
         }
