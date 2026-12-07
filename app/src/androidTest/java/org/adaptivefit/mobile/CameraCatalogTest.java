@@ -1,0 +1,129 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
+
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.concurrent.TimeUnit;
+
+/** On a fresh emulator only. Substitute the camera result, keeping Android's actual return path. */
+public final class CameraCatalogTest extends Instrumentation {
+    private static final String NAME = "My Row";
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle report = new Bundle();
+        Context context = getTargetContext();
+        int code = Activity.RESULT_CANCELED;
+        try (WorkoutStore store = new WorkoutStore(context)) {
+            check(!context.getDatabasePath("workouts.db").exists(), "requires a fresh fixture");
+            String[] defaults = ExerciseCatalog.visibleNames(store.catalogForScreen());
+            check(defaults.length == 4, "default catalog");
+            checkChestFly(defaults);
+            deliver(Activity.RESULT_CANCELED, false);
+            check(!context.getDatabasePath("workouts.db").exists(), "cancel created a database");
+            store.registerExercise(NAME, ExerciseBodyPart.BACK, BigDecimal.valueOf(23), 10);
+            String[] names = ExerciseCatalog.visibleNames(store.catalogForScreen());
+            check(NAME.equals(ExerciseNameMatcher.match(Collections.singletonList(
+                    Arrays.asList("MY", "row")), names, ExerciseCatalog::comparisonName).exercise), "saved key");
+            deliver(Activity.RESULT_OK, true);
+            store.setExerciseHidden(NAME, true);
+            check(!Arrays.asList(ExerciseCatalog.visibleNames(store.catalogForScreen())).contains(NAME), "hidden");
+            deliver(Activity.RESULT_OK, false);
+            try (android.database.Cursor history = store.history(NAME)) {
+                check(history.getCount() == 0, "unexpected set");
+            }
+            report.putString("stream", "PASS synthetic ML Kit CHEST FLY, cancel, custom name, actual activity return, stale hidden result, no sets");
+            code = Activity.RESULT_OK;
+        } catch (Throwable failure) {
+            report.putString("stream", "FAIL " + android.util.Log.getStackTraceString(failure));
+        }
+        finish(code, report);
+    }
+
+    private void checkChestFly(String[] defaults) throws Exception {
+        Bitmap bitmap = Bitmap.createBitmap(1100, 340, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(Color.WHITE);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setTextSize(120);
+        canvas.drawText("CHEST FLY", 90, 210, paint);
+        try (TextRecognizer reader = TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build())) {
+            Text text = Tasks.await(reader.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS);
+            ExerciseNameMatcher.Result result = CameraSelectionActivity.readName(text, defaults);
+            check(!result.allowsShape() && result.exercise == null, "unregistered chest fly must stop");
+            String[] registered = {"레그 프레스", "체스트 플라이"};
+            check("체스트 플라이".equals(CameraSelectionActivity.readName(text, registered).exercise),
+                    "registered chest fly must use saved name");
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private void deliver(int result, boolean opens) {
+        Context context = getTargetContext();
+        Activity screen = startActivitySync(MainActivity.forRecording(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Intent data = new Intent().putExtra(CameraSelectionActivity.EXTRA_EXERCISE, NAME);
+        ActivityMonitor monitor = addMonitor(CameraSelectionActivity.class.getName(),
+                new ActivityResult(result, data), true);
+        try {
+            waitForIdleSync();
+            View root = screen.getWindow().getDecorView();
+            runOnMainSync(() -> {
+                Button camera = find(root, context.getString(R.string.camera_entry));
+                if (camera != null) camera.performClick();
+            });
+            waitForIdleSync();
+            check(monitor.getHits() == 1, "camera not launched");
+            boolean[] ui = new boolean[2];
+            runOnMainSync(() -> {
+                ui[0] = find(root, context.getString(R.string.camera_entry)) != null;
+                ui[1] = find(root, context.getString(R.string.edit_weight, "23")) != null;
+            });
+            check(ui[0] != opens && ui[1] == opens, "wrong return screen " + Arrays.toString(ui));
+        } finally {
+            removeMonitor(monitor);
+            runOnMainSync(screen::finish);
+            waitForIdleSync();
+        }
+    }
+
+    private static Button find(View view, String text) {
+        if (view instanceof Button button && text.contentEquals(button.getText())) return button;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button found = find(group.getChildAt(i), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

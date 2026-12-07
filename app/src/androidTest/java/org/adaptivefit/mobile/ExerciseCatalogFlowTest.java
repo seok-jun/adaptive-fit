@@ -319,11 +319,11 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             visual.await(() -> visual.ui(() -> workout.hasWindowFocus() && camera.isFinishing() ? workout : null),
                     "camera result returns to workout");
             View workoutRoot = screen.getWindow().getDecorView();
-            String expected = context.getString(confirm ? R.string.edit_weight : R.string.camera_entry,
-                    confirm ? new Object[]{"28"} : new Object[0]);
+            String expected = context.getString(R.string.camera_entry);
             TextView outcome = visual.ui(() -> exactView(workoutRoot, expected));
-            check(outcome != null && visual.ui(() -> named(workoutRoot, builtIn) == null),
-                    confirm ? "confirmed camera result opens the saved set inputs" : "canceled result keeps the selection screen");
+            check(outcome != null && visual.ui(() -> named(workoutRoot, builtIn) == null
+                    && exactView(workoutRoot, context.getString(R.string.edit_weight, "28")) == null),
+                    "a hidden result must stay on the chooser even after confirmation");
             visual.reveal(outcome);
             visual.capture(screen, confirm ? "hidden-basic-camera-confirm" : "hidden-basic-camera-cancel", outcome);
             try (Cursor history = store.history(builtIn)) {
@@ -333,7 +333,7 @@ public final class ExerciseCatalogFlowTest extends Instrumentation {
             }
         }
         visual.record("Camera: cancel stayed on the chooser; confirm of " + builtIn
-                + " opened its 28 kg input. Visibility and actuals preserved.");
+                + " was rejected because it was hidden. Visibility and actuals preserved.");
     }
 
     @Override public void callActivityOnResume(Activity activity) {

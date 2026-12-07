@@ -278,9 +278,18 @@ public final class CameraSelectionActivity extends AppThemeActivity
                         screen.cancel(R.string.camera_unrecognized);
                         return;
                     }
-                    ExerciseNameMatcher.Result result = screen.readName(task.getResult());
-                    if (result == ExerciseNameMatcher.Result.NO_NAME) {
-                        transferred = screen.startShape(owner, pixels, width, height, rotation);
+                    String[] catalog;
+                    try (WorkoutStore store = new WorkoutStore(screen)) {
+                        catalog = ExerciseCatalog.visibleNames(store.catalogForScreen());
+                    } catch (RuntimeException unavailable) {
+                        screen.cancel(R.string.coaching_read_failed);
+                        return;
+                    }
+                    ExerciseNameMatcher.Result result = readName(task.getResult(), catalog);
+                    if (result.allowsShape()) {
+                        transferred = screen.startShape(owner, pixels, width, height, rotation, catalog);
+                    } else if (result == ExerciseNameMatcher.Result.UNKNOWN_PLATE) {
+                        screen.cancel(R.string.camera_unknown_label);
                     } else {
                         screen.showCandidate(result.exercise);
                     }
@@ -296,21 +305,20 @@ public final class CameraSelectionActivity extends AppThemeActivity
         }
     }
 
-    private ExerciseNameMatcher.Result readName(Text text) {
+    static ExerciseNameMatcher.Result readName(Text text, String[] catalog) {
         List<List<String>> blocks = new ArrayList<>();
         for (Text.TextBlock block : text.getTextBlocks()) {
             List<String> lines = new ArrayList<>();
             for (Text.Line line : block.getLines()) lines.add(line.getText());
             blocks.add(lines);
         }
-        return ExerciseNameMatcher.match(blocks, getResources().getStringArray(R.array.exercises));
+        return ExerciseNameMatcher.match(blocks, catalog, ExerciseCatalog::comparisonName);
     }
 
     private boolean startShape(WeakReference<CameraSelectionActivity> owner, byte[] pixels,
-            int width, int height, int rotation) {
+            int width, int height, int rotation, String[] catalog) {
         stage = Stage.SHAPE;
         AssetManager assets = getApplicationContext().getAssets();
-        String[] catalog = getResources().getStringArray(R.array.exercises);
         Attempt request = attempt;
         Handler ui = handler;
         try {

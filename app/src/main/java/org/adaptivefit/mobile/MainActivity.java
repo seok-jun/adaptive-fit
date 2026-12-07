@@ -15,7 +15,6 @@ import android.text.InputType;
 import android.view.View;
 import android.widget.*;
 import java.math.BigDecimal;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 
 public final class MainActivity extends AppThemeActivity {
@@ -211,9 +210,16 @@ public final class MainActivity extends AppThemeActivity {
         awaitingCameraSelection = false;
         if (result != RESULT_OK || data == null || exercise != null) return;
         String name = data.getStringExtra(CameraSelectionActivity.EXTRA_EXERCISE);
-        if (Arrays.asList(getResources().getStringArray(R.array.exercises)).contains(name)) {
-            selectExercise(name);
+        try {
+            if (!ExerciseCatalog.isVisible(store.catalogForScreen(), name)) {
+                choose();
+                return;
+            }
+        } catch (RuntimeException unavailable) {
+            choose();
+            return;
         }
+        selectExercise(name);
     }
 
     private EditText field(int resource, int flags) {
