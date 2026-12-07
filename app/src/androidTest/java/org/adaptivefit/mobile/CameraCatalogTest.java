@@ -43,8 +43,9 @@ public final class CameraCatalogTest extends Instrumentation {
             check(!context.getDatabasePath("workouts.db").exists(), "requires a fresh fixture");
             String[] defaults = ExerciseCatalog.visibleNames(store.catalogForScreen());
             check(defaults.length == 4, "default catalog");
-            checkChestFly(defaults);
+            // Launch the app before asking its startup provider for the ML Kit context.
             deliver(Activity.RESULT_CANCELED, false);
+            checkChestFly(defaults);
             checkPermissionDenied();
             check(!context.getDatabasePath("workouts.db").exists(), "cancel created a database");
             store.registerExercise(NAME, ExerciseBodyPart.BACK, BigDecimal.valueOf(23), 10);
