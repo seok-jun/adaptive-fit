@@ -14,6 +14,7 @@ final class EnergyComparisonView extends LinearLayout {
     private final LinearLayout values;
     private final boolean home;
     private Button meal;
+    private Button trends;
 
     EnergyComparisonView(Context context, boolean home) {
         super(context);
@@ -32,11 +33,19 @@ final class EnergyComparisonView extends LinearLayout {
             Foundation.koreanLines(meal);
             Foundation.setAction(meal, false, R.style.FitBody, R.dimen.touch);
             Foundation.add(this, meal, R.dimen.space_medium);
+
+            trends = new Button(context);
+            trends.setId(R.id.home_nutrition_trends);
+            trends.setText(R.string.nutrition_trends_open);
+            Foundation.koreanLines(trends);
+            Foundation.setAction(trends, false, R.style.FitBody, R.dimen.touch);
+            Foundation.add(this, trends, R.dimen.space_small);
         }
     }
 
-    void loading(Runnable openMeal) {
+    void loading(Runnable openMeal, Runnable openTrends) {
         meal.setOnClickListener(view -> openMeal.run());
+        trends.setOnClickListener(view -> openTrends.run());
         bind(null, true);
     }
 

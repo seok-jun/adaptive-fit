@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="home_nutrition_trends" type="id" />
+    <item name="nutrition_trends_title" type="id" />
+    <item name="nutrition_trends_week" type="id" />
+    <item name="nutrition_trends_month" type="id" />
+    <item name="nutrition_trends_date" type="id" />
+    <item name="nutrition_trends_period" type="id" />
+    <item name="nutrition_trends_status" type="id" />
+
+    <string name="nutrition_trends_open">주·월 식단 추세 보기</string>
+    <string name="nutrition_trends_title">식단 추세</string>
+    <string name="nutrition_trends_week">주간</string>
+    <string name="nutrition_trends_month">월간</string>
+    <string name="nutrition_trends_pick">기준 날짜 변경 · %1$s</string>
+    <string name="nutrition_trends_period">%1$s ~ %2$s · %3$d일</string>
+    <string name="nutrition_trends_loading">기간 기록을 불러오는 중</string>
+    <string name="nutrition_trends_error">기간 기록을 불러오지 못했어요. 날짜를 다시 선택해 주세요.</string>
+
+    <string name="nutrition_trends_intake">하루 평균 섭취량</string>
+    <string name="nutrition_trends_calories">열량</string>
+    <string name="nutrition_trends_carbohydrate">탄수화물</string>
+    <string name="nutrition_trends_protein">단백질</string>
+    <string name="nutrition_trends_fat">지방</string>
+    <string name="nutrition_trends_kcal">kcal</string>
+    <string name="nutrition_trends_g">g</string>
+    <string name="nutrition_trends_mean">%1$s %2$s %3$s · %4$d/%5$d일</string>
+    <string name="nutrition_trends_mean_empty">%1$s 데이터 부족 · 0/%2$d일</string>
+    <string name="nutrition_trends_intake_excluded">미기록 %1$d일 · 미완료 %2$d일 · 영양값 누락 %3$d일 · 읽기 실패 %4$d일</string>
+
+    <string name="nutrition_trends_energy">예상 소모와 에너지 차이</string>
+    <string name="nutrition_trends_expenditure">하루 평균 예상 소모</string>
+    <string name="nutrition_trends_expenditure_excluded">추정 불가 %1$d일 · 읽기 실패 %2$d일</string>
+    <string name="nutrition_trends_energy_diff">하루 평균 섭취−소모</string>
+    <string name="nutrition_trends_energy_excluded">유효 섭취 없음 %1$d일 · 추정 불가 %2$d일 · 추정 읽기 실패 %3$d일</string>
+
+    <string name="nutrition_trends_goals">같은 날 목표와 비교</string>
+    <string name="nutrition_trends_goal_compare">%1$s 평균 섭취 %2$s %5$s · 평균 목표 %3$s %5$s · 차이 %4$s %5$s · %6$d/%7$d일</string>
+    <string name="nutrition_trends_goal_excluded">유효 섭취 없음 %1$d일 · 목표 미설정 %2$d일 · 목표 읽기 실패 %3$d일</string>
+
+    <string name="nutrition_trends_weight">기간 중 체중</string>
+    <string name="nutrition_trends_weight_empty">기록된 측정 없음 · 0/%1$d일</string>
+    <string name="nutrition_trends_weight_days">측정 %1$d/%2$d일</string>
+    <string name="nutrition_trends_weight_single">%1$s · %2$s kg</string>
+    <string name="nutrition_trends_weight_span">첫 측정 %1$s · %2$s kg\n마지막 측정 %3$s · %4$s kg\n기간 중 변화 %5$s kg</string>
+    <string name="nutrition_trends_weight_failed">체중 읽기 실패 %1$d일</string>
+    <string name="nutrition_trends_weight_history_failed">일부 체중 기록을 읽을 수 없어요.</string>
+</resources>

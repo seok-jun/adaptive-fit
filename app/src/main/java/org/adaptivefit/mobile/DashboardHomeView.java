@@ -171,7 +171,7 @@ final class DashboardHomeView extends ScrollView {
         }
     }
 
-    void loadingEnergy(Runnable openMeal) { energy.loading(openMeal); }
+    void loadingEnergy(Runnable openMeal, Runnable openTrends) { energy.loading(openMeal, openTrends); }
 
     void showEnergy(EnergyComparison comparison) { energy.bind(comparison, true); }
 
