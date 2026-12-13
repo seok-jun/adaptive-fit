@@ -161,7 +161,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
 
     private View editAction(long id) throws Exception {
         String name = editName(id);
-        return dialog(v -> name.contentEquals(v.getContentDescription()), name);
+        return dialog(v -> name.equals(v.getContentDescription()), name);
     }
 
     private EditText field(int name) throws Exception {
@@ -217,7 +217,9 @@ public final class SetCorrectionFlowTest extends Instrumentation {
         check(row(LEG, 0).id() == 2 && store.openWeight() == 2, "reused deleted key");
         totals(1, 8, 0, 800);
         check(GOAL.equals(goals.target(LEG, today)), "changed daily target");
+        weight("95", "100");
         save(8);
+        check(row(LEG, 0).weight().equals("100") && row(LEG, 1).weight().equals("100"), "duplicate fixture");
         SQLiteDatabase db = store.getWritableDatabase();
         db.execSQL("UPDATE actual SET recorded_at=?", new Object[]{stamp});
         long session = store.finishWeight(store.openWeight());
@@ -247,7 +249,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
         dialog(text(app.getString(R.string.past_workout, today) + "\n" + app.getString(R.string.result, "90.5", 10)
                 + "\n" + app.getString(R.string.mixed, 8, 2)), "refreshed history");
         click(confirm());
-        corrected();
+        corrected(2);
         citations();
     }
 
@@ -271,7 +273,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
         screen.record("day/week/home/report " + sets + " sets " + full + "+" + partial + " volume=" + volume);
     }
 
-    private void corrected() {
+    private void corrected(long revision) {
         count(2);
         var newer = row(LEG, 0);
         var older = row(LEG, 1);
@@ -279,7 +281,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
                 && older.id() == 2 && older.weight().equals("90.5") && older.reps() == 10 && older.partial() == 2,
                 "wrong duplicate changed");
         check(newer.recordedAt() == stamp && older.recordedAt() == stamp && newer.session() == 2 && older.session() == 2
-                && older.revision() == 2 && !older.current() && !newer.current(), "lost original scope");
+                && older.revision() == revision && !older.current() && !newer.current(), "lost original scope");
         check(GOAL.equals(goals.target(LEG, today)) && store.latestReceipt("weight") == 2, "changed goal or receipt");
         var receipt = feedback.receipt(2).current().exercises().get(LEG);
         check(receipt.sets() == 2 && receipt.full() == 16 && receipt.partial() == 2
@@ -308,7 +310,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
     }
 
     private void afterRestart() throws Exception {
-        corrected();
+        corrected(4); // Two more corrections in the coaching fixture.
         var before = goals.saved(BENCH, today);
         long revision = snapshot().revision();
         check(before.target().equals(GOAL) && before.citations().size() == 3
@@ -351,7 +353,9 @@ public final class SetCorrectionFlowTest extends Instrumentation {
         check(!store.undo(row(LEG, 1)), "older sibling removed");
         reenter();
         weight("95", "102");
-        click(screen.ui(() -> find(root(), Switch.class::isInstance)));
+        View toggle = screen.ui(() -> find(root(), Switch.class::isInstance));
+        screen.revealInScrollViewport(toggle);
+        screen.tap(toggle);
         runOnMainSync(() -> ((Spinner) find(root(), Spinner.class::isInstance)).setSelection(1));
         View undo = tagged("set_undo");
         click(undo);
