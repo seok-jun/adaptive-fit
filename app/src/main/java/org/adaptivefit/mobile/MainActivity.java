@@ -24,6 +24,7 @@ import java.util.List;
 public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
     private static final int REQUEST_CATALOG = 72;
+    private static final int REQUEST_ADD = 73;
     private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
     private static final String RECORDING_ENTRY = "recordingEntry";
     private static final String ACTIVE_EXERCISE = "activeExercise";
@@ -38,7 +39,7 @@ public final class MainActivity extends AppThemeActivity {
     private Long undoId;
     private AlertDialog discardDialog;
     private boolean openingCardio;
-    private boolean awaitingCameraSelection;
+    private boolean awaitingSelection;
     private boolean cameraExercise;
     private String draftExercise;
     private Bundle tabDraft;
@@ -69,7 +70,7 @@ public final class MainActivity extends AppThemeActivity {
         if (state != null) {
             exercise = state.getString(ACTIVE_EXERCISE);
             cameraExercise = state.getBoolean("cameraExercise");
-            awaitingCameraSelection = state.getBoolean(CAMERA_PENDING);
+            awaitingSelection = state.getBoolean(CAMERA_PENDING);
             draftExercise = state.getString(DRAFT_EXERCISE);
             tabDraft = state.getBundle(SET_DRAFT);
         } else if (!inWorkoutTab()) {
@@ -116,7 +117,7 @@ public final class MainActivity extends AppThemeActivity {
         state.putString(ACTIVE_EXERCISE, exercise);
         if (undoId != null) state.putLong("undoId", undoId);
         state.putBoolean("cameraExercise", cameraExercise);
-        state.putBoolean(CAMERA_PENDING, awaitingCameraSelection);
+        state.putBoolean(CAMERA_PENDING, awaitingSelection);
         Bundle activeDraft = setInput == null ? null : setInput.saveDraft();
         if (activeDraft != null) {
             state.putString(DRAFT_EXERCISE, exercise);
@@ -179,7 +180,8 @@ public final class MainActivity extends AppThemeActivity {
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
         page.addView(heading);
-        TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
+        TopLevelTabs.show(this, exercise == null ? withChooserTools(scroll) : scroll,
+                TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
     }
 
     private Button button(String text, Runnable action) {
@@ -201,29 +203,96 @@ public final class MainActivity extends AppThemeActivity {
         exercise = null;
         if (!inWorkoutTab()) getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
         page(R.string.choose_exercise);
-        try {
-            for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
-                if (!entry.hidden()) {
-                    button(entry.name(), () -> selectExercise(entry.name())).setAllCaps(false);
-                } else if (tabDraft != null && entry.name().equals(draftExercise)) {
-                    Button resume = button(getString(R.string.catalog_resume_set, entry.name()),
-                            () -> selectExercise(entry.name()));
-                    resume.setAllCaps(false);
-                    resume.setTag("catalog_resume_set");
-                }
-            }
-        } catch (RuntimeException failure) {
-            TextView error = Foundation.text(this, R.style.FitBody, false);
-            error.setText(R.string.coaching_read_failed);
-            page.addView(error);
-            button(getString(R.string.feedback_retry), this::choose);
-        }
-        button(getString(R.string.camera_entry), () -> {
-            if (awaitingCameraSelection) return;
-            awaitingCameraSelection = true;
-            startActivityForResult(new Intent(this, CameraSelectionActivity.class), REQUEST_CAMERA_SELECTION);
-        });
         addFeedbackActions();
+    }
+
+    private View withChooserTools(ScrollView scroll) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout tools = new LinearLayout(this);
+        tools.setBaselineAligned(false);
+        tools.setBackgroundColor(getColor(R.color.surface));
+        int margin = Foundation.size(this, R.dimen.page_margin);
+        tools.setPadding(margin, Foundation.size(this, R.dimen.space_small), margin, 0);
+        addTool(tools, R.string.camera_entry, android.R.drawable.ic_menu_camera, REQUEST_CAMERA_SELECTION);
+        addTool(tools, R.string.catalog_save_exercise, android.R.drawable.ic_menu_add, REQUEST_ADD);
+        // Put fixed actions within reach of screen-reader swipes even for a long list.
+        scroll.setId(View.generateViewId());
+        tools.getChildAt(0).setAccessibilityTraversalBefore(scroll.getId());
+        tools.getChildAt(1).setAccessibilityTraversalBefore(scroll.getId());
+        content.addView(tools);
+        return content;
+    }
+
+    private void addTool(LinearLayout row, int label, int icon, int request) {
+        Button tool = chooserButton(getString(label), false, () -> {
+            if (awaitingSelection) return;
+            awaitingSelection = true;
+            startActivityForResult(request == REQUEST_ADD ? ExerciseCatalogActivity.forChooser(this)
+                    : new Intent(this, CameraSelectionActivity.class), request);
+        });
+        android.graphics.drawable.Drawable symbol = getDrawable(icon).mutate();
+        symbol.setTint(getColor(R.color.ink));
+        int size = Foundation.size(this, R.dimen.chooser_icon);
+        symbol.setBounds(0, 0, size, size);
+        if (getResources().getConfiguration().fontScale > 1.5f) {
+            tool.setCompoundDrawables(null, symbol, null, null);
+        } else {
+            tool.setCompoundDrawablesRelative(symbol, null, null, null);
+        }
+        addCell(row, tool);
+    }
+
+    private void addCell(LinearLayout row, Button item) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+        if (row.getChildCount() > 0) params.setMarginStart(Foundation.size(this, R.dimen.space_small));
+        row.addView(item, params);
+    }
+
+    private Button chooserButton(String text, boolean primary, Runnable action) {
+        Button item = new Button(this);
+        item.setAllCaps(false);
+        item.setSingleLine(false);
+        item.setText(text);
+        item.setOnClickListener(view -> action.run());
+        Foundation.setAction(item, primary, R.style.FitBody, primary ? R.dimen.rep_touch : R.dimen.touch);
+        return item;
+    }
+
+    private void section(int label) {
+        TextView heading = Foundation.text(this, label == R.string.chooser_more
+                ? R.style.FitLabel : R.style.FitHeading, true);
+        heading.setText(label);
+        Foundation.add(feedbackActions, heading, R.dimen.space_medium);
+    }
+
+    private void resumeWeight(WorkoutStore.Chooser chooser) {
+        boolean editing = tabDraft != null && chooser.catalog().stream()
+                .anyMatch(entry -> entry.name().equals(draftExercise));
+        String name = editing ? draftExercise : chooser.active();
+        if (name == null) return;
+        int label = editing && !ExerciseCatalog.isVisible(chooser.catalog(), name)
+                ? R.string.catalog_resume_set : R.string.chooser_resume;
+        Button resume = chooserButton(getString(label, name), true, () -> selectExercise(name));
+        resume.setTag("catalog_resume_set");
+        Foundation.add(feedbackActions, resume, R.dimen.space_small);
+    }
+
+    private void exerciseList(int label, List<String> names) {
+        if (names.isEmpty()) return;
+        section(label);
+        LinearLayout row = null;
+        for (String name : names) {
+            if (row == null || row.getChildCount() == 2) {
+                row = new LinearLayout(this);
+                row.setBaselineAligned(false);
+                Foundation.add(feedbackActions, row, R.dimen.space_small);
+            }
+            Button item = chooserButton(name, false, () -> selectExercise(name));
+            item.setTag((label == R.string.chooser_recent ? "recent:" : "exercise:") + name);
+            addCell(row, item);
+        }
     }
 
     private void selectExercise(String name) {
@@ -234,18 +303,18 @@ public final class MainActivity extends AppThemeActivity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if ((request != REQUEST_CAMERA_SELECTION && request != REQUEST_CATALOG)
-                || !awaitingCameraSelection) return;
-        awaitingCameraSelection = false;
+        if ((request != REQUEST_CAMERA_SELECTION && request != REQUEST_CATALOG && request != REQUEST_ADD)
+                || !awaitingSelection) return;
+        awaitingSelection = false;
         if (exercise != null) return;
         if (request == REQUEST_CAMERA_SELECTION && result == CameraSelectionActivity.PICK && data != null) {
-            awaitingCameraSelection = true;
+            awaitingSelection = true;
             startActivityForResult(ExerciseCatalogActivity.forCamera(this,
                     data.getStringExtra(CameraSelectionActivity.SUGGESTION)), REQUEST_CATALOG);
             return;
         }
         if (request == REQUEST_CATALOG && result == ExerciseCatalogActivity.RETAKE) {
-            awaitingCameraSelection = true;
+            awaitingSelection = true;
             startActivityForResult(new Intent(this, CameraSelectionActivity.class), REQUEST_CAMERA_SELECTION);
             return;
         }
@@ -260,7 +329,7 @@ public final class MainActivity extends AppThemeActivity {
             choose();
             return;
         }
-        cameraExercise = true;
+        cameraExercise = request != REQUEST_ADD;
         selectExercise(name);
         if (request == REQUEST_CATALOG) {
             int outcome = data.getIntExtra(ExerciseCatalogActivity.OUTCOME, R.string.camera_selected);
@@ -326,7 +395,7 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void addExerciseActions() {
-        Button choose = button(getString(R.string.choose_exercise), this::choose);
+        Button choose = button(getString(R.string.choose_exercise), this::resetWorkoutTab);
         Foundation.setAction(choose, false, R.style.FitBody, R.dimen.touch);
         if (cameraExercise) {
             button(getString(R.string.alias_remember), () -> new ExerciseAliasDialogs(this).remember(exercise))
@@ -448,14 +517,19 @@ public final class MainActivity extends AppThemeActivity {
     private void addFeedbackActions() {
         feedbackActions = new LinearLayout(this);
         feedbackActions.setOrientation(LinearLayout.VERTICAL);
-        Foundation.add(page, feedbackActions, R.dimen.space_medium);
-        refreshFeedbackActions();
+        if (exercise == null) page.addView(feedbackActions);
+        else Foundation.add(page, feedbackActions, R.dimen.space_medium);
+        if (resumed) refreshFeedbackActions();
     }
 
     private void action(String tag, int title, Runnable handler) {
         Button button = new Button(this);
         button.setTag(tag);
         button.setText(title);
+        if (exercise == null) {
+            Foundation.setAction(button, false, R.style.FitBody, R.dimen.touch);
+            button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+        }
         button.setOnClickListener(v -> handler.run());
         Foundation.add(feedbackActions, button, R.dimen.space_small);
     }
@@ -472,17 +546,26 @@ public final class MainActivity extends AppThemeActivity {
         if (feedbackActions == null) return;
         dismissDiscard();
         feedbackActions.removeAllViews();
-        action("daily_entry", exercise == null ? R.string.daily_coach_title : R.string.default_coach_change, () -> startActivity(
-                new Intent(this, DailyCoachActivity.class).putExtra("exercise", exercise)));
-        action("feedback_period", R.string.feedback_period, () -> startActivity(feedback("period")));
+        if (exercise != null) coachingAndSummary();
         WorkoutTabStatus status;
         try {
             status = WorkoutTabStatus.read(this);
         } catch (RuntimeException failure) {
-            cardioReadError();
-            return;
+            status = null;
         }
-        if (status.cardioError()) {
+        WorkoutStore.Chooser chooser = null;
+        if (exercise == null) {
+            try {
+                chooser = store.chooser();
+            } catch (RuntimeException failure) {
+                TextView error = Foundation.text(this, R.style.FitBody, false);
+                error.setText(R.string.coaching_read_failed);
+                feedbackActions.addView(error);
+                action("catalog_retry", R.string.feedback_retry, this::choose);
+            }
+            if (chooser != null) resumeWeight(chooser);
+        }
+        if (status == null || status.cardioError()) {
             cardioReadError();
         } else {
             if (writeFailed) {
@@ -492,11 +575,32 @@ public final class MainActivity extends AppThemeActivity {
             }
             cardioActions(status);
         }
+        if (exercise == null) {
+            if (chooser != null) {
+                exerciseList(R.string.chooser_recent, chooser.recent());
+                String[] visible = ExerciseCatalog.visibleNames(chooser.catalog());
+                exerciseList(R.string.chooser_all, java.util.Arrays.asList(visible));
+                if (visible.length == 0) {
+                    TextView empty = Foundation.text(this, R.style.FitBody, false);
+                    empty.setText(R.string.chooser_empty);
+                    Foundation.add(feedbackActions, empty, R.dimen.space_medium);
+                }
+            }
+            section(R.string.chooser_more);
+            coachingAndSummary();
+        }
+        if (status == null) return;
         long open = status.openWeight();
         if (open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
                 () -> startActivity(feedback("weight").putExtra("id", open)));
         latestReceipt("weight", R.string.feedback_latest_weight, status.weightReceipt());
         latestReceipt("cardio", R.string.feedback_latest_cardio, status.cardioReceipt());
+    }
+
+    private void coachingAndSummary() {
+        action("daily_entry", exercise == null ? R.string.daily_coach_title : R.string.default_coach_change, () -> startActivity(
+                new Intent(this, DailyCoachActivity.class).putExtra("exercise", exercise)));
+        action("feedback_period", R.string.feedback_period, () -> startActivity(feedback("period")));
     }
 
     private void cardioReadError() {
@@ -522,6 +626,7 @@ public final class MainActivity extends AppThemeActivity {
                     getString(R.string.feedback_new_cardio), () -> openCardio(draft.key()));
         } else {
             String summary = cardioSummary(status);
+            if (exercise == null) section(R.string.daily_coach_cardio);
             cardioButton("feedback_resume_cardio", getString(R.string.feedback_resume_cardio, summary),
                     () -> openCardio(draft.key()));
             cardioButton("feedback_new_cardio", getString(R.string.cardio_start_over),
@@ -546,6 +651,10 @@ public final class MainActivity extends AppThemeActivity {
         button.setSingleLine(false);
         button.setEllipsize(null);
         button.setText(label);
+        if (exercise == null) {
+            boolean resume = "feedback_resume_cardio".equals(tag);
+            Foundation.setAction(button, resume, R.style.FitBody, resume ? R.dimen.rep_touch : R.dimen.touch);
+        }
         button.setOnClickListener(view -> {
             if (resumed && !openingCardio && discardDialog == null && view.getParent() == feedbackActions) {
                 handler.run();
