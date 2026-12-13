@@ -280,7 +280,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
         view.setText(text);
         view.setAllCaps(false);
         Foundation.koreanLines(view);
-        view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+        view.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
         view.setTag(tag);
         view.setOnClickListener(v -> action.run());
         Foundation.add(column, view, R.dimen.space_small);
