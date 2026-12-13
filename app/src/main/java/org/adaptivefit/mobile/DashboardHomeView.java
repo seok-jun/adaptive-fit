@@ -2,6 +2,8 @@ package org.adaptivefit.mobile;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -28,6 +30,9 @@ final class DashboardHomeView extends ScrollView {
     private static final DateTimeFormatter TODAY = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE", Locale.KOREAN);
     private final LinearLayout page;
     private final TextView date;
+    private final TextView title;
+    private final LinearLayout workout;
+    private final Runnable record;
     private final TextView goal;
     private final GoalAchievementCard achievement;
     private final Card volume;
@@ -55,11 +60,12 @@ final class DashboardHomeView extends ScrollView {
     private Button previous;
     private Button next;
 
-    DashboardHomeView(Context context, Bundle state, Runnable record, Consumer<LocalDate> showDay,
+    DashboardHomeView(Context context, Bundle state, Runnable record, Runnable setGoal, Consumer<LocalDate> showDay,
                       Runnable showRecords, Consumer<ExerciseBodyPart> showBodyPart, Runnable retry,
                       Runnable showBody,
                       Runnable coachSettings, CoachCardView.EvidenceAction coachEvidence) {
         super(context);
+        this.record = record;
         this.showDay = showDay;
         this.showRecords = showRecords;
         this.showBodyPart = showBodyPart;
@@ -83,17 +89,32 @@ final class DashboardHomeView extends ScrollView {
         Foundation.pad(page, R.dimen.page_margin);
         addView(page);
 
-        page.addView(label(R.style.FitTitle, R.string.home_title, true));
+        LinearLayout panel = column();
+        Foundation.card(panel);
+        page.addView(panel);
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(header);
+        LinearLayout status = column();
+        header.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         date = label(R.style.FitLabel, 0, false);
-        Foundation.add(page, date, R.dimen.space_small);
-        goal = label(R.style.FitBody, R.string.home_goal_unset, false);
+        status.addView(date);
+        title = label(R.style.FitTitle, R.string.home_title, true);
+        status.addView(title);
+        // Leave the full header width for the Korean date at larger font sizes.
+        if (getResources().getConfiguration().fontScale <= 1.2f) {
+            header.addView(new WorkoutMark(context), dp(64), dp(64));
+        }
+        workout = column();
+        panel.addView(workout);
+        goal = label(R.style.FitLabel, 0, false);
         goal.setId(R.id.home_goal);
-        goal.setBackground(shape(R.color.action_secondary));
+        goal.setGravity(Gravity.CENTER);
+        goal.setMinHeight(dp(48));
+        goal.setOnClickListener(view -> setGoal.run());
         Foundation.pad(goal, R.dimen.space_small);
-        Foundation.add(page, goal, R.dimen.space_small);
-        Button recordButton = button(R.string.home_record, record, true);
-        recordButton.setId(R.id.home_record);
-        Foundation.add(page, recordButton, R.dimen.space_medium);
+        panel.addView(goal);
+        panel.setPadding(dp(16), dp(16), dp(16), dp(4));
 
         achievement = new GoalAchievementCard(context, retry);
         Foundation.add(page, achievement, R.dimen.space_medium);
@@ -105,6 +126,121 @@ final class DashboardHomeView extends ScrollView {
         coach = new CoachCardView(context, coachSettings, coachEvidence);
         coach.setVisibility(GONE);
         Foundation.add(page, coach, R.dimen.space_medium);
+    }
+
+    private static final class WorkoutMark extends View {
+        private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        WorkoutMark(Context context) {
+            super(context);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float unit = getWidth() / 64f;
+            canvas.scale(unit, unit);
+            brush.setColor(getContext().getColor(R.color.action_secondary));
+            canvas.drawCircle(32, 32, 30, brush);
+            brush.setColor(getContext().getColor(R.color.active));
+            canvas.rotate(-32, 32, 32);
+            canvas.drawRoundRect(9, 30, 55, 34, 2, 2, brush);
+            canvas.drawRoundRect(14, 19, 21, 45, 3, 3, brush);
+            canvas.drawRoundRect(43, 19, 50, 45, 3, 3, brush);
+            brush.setColor(getContext().getColor(R.color.ink));
+            canvas.drawRoundRect(23, 23, 27, 41, 2, 2, brush);
+            canvas.drawRoundRect(37, 23, 41, 41, 2, 2, brush);
+        }
+    }
+
+    void loadingWorkout() {
+        workout.removeAllViews();
+        title.setText(R.string.home_title);
+        manualAction(R.string.choose_exercise, true);
+    }
+
+    void showWorkout(DashboardHomeData.Today today, Runnable resumeWeight, Runnable resumeCardio, Runnable viewToday) {
+        workout.removeAllViews();
+        boolean underway = today.inProgress() || today.hidden();
+        title.setText(underway ? R.string.home_active
+                : today.recordedToday() ? R.string.home_today : R.string.home_title);
+        if (today.weight() != null) {
+            DashboardHomeData.Weight weight = today.weight();
+            if (weight.last() != null) detail(text(R.string.home_last_set, values(weight.last())), R.style.FitBody);
+            detail(weight.next().weight().isEmpty() ? text(R.string.home_edit_empty)
+                    : text(weight.editing() ? R.string.home_edit_set : R.string.home_next_set, values(weight.next())),
+                    R.style.FitBody);
+            workoutAction(text(R.string.home_resume, weight.name()), "home_weight", true, resumeWeight);
+        }
+        if (today.cardio() != null) {
+            DashboardHomeData.Cardio cardio = today.cardio();
+            int format = cardio.draft().type() == null || cardio.draft().minutes().isEmpty()
+                    ? R.string.home_cardio_resume : R.string.home_resume;
+            Button resume = workoutAction(text(format, cardio.summary()), "home_cardio",
+                    today.weight() == null, resumeCardio);
+            if (today.weight() != null) {
+                resume.setTypeface(resume.getTypeface(), android.graphics.Typeface.BOLD);
+                resume.setTextColor(getContext().getColor(R.color.active));
+                GradientDrawable outline = new GradientDrawable();
+                outline.setCornerRadius(dp(12));
+                outline.setStroke(dp(1), getContext().getColor(R.color.active));
+                resume.setForeground(outline);
+            }
+        }
+        if (today.hidden()) detail(text(R.string.home_hidden), R.style.FitBody);
+        if (!underway && today.recordedToday()) {
+            String sets = text(R.string.home_today_sets, today.sets());
+            String minutes = text(R.string.home_today_minutes, today.minutes());
+            detail(today.sets() == 0 ? minutes : today.minutes() == 0 ? sets
+                    : text(R.string.home_today_both, sets, minutes), R.style.FitHeading);
+            workoutAction(text(R.string.home_view_today), "home_today", true, viewToday);
+        }
+        if (today.readError()) detail(text(R.string.home_read_error), R.style.FitBody);
+        if (underway || today.readError()) {
+            manualAction(R.string.choose_exercise, !today.inProgress());
+        } else if (today.recordedToday()) {
+            manualAction(R.string.home_record, false);
+        } else {
+            if (!today.hasHistory()) detail(text(R.string.home_intro), R.style.FitBody);
+            manualAction(today.hasHistory() ? R.string.home_start : R.string.home_first, true);
+        }
+        if (today.readError()) workoutAction(text(R.string.home_retry), "home_workout_retry", false, retry);
+    }
+
+    private String values(DashboardHomeData.SetValues set) {
+        return text(R.string.result, set.weight(), set.reps());
+    }
+
+    private void detail(String value, int style) {
+        TextView line = label(style, 0, false);
+        balanceLines(line);
+        line.setText(value);
+        Foundation.add(workout, line, R.dimen.space_small);
+    }
+
+    private void manualAction(int label, boolean primary) {
+        workoutAction(text(label), "home_manual", primary, record).setId(R.id.home_record);
+    }
+
+    private Button workoutAction(String label, String tag, boolean primary, Runnable action) {
+        Button item = new Button(getContext());
+        item.setTag(tag);
+        item.setAllCaps(false);
+        item.setSingleLine(false);
+        balanceLines(item);
+        item.setText(label);
+        item.setOnClickListener(view -> action.run());
+        boolean large = getResources().getConfiguration().fontScale > 1.5f;
+        Foundation.setAction(item, primary, primary && !large ? R.style.FitHeading : R.style.FitBody,
+                primary ? R.dimen.rep_touch : R.dimen.touch);
+        if (primary && large) item.setTypeface(item.getTypeface(), android.graphics.Typeface.BOLD);
+        Foundation.add(workout, item, primary ? R.dimen.space_medium : R.dimen.space_small);
+        return item;
+    }
+
+    private static void balanceLines(TextView text) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
     }
 
     void showCoach(CoachCardData data, LocalDate today) {
@@ -154,10 +290,18 @@ final class DashboardHomeView extends ScrollView {
         else if (CoachingStore.LOSS.equals(value)) title = R.string.goal_loss;
         else if (CoachingStore.MAINTAIN.equals(value)) title = R.string.goal_maintain;
         if (value != null && title == 0) showGoalError();
-        else goal.setText(title == 0 ? text(R.string.home_goal_unset) : text(R.string.home_goal_value, text(title)));
+        else {
+            goal.setText(title == 0 ? text(R.string.home_goal_unset) : text(R.string.home_goal_value, text(title)));
+            goal.setClickable(title == 0);
+            goal.setFocusable(title == 0);
+        }
     }
 
-    void showGoalError() { goal.setText(R.string.home_goal_error); }
+    void showGoalError() {
+        goal.setText(R.string.home_goal_error);
+        goal.setClickable(true);
+        goal.setFocusable(true);
+    }
 
     void showAchievement(List<GoalAchievement.Week> weeks) { achievement.show(weeks, dates.today()); }
 

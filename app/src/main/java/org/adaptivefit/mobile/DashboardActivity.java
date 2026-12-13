@@ -25,6 +25,7 @@ public final class DashboardActivity extends AppThemeActivity {
     static volatile CardCheck cardCheck = card -> {};
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService workouts = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable midnight = this::refresh;
     private final BroadcastReceiver timeChanged = new BroadcastReceiver() {
@@ -33,11 +34,13 @@ public final class DashboardActivity extends AppThemeActivity {
     private DashboardHomeView home;
     private int request;
     private boolean visible;
+    private boolean opening;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         home = new DashboardHomeView(this, state,
                 () -> TopLevelTabs.open(this, TopLevelTabs.Tab.WORKOUT, true),
+                () -> startActivity(new Intent(this, BodyProfileActivity.class)),
                 day -> startActivity(FeedbackActivity.forDay(this, day)),
                 () -> startActivity(ExerciseRecordsActivity.intent(this)),
                 part -> startActivity(ExerciseRecordsActivity.bodyPartIntent(this, part)), this::refresh,
@@ -87,6 +90,7 @@ public final class DashboardActivity extends AppThemeActivity {
 
     @Override protected void onDestroy() {
         worker.shutdownNow();
+        workouts.shutdownNow();
         super.onDestroy();
     }
 
@@ -96,6 +100,9 @@ public final class DashboardActivity extends AppThemeActivity {
         ZonedDateTime now = clock.get();
         DashboardHomeData.Dates dates = new DashboardHomeData.Dates(now.toLocalDate(), now.getZone());
         home.showDate(dates);
+        opening = false;
+        home.loadingWorkout();
+        readWorkout(loading, dates, today -> showWorkout(loading, dates, today));
         main.removeCallbacks(midnight);
         long delay = Duration.between(now, dates.today().plusDays(1).atStartOfDay(dates.zone())).toMillis();
         main.postDelayed(midnight, Math.max(1, delay));
@@ -133,6 +140,50 @@ public final class DashboardActivity extends AppThemeActivity {
                     home::showConsistency);
             load(loading, R.id.home_balance, () -> DashboardHomeData.balance(dates, snapshot,
                     workout.parts()), home::showBalance);
+        });
+    }
+
+    private void readWorkout(int loading, DashboardHomeData.Dates dates, Consumer<DashboardHomeData.Today> display) {
+        DashboardHomeData.Input input = MainActivity.inputForHome(this);
+        workouts.execute(() -> {
+            try {
+                DashboardHomeData.Today today = DashboardHomeWorkouts.today(getApplicationContext(), dates, input);
+                publish(loading, () -> display.accept(today));
+            } catch (RuntimeException failure) {
+                publish(loading, () -> display.accept(DashboardHomeData.Today.UNAVAILABLE));
+            }
+        });
+    }
+
+    private void showWorkout(int loading, DashboardHomeData.Dates dates, DashboardHomeData.Today today) {
+        home.showWorkout(today, () -> openWorkout(loading, dates, today, true),
+                () -> openWorkout(loading, dates, today, false), () -> {
+                    if (currentDay(dates)) startActivity(FeedbackActivity.forDay(this, dates.today()));
+                });
+    }
+
+    private boolean currentDay(DashboardHomeData.Dates dates) {
+        ZonedDateTime now = clock.get();
+        if (dates.today().equals(now.toLocalDate()) && dates.zone().equals(now.getZone())) return true;
+        refresh();
+        return false;
+    }
+
+    private void openWorkout(int loading, DashboardHomeData.Dates dates, DashboardHomeData.Today expected,
+                             boolean weight) {
+        if (opening || !visible || loading != request || !currentDay(dates)) return;
+        opening = true;
+        readWorkout(loading, dates, current -> {
+            if (!currentDay(dates)) return;
+            if (weight && expected.weight().equals(current.weight())) {
+                startActivity(MainActivity.forExercise(this, current.weight().name()));
+            } else if (!weight && expected.cardio().equals(current.cardio())) {
+                startActivity(new Intent(this, FeedbackActivity.class).putExtra("mode", "cardio")
+                        .putExtra("key", current.cardio().draft().key()));
+            } else {
+                opening = false;
+                showWorkout(loading, dates, current);
+            }
         });
     }
 

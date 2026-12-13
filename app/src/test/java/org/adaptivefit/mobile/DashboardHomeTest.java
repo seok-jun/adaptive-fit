@@ -18,6 +18,19 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 public final class DashboardHomeTest {
+    @Test public void draftAndCompletedTotalsAreIndependent() {
+        var input = new DashboardHomeData.SetValues("92.5", 8);
+        var weight = new DashboardHomeData.Weight(0, "leg", null, input, true);
+        var editing = new DashboardHomeData.Today(false, 0, 0, weight, null, false, false);
+        assertTrue(editing.inProgress());
+        assertFalse(editing.recordedToday());
+        var done = new DashboardHomeData.Today(true, 0, 20, null, null, false, false);
+        assertFalse(done.inProgress());
+        assertTrue(done.recordedToday());
+        assertTrue(DashboardHomeData.Today.UNAVAILABLE.readError());
+        assertFalse(DashboardHomeData.Today.EMPTY.readError());
+    }
+
     private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
     private static final LocalDate MONDAY = LocalDate.of(2026, 11, 23);
     private static final Map<String, ExerciseBodyPart> PARTS = Map.of(

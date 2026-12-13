@@ -24,6 +24,20 @@ final class DashboardHomeData {
         DashboardDateRange range() { return new DashboardDateRange(firstMonday(), today.plusDays(1), zone); }
     }
 
+    record SetValues(String weight, int reps) {}
+    record Input(String name, SetValues values, boolean editing, LocalDate day, DailyCoach.Target target) {}
+    record Weight(long session, String name, SetValues last, SetValues next, boolean editing) {}
+    record Cardio(WorkoutStore.CardioDraft draft, String summary) {}
+
+    record Today(boolean hasHistory, long sets, long minutes, Weight weight, Cardio cardio,
+                 boolean hidden, boolean readError) {
+        static final Today EMPTY = new Today(false, 0, 0, null, null, false, false);
+        static final Today UNAVAILABLE = new Today(false, 0, 0, null, null, false, true);
+
+        boolean inProgress() { return weight != null || cardio != null; }
+        boolean recordedToday() { return sets > 0 || minutes > 0; }
+    }
+
     record Day(LocalDate date, Map<String, DashboardAggregation.ExerciseTotals> exercises, long cardio) {
         long sets() {
             return exercises.values().stream().mapToLong(DashboardAggregation.ExerciseTotals::sets).sum();
