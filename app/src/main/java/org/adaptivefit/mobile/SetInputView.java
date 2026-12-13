@@ -188,6 +188,11 @@ public final class SetInputView extends LinearLayout {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         partial.setOnCheckedChangeListener((button, checked) -> {
+            // Keep the draft when moving to the picker, without reopening the keypad on return.
+            if (checked && weight.hasFocus()) {
+                weight.clearFocus();
+                keyboard.hideSoftInputFromWindow(weight.getWindowToken(), 0);
+            }
             partialCount.setVisibility(checked ? VISIBLE : GONE);
             if (!checked) {
                 partialCount.setSelection(0);
