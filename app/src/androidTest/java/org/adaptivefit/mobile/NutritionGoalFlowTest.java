@@ -197,7 +197,7 @@ final class NutritionGoalFlowTest {
         require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("목표 대비 0%")),
                 "partially known protein no longer has a ratio");
         require(meals.status(first).meal().entry().foods().get(0).nutrients().protein() == null
-                && meals.status(second).meal().equals(unchanged) && meals.day(prior).equals(history),
+                && meals.status(second).meal().equals(unchanged) && sameDayContents(history, meals.day(prior)),
                 "only the edited meal changes and unrelated historical meals are preserved");
 
         NutritionGoalActivity editor = openEditor(meal);
@@ -214,8 +214,14 @@ final class NutritionGoalFlowTest {
         confirm(editor, day, false);
         runner.screen(MealActivity.class);
         awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 100%");
-        require(rowCount(NutritionGoalStore.path(app)) == 3 && meals.day(prior).equals(history),
+        require(rowCount(NutritionGoalStore.path(app)) == 3 && sameDayContents(history, meals.day(prior)),
                 "a same-day save replaces one goal row and preserves earlier meal totals");
+    }
+
+    private static boolean sameDayContents(MealLog.Day expected, MealLog.Day actual) {
+        // The store revision advances on writes to any date.
+        return expected.day().equals(actual.day()) && expected.meals().equals(actual.meals())
+                && expected.completion() == actual.completion();
     }
 
     private void clearToday(MealActivity meal) throws Exception {
