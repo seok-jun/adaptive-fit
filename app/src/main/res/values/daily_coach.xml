@@ -6,8 +6,8 @@
     <string name="daily_coach_suggest_goal">오늘의 목표를 조금 낮춰 줘.</string>
     <string name="daily_coach_suggest_yesterday">어제 목표와 실제 운동 기록을 비교해 줘.</string>
     <string name="daily_coach_date">%1$s · 기기 시간 기준</string>
-    <string name="daily_coach_recent">오늘과 어제의 합계, 최근 기록 최대 10건</string>
-    <string name="daily_coach_unconfirmed">어제는 이 운동을 기록하지 않았어요.</string>
+    <string name="daily_coach_recent">오늘과 어제의 합계, 최근 기록</string>
+    <string name="daily_coach_unconfirmed">어제 저장한 기록은 없어요.</string>
     <string name="daily_coach_yesterday">어제의 목표 · %1$s</string>
     <string name="daily_coach_today">오늘의 목표 · %1$s</string>
     <string name="daily_coach_weight_target">%1$s kg × %2$d회 × %3$d세트</string>

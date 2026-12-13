@@ -11,6 +11,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -172,17 +173,19 @@ public final class DailyCoachActivity extends AppThemeActivity {
         List<String> labels = new ArrayList<>();
         for (ExerciseOption option : options) labels.add(option.label());
         ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels) {
-            @Override public View getView(int position, View row, android.view.ViewGroup parent) {
+            @Override public View getView(int position, View row, ViewGroup parent) {
                 TextView item = (TextView) super.getView(position, row, parent);
                 item.setSingleLine(false);
                 item.setEllipsize(null);
+                Foundation.koreanLines(item);
                 return item;
             }
 
-            @Override public View getDropDownView(int position, View row, android.view.ViewGroup parent) {
+            @Override public View getDropDownView(int position, View row, ViewGroup parent) {
                 TextView item = (TextView) super.getDropDownView(position, row, parent);
                 item.setSingleLine(false);
                 item.setEllipsize(null);
+                Foundation.koreanLines(item);
                 item.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2));
                 return item;
             }
@@ -276,6 +279,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
         Button view = new Button(this);
         view.setText(text);
         view.setAllCaps(false);
+        Foundation.koreanLines(view);
         view.setTag(tag);
         view.setOnClickListener(v -> action.run());
         Foundation.add(column, view, R.dimen.space_small);

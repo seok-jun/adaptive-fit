@@ -32,7 +32,7 @@
     <string name="set_undo_target">%1$s 마지막 세트 취소, %2$s</string>
     <string name="set_undo_failed">세트를 취소하지 못했어요. 다시 시도해 주세요.</string>
     <string name="set_changed">기록이 바뀌었어요. 세트 목록에서 다시 확인해 주세요.</string>
-    <string name="set_read_failed">세트 목록을 불러오지 못했어요. 다시 불러와 주세요.</string>
+    <string name="set_read_failed">세트 목록을 불러오지 못했어요. 다시 시도해 주세요.</string>
     <string name="set_number">%1$s · 기록 %2$d번</string>
     <string name="set_dated_heading">%1$s\n%2$s</string>
     <string name="set_edit">수정</string>
@@ -105,7 +105,7 @@
     <string name="feedback_minutes">운동 시간 (분)</string>
     <string name="feedback_finish_cardio">기록 저장</string>
     <string name="feedback_invalid_minutes">운동 시간은 분 단위로 1부터 2,147,483,647까지 입력해 주세요. 소수점은 쓸 수 없어요.</string>
-    <string name="feedback_local">이 기기에서만 분석해요. 기록을 외부로 보내지 않고 API 키나 호출 비용도 필요 없어요.</string>
+    <string name="feedback_local">운동 기록은 이 기기에서만 분석하고 외부로 보내지 않아요. API 키가 필요 없고 요금도 들지 않아요.</string>
     <string name="feedback_retry">다시 시도</string>
     <string name="feedback_goal">운동 목적 · %1$s</string>
     <string name="feedback_no_goal">아직 정하지 않았어요</string>

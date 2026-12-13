@@ -112,7 +112,7 @@ public class FeedbackContractTest {
                 FeedbackText.evidence(set, SEOUL));
         assertEquals("2026년 12월 12일 오후 7시 30분 · 유산소 · 10분",
                 FeedbackText.evidence("2026-12-13T09:30:00+09:00 유산소 실제 10분", NY));
-        assertEquals("2026년 12월 13일 벤치 프레스 실제 합계 10세트",
+        assertEquals("2026년 12월 13일 · 벤치 프레스 · 합계 10세트",
                 FeedbackText.evidence("2026-12-13 벤치 프레스 실제 합계 10세트", NY));
         assertEquals("저장된 인용", FeedbackText.evidence("저장된 인용", SEOUL));
         assertEquals("2026-02-30 기록", FeedbackText.evidence("2026-02-30 기록", SEOUL));

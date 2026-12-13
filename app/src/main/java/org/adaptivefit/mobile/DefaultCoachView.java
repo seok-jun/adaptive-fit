@@ -74,7 +74,7 @@ final class DefaultCoachView extends LinearLayout {
             int message = switch (state.status()) {
                 case READY -> 0;
                 case LOADING -> R.string.default_coach_requesting;
-                case NO_PROVIDER -> R.string.daily_coach_no_provider;
+                case NO_PROVIDER -> R.string.default_coach_disconnected;
                 case NO_GOAL -> CoachSettings.generation(getContext()) == null
                         ? R.string.default_coach_optional : R.string.daily_coach_need_goal;
                 case NO_RECORDS -> cardio ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;

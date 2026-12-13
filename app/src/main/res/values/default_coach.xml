@@ -2,5 +2,6 @@
     <string name="default_coach_change">@string/daily_coach_title</string>
     <string name="default_coach_requesting">기록을 바탕으로 오늘의 목표를 준비하고 있어요.</string>
     <string name="default_coach_failed">코칭을 받지 못했어요. 운동은 계속 기록할 수 있어요. 코칭 화면에서 다시 질문해 주세요.</string>
-    <string name="default_coach_optional">운동 목적과 AI 연결은 선택 사항이에요. 지금 바로 기록할 수 있어요.</string>
+    <string name="default_coach_optional">운동 목적과 AI 연결은 나중에 설정해도 돼요.</string>
+    <string name="default_coach_disconnected">운동은 바로 기록할 수 있어요. 코칭을 받으려면 AI를 연결해 주세요.</string>
 </resources>

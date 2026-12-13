@@ -102,7 +102,18 @@ public final class KoreanDisplayFlowTest extends Instrumentation {
             open(coaching);
             check(screen.ui(() -> !root().findViewWithTag("daily_ask").isShown()), "send available without AI");
             capture("offline", tag("daily_settings"));
-            capture("evidence", labelContaining("0.5 kg × 1회"));
+            TextView evidence = labelContaining("0.5 kg × 1회");
+            capture("evidence", evidence);
+            check(screen.ui(() -> {
+                Layout layout = evidence.getLayout();
+                String text = evidence.getText().toString();
+                int index = text.indexOf("1회");
+                while (index >= 0) {
+                    if (layout.getLineForOffset(index) != layout.getLineForOffset(index + 1)) return false;
+                    index = text.indexOf("1회", index + 2);
+                }
+                return true;
+            }), "1회 split in recent records");
             check(sent.get() == 0, "unexpected request");
             profile.saveGoal(CoachingStore.MAINTAIN);
             CoachSettings.save(app, CoachModels.Vendor.OPENAI, "synthetic-model", null,

@@ -35,7 +35,11 @@ final class FeedbackText {
         String stamp = raw.substring(0, firstSpace);
         String detail = raw.substring(firstSpace);
         try {
-            if (stamp.length() == 10) return date(LocalDate.parse(stamp)) + detail;
+            if (stamp.length() == 10) {
+                int total = detail.lastIndexOf(" 실제 합계 ");
+                if (total >= 0) detail = detail.substring(0, total) + " · 합계 " + detail.substring(total + " 실제 합계 ".length());
+                return date(LocalDate.parse(stamp)) + " ·" + detail;
+            }
             String time = TIME.format(OffsetDateTime.parse(stamp).atZoneSameInstant(zone));
             int actual = detail.lastIndexOf(" 실제 ");
             if (actual >= 0) {
