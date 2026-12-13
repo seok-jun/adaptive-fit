@@ -68,4 +68,49 @@
     <item type="id" name="meal_resume" />
     <item type="id" name="meal_notice" />
     <item type="id" name="meal_retry" />
+    <string name="meal_nutrition_lookup">영양정보 대조</string>
+    <string name="meal_nutrition_clear">대조 선택 해제</string>
+    <string name="meal_nutrition_loading">기기에서 영양정보를 찾는 중…</string>
+    <string name="meal_nutrition_failed">영양자료를 열지 못했어요. 직접 입력한 내용으로 저장할 수 있어요.</string>
+    <string name="meal_nutrition_no_match">같은 이름의 자료가 없어요. 직접 입력한 내용으로 저장할 수 있어요.</string>
+    <string name="meal_nutrition_choose">확인할 식품 자료 선택</string>
+    <string name="meal_nutrition_candidate">%1$s\n%2$s · %3$s · 100 %4$s 기준</string>
+    <string name="meal_nutrition_previous">전에 저장한 기준 자료</string>
+    <string name="meal_nutrition_product">제품 일치</string>
+    <string name="meal_nutrition_standard">일반 식품</string>
+    <string name="meal_nutrition_manual">직접 입력</string>
+    <string name="meal_nutrition_ai">AI 추정</string>
+    <string name="meal_nutrition_label">제품 표시값</string>
+    <string name="meal_nutrition_catalog">기존 자료</string>
+    <string name="meal_nutrition_unclassified">입력 방법 미확인</string>
+    <string name="meal_nutrition_product_details">제조사 %1$s · 품목제조보고번호 %2$s</string>
+    <string name="meal_nutrition_provider">공급처 %1$s</string>
+    <string name="meal_nutrition_id">식품코드 %1$s</string>
+    <string name="meal_nutrition_basis">기준량 %1$s</string>
+    <string name="meal_nutrition_basis_unit">기준 단위 %1$s</string>
+    <string name="meal_nutrition_original">원본 %1$s</string>
+    <string name="meal_nutrition_recognition">인식 방법 · %1$s</string>
+    <string name="meal_nutrition_correction">보정 · %1$s</string>
+    <string name="meal_nutrition_user_selected">사용자가 자료를 선택함</string>
+    <string name="meal_nutrition_ratio">환산 근거 %1$s %2$s / %3$s %4$s</string>
+    <string name="meal_nutrition_reference_values">기준 영양값 · %1$s</string>
+    <string name="meal_nutrition_portion_values">섭취량으로 환산 · %1$s</string>
+    <string name="meal_nutrition_unit_mismatch">이 자료의 기준 단위는 %1$s예요. 단위를 확인하거나 직접 입력한 내용으로 저장할 수 있어요.</string>
+    <string name="meal_nutrition_enter_portion">섭취량을 확인하려면 0보다 큰 양과 단위 %1$s를 입력하세요.</string>
+    <string name="meal_nutrition_all_unknown">영양값 미확인</string>
+    <string name="meal_nutrition_value">%1$s %2$s %3$s</string>
+    <string name="meal_nutrition_calories">열량</string>
+    <string name="meal_nutrition_carbohydrate">탄수화물</string>
+    <string name="meal_nutrition_protein">단백질</string>
+    <string name="meal_nutrition_fat">지방</string>
+    <string name="meal_nutrition_sugar">당류</string>
+    <string name="meal_nutrition_fiber">식이섬유</string>
+    <string name="meal_nutrition_saturated_fat">포화지방</string>
+    <string name="meal_nutrition_sodium">나트륨</string>
+    <string name="meal_nutrition_cholesterol">콜레스테롤</string>
+    <item type="id" name="meal_nutrition_lookup" />
+    <item type="id" name="meal_nutrition_clear" />
+    <item type="id" name="meal_nutrition_status" />
+    <item type="id" name="meal_nutrition_preview" />
+    <item type="id" name="meal_nutrition_saved" />
 </resources>
