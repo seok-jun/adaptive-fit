@@ -25,7 +25,7 @@ final class DashboardHomeData {
     }
 
     record SetValues(String weight, int reps) {}
-    record Edit(String name, SetValues values) {}
+    record Input(String name, SetValues values, boolean editing, LocalDate day, DailyCoach.Target target) {}
     record Weight(long session, String name, SetValues last, SetValues next, boolean editing) {}
     record Cardio(WorkoutStore.CardioDraft draft, String summary) {}
 

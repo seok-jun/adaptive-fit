@@ -50,6 +50,9 @@ public final class HomeWorkoutFlowTest extends Instrumentation {
             focus(home);
             if ("afterRestart".equals(phase)) {
                 verifyRestart();
+            } else if ("corrections".equals(phase)) {
+                firstSet();
+                corrections();
             } else {
                 firstSet();
                 String key = both();
@@ -107,6 +110,48 @@ public final class HomeWorkoutFlowTest extends Instrumentation {
         runOnMainSync(() -> ((EditText) main.findViewById(editor.getLabelFor())).setText("92.5"));
         onlySet();
         screen.record("two taps to exercise, 100 kg x 7 vs 8 planned, same editor");
+    }
+
+    private void corrections() throws Exception {
+        EditText weight = (EditText) label(main, "92.5");
+        runOnMainSync(() -> weight.setText("95"));
+        tap(tag(main, 7));
+        label(main, main.getString(R.string.edit_weight, "95"));
+        check(DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "actual") == 2, "second set");
+        tap(tag(main, "set_undo"));
+        onlySet();
+        returnHome();
+        resumeAndSave("undo", "100", 7, 8);
+        try (var row = store.latest(LEG)) {
+            check(row.moveToFirst() && store.edit(WorkoutStore.SavedSet.from(row),
+                    new java.math.BigDecimal("90"), 8, 0), "correct last set");
+        }
+        returnHome();
+        resumeAndSave("corrected", "90", 8, 7);
+        check(DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "actual") == 3, "extra save");
+        new DailyGoals(store).save(LEG, LocalDate.now(),
+                new DailyCoach.Target(new java.math.BigDecimal("80"), 6, 3, 0));
+        returnHome();
+        label(home, home.getString(R.string.home_next_set, home.getString(R.string.result, "80", 6)));
+        tap(tag(home, "home_weight"));
+        focus(main);
+        label(main, main.getString(R.string.edit_weight, "80"));
+        tag(main, 6);
+        screen.record("undo and correction: last 100/90, next and saved 95, new target 80 x 6");
+    }
+
+    private void resumeAndSave(String stage, String last, int reps, int next) throws Exception {
+        label(home, home.getString(R.string.home_last_set, home.getString(R.string.result, last, reps)));
+        TextView resume = label(home, LEG + " 이어하기");
+        capture(stage, resume);
+        label(home, home.getString(R.string.home_next_set, home.getString(R.string.result, "95", 8)));
+        tap(resume);
+        focus(main);
+        label(main, main.getString(R.string.edit_weight, "95"));
+        tap(tag(main, next));
+        try (var row = store.latest(LEG)) {
+            check(row.moveToFirst() && "95".equals(row.getString(0)) && row.getInt(1) == next, stage);
+        }
     }
 
     private String both() throws Exception {

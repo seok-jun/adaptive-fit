@@ -144,10 +144,10 @@ public final class DashboardActivity extends AppThemeActivity {
     }
 
     private void readWorkout(int loading, DashboardHomeData.Dates dates, Consumer<DashboardHomeData.Today> display) {
-        DashboardHomeData.Edit edit = MainActivity.editForHome(this);
+        DashboardHomeData.Input input = MainActivity.inputForHome(this);
         workouts.execute(() -> {
             try {
-                DashboardHomeData.Today today = DashboardHomeWorkouts.today(getApplicationContext(), dates, edit);
+                DashboardHomeData.Today today = DashboardHomeWorkouts.today(getApplicationContext(), dates, input);
                 publish(loading, () -> display.accept(today));
             } catch (RuntimeException failure) {
                 publish(loading, () -> display.accept(DashboardHomeData.Today.UNAVAILABLE));

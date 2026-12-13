@@ -22,7 +22,7 @@ final class DashboardHomeWorkouts {
     record Snapshot(DashboardAggregation.Snapshot aggregation, Map<String, ExerciseBodyPart> parts) {}
 
     // Independent of the weekly charts. Read the open session, plan and totals in one snapshot.
-    static Today today(Context context, Dates dates, Edit edit) {
+    static Today today(Context context, Dates dates, Input input) {
         if (!ExerciseCatalog.hasDatabaseDirectory(context)) return Today.EMPTY;
         DashboardDateRange day = DashboardDateRange.day(dates.today(), dates.zone());
         try (WorkoutStore store = new WorkoutStore(context)) {
@@ -39,7 +39,7 @@ final class DashboardHomeWorkouts {
                         || (version >= 2 && scalar(db, "SELECT EXISTS(SELECT 1 FROM workout_session"
                         + " WHERE kind='cardio')") != 0);
                 long session = status.openWeight();
-                String name = edit == null ? null : edit.name();
+                String name = input != null && input.editing() ? input.name() : null;
                 if (session != 0 && name == null) {
                     try (Cursor row = db.rawQuery("SELECT exercise FROM actual WHERE session_id=?"
                             + " ORDER BY id DESC LIMIT 1", new String[]{Long.toString(session)})) {
@@ -51,7 +51,7 @@ final class DashboardHomeWorkouts {
                 if (name != null) {
                     List<ExerciseCatalog.Entry> entries = ExerciseCatalog.entries(context.getResources(), db, version);
                     hidden = !ExerciseCatalog.isVisible(entries, name);
-                    if (!hidden) weight = weight(db, version, day, session, name, edit);
+                    if (!hidden) weight = weight(db, version, day, session, name, input);
                 }
                 return new Today(history, sets, minutes, weight, cardio, hidden, status.cardioError());
             });
@@ -66,7 +66,7 @@ final class DashboardHomeWorkouts {
     }
 
     private static Weight weight(SQLiteDatabase db, int version, DashboardDateRange day, long session,
-                                 String name, Edit edit) {
+                                 String name, Input input) {
         SetValues last = null;
         if (session != 0) {
             try (Cursor row = db.rawQuery("SELECT weight,reps FROM actual WHERE session_id=? AND exercise=?"
@@ -74,10 +74,27 @@ final class DashboardHomeWorkouts {
                 if (row.moveToFirst()) last = values(row);
             }
         }
-        if (edit != null) return new Weight(session, name, last, edit.values(), true);
+        if (input != null && name.equals(input.name())) {
+            if (input.editing()) return new Weight(session, name, last, input.values(), true);
+            // MainActivity keeps an idle input only until the day or daily target changes.
+            if (day.start().equals(input.day()) && sameTarget(db, version, input)) {
+                return new Weight(session, name, last, input.values(), false);
+            }
+        }
         try (Cursor plan = WorkoutStore.plan(db, version, name, day.start())) {
             if (!plan.moveToFirst()) throw new SQLiteException("Missing exercise plan");
             return new Weight(session, name, last, values(plan), false);
+        }
+    }
+
+    private static boolean sameTarget(SQLiteDatabase db, int version, Input input) {
+        if (version < 3) return input.target() == null;
+        try (Cursor row = db.rawQuery("SELECT weight,reps,sets,minutes FROM daily_goal"
+                + " WHERE day=? AND kind='weight' AND exercise=?",
+                new String[]{input.day().toString(), input.name()})) {
+            if (!row.moveToFirst()) return input.target() == null;
+            return new DailyCoach.Target(new BigDecimal(row.getString(0)), row.getInt(1), row.getInt(2),
+                    row.getInt(3)).equals(input.target());
         }
     }
 

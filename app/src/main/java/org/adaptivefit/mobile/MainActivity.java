@@ -77,7 +77,7 @@ public final class MainActivity extends AppThemeActivity {
         return forRecording(context).putExtra(RESUME_EXERCISE, name).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
     }
 
-    static DashboardHomeData.Edit editForHome(DashboardActivity home) {
+    static DashboardHomeData.Input inputForHome(DashboardActivity home) {
         MainActivity tab = workoutTab.get();
         if (tab == null || tab.isFinishing() || tab.isDestroyed() || tab.getTaskId() != home.getTaskId()
                 || tab.openingFinish || tab.completedWeight != 0) return null;
@@ -87,9 +87,21 @@ public final class MainActivity extends AppThemeActivity {
             draft = tab.tabDraft;
             name = tab.draftExercise;
         }
-        if (draft == null || draft.getBoolean("finished")) return null;
-        return new DashboardHomeData.Edit(name, new DashboardHomeData.SetValues(
-                draft.getString("weight"), draft.getInt("displayedReps")));
+        if (draft != null && !draft.getBoolean("finished")) {
+            return new DashboardHomeData.Input(name, new DashboardHomeData.SetValues(
+                    draft.getString("weight"), draft.getInt("displayedReps")), true, null, null);
+        }
+        // Undo and corrections leave the next tap's weight in the field, even without a draft.
+        // Read that value directly, without parsing the formatted button or copying edit state.
+        if (tab.setInput == null) return null;
+        for (int i = 0; i < tab.setInput.getChildCount(); i++) {
+            if (tab.setInput.getChildAt(i) instanceof EditText field) {
+                int reps = tab.displayedTarget == null ? tab.fallbackReps : tab.displayedTarget.reps();
+                return new DashboardHomeData.Input(tab.exercise, new DashboardHomeData.SetValues(
+                        field.getText().toString(), reps), false, tab.displayedDay, tab.displayedTarget);
+            }
+        }
+        return null;
     }
 
     @Override protected void onCreate(Bundle state) {
