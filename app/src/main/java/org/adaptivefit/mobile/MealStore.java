@@ -266,37 +266,42 @@ final class MealStore extends SQLiteOpenHelper {
     private long write(long expected, Mutation mutation) {
         if (expected < 0) throw new IllegalArgumentException("expected revision");
         synchronized (ACCESS) {
-            mayCreate = !file.exists();
+            NutritionCoaching.beginChange();
             try {
-                if (mayCreate && expected != 0) throw new Conflict();
-                if (!mayCreate) {
-                    try (SQLiteDatabase existing = openReadOnly()) {
-                        if (existing.getVersion() == 1) validateLegacySchema(existing);
-                    }
-                }
-                SQLiteDatabase db = getWritableDatabase();
-                db.beginTransaction();
+                mayCreate = !file.exists();
                 try {
-                    long current;
-                    try (Cursor row = db.rawQuery("SELECT revision FROM meal_state WHERE singleton=1", null)) {
-                        current = revision(row);
+                    if (mayCreate && expected != 0) throw new Conflict();
+                    if (!mayCreate) {
+                        try (SQLiteDatabase existing = openReadOnly()) {
+                            if (existing.getVersion() == 1) validateLegacySchema(existing);
+                        }
                     }
-                    if (expected != current) throw new Conflict();
-                    if (current == Long.MAX_VALUE) throw new SQLiteException("Meal revision limit reached");
-                    long next = current + 1;
-                    ContentValues values = new ContentValues();
-                    values.put("revision", next);
-                    if (db.update("meal_state", values, "singleton=1 AND revision=?",
-                            new String[]{Long.toString(current)}) != 1) throw new Conflict();
-                    mutation.apply(db, next);
-                    db.setTransactionSuccessful();
-                    return next;
+                    SQLiteDatabase db = getWritableDatabase();
+                    db.beginTransaction();
+                    try {
+                        long current;
+                        try (Cursor row = db.rawQuery("SELECT revision FROM meal_state WHERE singleton=1", null)) {
+                            current = revision(row);
+                        }
+                        if (expected != current) throw new Conflict();
+                        if (current == Long.MAX_VALUE) throw new SQLiteException("Meal revision limit reached");
+                        long next = current + 1;
+                        ContentValues values = new ContentValues();
+                        values.put("revision", next);
+                        if (db.update("meal_state", values, "singleton=1 AND revision=?",
+                                new String[]{Long.toString(current)}) != 1) throw new Conflict();
+                        mutation.apply(db, next);
+                        db.setTransactionSuccessful();
+                        return next;
+                    } finally {
+                        db.endTransaction();
+                    }
                 } finally {
-                    db.endTransaction();
+                    mayCreate = false;
+                    close();
                 }
             } finally {
-                mayCreate = false;
-                close();
+                NutritionCoaching.endChange();
             }
         }
     }

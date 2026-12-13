@@ -68,22 +68,27 @@ final class EnergyEstimateSettingsStore {
     }
 
     static synchronized SaveResult save(Context context, LocalDate day, Settings settings, Supplier<LocalDate> today) {
+        NutritionCoaching.beginChange();
         try {
-            if (!day.equals(today.get())) return SaveResult.DATE_CHANGED;
-            File path = path(context);
-            if (!path.exists()) return saveFirst(path, day, settings, today);
+            try {
+                if (!day.equals(today.get())) return SaveResult.DATE_CHANGED;
+                File path = path(context);
+                if (!path.exists()) return saveFirst(path, day, settings, today);
 
-            // Reject a damaged latest entry before opening the existing file for writes.
-            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
-                requireVersion(db);
-                Entry newest = latest(db, null);
-                if (newest != null && day.isBefore(newest.day())) return SaveResult.DATE_CHANGED;
+                // Reject a damaged latest entry before opening the existing file for writes.
+                try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
+                    requireVersion(db);
+                    Entry newest = latest(db, null);
+                    if (newest != null && day.isBefore(newest.day())) return SaveResult.DATE_CHANGED;
+                }
+                try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READWRITE)) {
+                    return writeSettings(db, day, settings, today, false);
+                }
+            } catch (IOException | ErrnoException | RuntimeException failure) {
+                return SaveResult.FAILED;
             }
-            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READWRITE)) {
-                return writeSettings(db, day, settings, today, false);
-            }
-        } catch (IOException | ErrnoException | RuntimeException failure) {
-            return SaveResult.FAILED;
+        } finally {
+            NutritionCoaching.endChange();
         }
     }
 

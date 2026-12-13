@@ -95,7 +95,7 @@ final class AnthropicCoach implements DailyCoach.Provider {
         JSONObject body = new JSONObject();
         body.put("model", model);
         body.put("max_tokens", CoachModels.outputBudget(effort));
-        body.put("system", CoachJson.INSTRUCTIONS);
+        body.put("system", CoachJson.instructions(request));
         body.put("messages", new JSONArray().put(new JSONObject().put("role", "user")
                 .put("content", CoachJson.input(request))));
         if (effort != null) body.put("output_config", new JSONObject().put("effort", effort));

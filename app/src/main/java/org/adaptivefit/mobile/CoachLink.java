@@ -17,8 +17,16 @@ import java.util.function.Predicate;
 /** The one way automatic and manual coaching read the connection. */
 final class CoachLink {
     /** A request keeps its provider and its permission from the moment it captures the connection. */
-    record Link(String generation, String label, DailyCoach.Provider provider, CoachSettings.RequestPermit permit) {
+    record Link(String generation, String label, DailyCoach.Provider provider, CoachSettings.RequestPermit permit,
+                CoachSettings.Connection connection) {
         boolean valid(Context context) { return CoachSettings.canUseRequest(context, permit); }
+
+        boolean activeForNutrition(Context context) {
+            synchronized (CoachSettings.LOCK) {
+                // Even an A → B → A model change publishes a new Connection with the same generation.
+                return valid(context) && CoachSettings.active(context) == connection;
+            }
+        }
     }
 
     // Tests may replace how a stored connection becomes a provider. The stored settings still gate it.
@@ -33,20 +41,21 @@ final class CoachLink {
     private static final class Call implements CoachHttp.Gate {
         final BooleanSupplier authorized;
         final Predicate<CoachSettings.KeyLineage> matchesKey;
-        final BooleanSupplier wanted;
+        final Predicate<Runnable> whenWanted;
         final Thread worker = Thread.currentThread();
         HttpURLConnection connection;
         boolean cancelled;
 
-        Call(BooleanSupplier authorized, Predicate<CoachSettings.KeyLineage> matchesKey, BooleanSupplier wanted) {
+        Call(BooleanSupplier authorized, Predicate<CoachSettings.KeyLineage> matchesKey,
+             Predicate<Runnable> whenWanted) {
             this.authorized = authorized;
             this.matchesKey = matchesKey;
-            this.wanted = wanted;
+            this.whenWanted = whenWanted;
         }
 
-        boolean wanted() {
+        boolean whileAuthorized(Runnable action) {
             try {
-                return wanted.getAsBoolean();
+                return !cancelled && authorized.getAsBoolean() && whenWanted.test(action);
             } catch (RuntimeException unreadable) {
                 return false;
             }
@@ -54,9 +63,7 @@ final class CoachLink {
 
         @Override public boolean admit(HttpURLConnection next) {
             synchronized (CoachSettings.LOCK) {
-                if (cancelled || !authorized.getAsBoolean() || !wanted()) return false;
-                connection = next;
-                return true;
+                return whileAuthorized(() -> connection = next);
             }
         }
     }
@@ -68,7 +75,8 @@ final class CoachLink {
             CoachSettings.Connection connection = CoachSettings.active(context);
             CoachSettings.RequestPermit permit = CoachSettings.captureRequest(context, connection);
             if (permit == null) return null;
-            return new Link(connection.generation, label(context, connection), providers.apply(connection), permit);
+            return new Link(connection.generation, label(context, connection), providers.apply(connection), permit,
+                    connection);
         }
     }
 
@@ -102,7 +110,7 @@ final class CoachLink {
             throws DailyCoach.Failure {
         Call call = new Call(authorized, candidate -> candidate.vendor() == lineage.vendor()
                 && candidate.number() == lineage.number() && candidate.generation().equals(lineage.generation()),
-                () -> true);
+                action -> runIf(() -> true, action));
         synchronized (CoachSettings.LOCK) {
             if (!authorized.getAsBoolean()) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             calls.add(call);
@@ -123,8 +131,7 @@ final class CoachLink {
      * goal. The workout evidence is not re-read; a request is built per send and dropped on a day change.
      */
     static boolean fresh(Context context, DailyCoach.Request request) {
-        ZoneId zone = ZoneId.systemDefault();
-        if (!request.zone().equals(zone) || !request.day().equals(LocalDate.now(zone))) return false;
+        if (!sameDay(request)) return false;
         try (CoachingStore coaching = new CoachingStore(context)) {
             return Objects.equals(request.goal(), coaching.goal());
         } catch (RuntimeException unreadable) {
@@ -141,22 +148,78 @@ final class CoachLink {
     static DailyCoach.Response send(Context context, Link link, DailyCoach.Request request, BooleanSupplier live)
             throws Exception {
         Context app = context.getApplicationContext();
-        return exchange(app, link, request, () -> live.getAsBoolean() && fresh(app, request));
+        return sendWorkout(app, link, request, () -> live.getAsBoolean() && fresh(app, request));
     }
 
     /** The opt-in live smoke check only: its synthetic request is not built from the app's own state. */
     static DailyCoach.Response sendSynthetic(Context context, Link link, DailyCoach.Request request) throws Exception {
-        return exchange(context.getApplicationContext(), link, request, () -> true);
+        return sendWorkout(context.getApplicationContext(), link, request, () -> true);
     }
 
-    private static DailyCoach.Response exchange(Context context, Link link, DailyCoach.Request request,
-                                                BooleanSupplier wanted) throws Exception {
-        Call call = new Call(() -> link.valid(context), link.permit()::belongsTo, wanted);
+    private static DailyCoach.Response sendWorkout(Context app, Link link, DailyCoach.Request request,
+                                                   BooleanSupplier wanted) throws Exception {
+        if (request.nutrition() != null) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
+        return exchange(link, request, () -> link.valid(app), action -> runIf(wanted, action));
+    }
+
+    static DailyCoach.Response sendNutrition(Context context, Link link, DailyCoach.Request request,
+                                              NutritionCoaching.Snapshot approved, BooleanSupplier live)
+            throws Exception {
+        Context app = context.getApplicationContext();
+        if (request.nutrition() == null || !request.nutrition().equals(approved.shareable())
+                || !NutritionCoaching.QUESTION.equals(request.question())) {
+            throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
+        }
+        verifyNutrition(app, request, approved, live);
+        BooleanSupplier authorized = () -> link.activeForNutrition(app);
+        DailyCoach.Response response = exchange(link, request, authorized,
+                action -> withNutritionStamp(request, approved, live, action));
+        verifyNutrition(app, request, approved, live);
+        return response;
+    }
+
+    private static void verifyNutrition(Context app, DailyCoach.Request request,
+                                        NutritionCoaching.Snapshot approved, BooleanSupplier live)
+            throws DailyCoach.Failure {
+        if (!live.getAsBoolean() || !fresh(app, request)
+                || !approved.matches(NutritionCoaching.read(app, request.day()))) {
+            throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+        }
+    }
+
+    /** The caller already read current evidence on a worker. Order only the publication here. */
+    static boolean publishNutrition(Context context, Link link, DailyCoach.Request request,
+                                    NutritionCoaching.Snapshot approved, BooleanSupplier live, Runnable display) {
         synchronized (CoachSettings.LOCK) {
-            if (!link.valid(context) || !call.wanted()) {
+            return link.activeForNutrition(context) && withNutritionStamp(request, approved, live, display);
+        }
+    }
+
+    private static boolean withNutritionStamp(DailyCoach.Request request, NutritionCoaching.Snapshot approved,
+                                              BooleanSupplier wanted, Runnable action) {
+        // The caller owns CoachSettings.LOCK. Only in-memory checks run under the evidence monitor.
+        return NutritionCoaching.withCurrentStamp(approved.stamp(),
+                () -> wanted.getAsBoolean() && sameDay(request), action);
+    }
+
+    private static boolean sameDay(DailyCoach.Request request) {
+        ZoneId zone = ZoneId.systemDefault();
+        return request.zone().equals(zone) && request.day().equals(LocalDate.now(zone));
+    }
+
+    private static boolean runIf(BooleanSupplier condition, Runnable action) {
+        if (!condition.getAsBoolean()) return false;
+        action.run();
+        return true;
+    }
+
+    private static DailyCoach.Response exchange(Link link, DailyCoach.Request request, BooleanSupplier authorized,
+                                                Predicate<Runnable> whenWanted) throws Exception {
+        Call call = new Call(authorized, link.permit()::belongsTo, whenWanted);
+        synchronized (CoachSettings.LOCK) {
+            if (!call.whileAuthorized(() -> calls.add(call))) {
                 throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             }
-            calls.add(call);
         }
         DailyCoach.Response response;
         CoachHttp.gate.set(call);
@@ -164,7 +227,7 @@ final class CoachLink {
             response = link.provider().answer(request);
         } catch (Exception failure) {
             // A call cut off by a settings change reports the change, not the network error it caused.
-            if (!link.valid(context)) {
+            if (!authorized.getAsBoolean()) {
                 throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
             }
             throw failure;
@@ -174,7 +237,7 @@ final class CoachLink {
                 calls.remove(call);
             }
         }
-        if (!link.valid(context)) {
+        if (!authorized.getAsBoolean()) {
             throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
         }
         if (response == null || !response.valid(request)) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);

@@ -49,25 +49,45 @@ final class DailyCoach {
     record Evidence(String ref, String text) {}
 
     record Request(String id, String exercise, String question, String goal, LocalDate day, ZoneId zone,
-                   Target yesterdayTarget, Target todayTarget, List<Evidence> evidence) {
+                   Target yesterdayTarget, Target todayTarget, List<Evidence> evidence,
+                   NutritionCoaching.Summary nutrition) {
+        Request(String id, String exercise, String question, String goal, LocalDate day, ZoneId zone,
+                Target yesterdayTarget, Target todayTarget, List<Evidence> evidence) {
+            this(id, exercise, question, goal, day, zone, yesterdayTarget, todayTarget, evidence, null);
+        }
+
+        Request withNutrition(NutritionCoaching.Summary summary) {
+            return new Request(id, exercise, NutritionCoaching.QUESTION, goal, day, zone,
+                    yesterdayTarget, todayTarget, evidence, summary);
+        }
+
         Request {
             evidence = Collections.unmodifiableList(new ArrayList<>(evidence));
         }
     }
 
-    record Response(String requestId, String feedback, List<String> refs, Target proposal) {
+    record Response(String requestId, String feedback, List<String> refs, Target proposal,
+                    NutritionCoaching.Cue cue) {
+        Response(String requestId, String feedback, List<String> refs, Target proposal) {
+            this(requestId, feedback, refs, proposal, null);
+        }
+
         Response {
             refs = refs == null ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(refs));
         }
 
         boolean valid(Request request) {
-            if (!request.id().equals(requestId) || feedback == null || feedback.trim().isEmpty()
-                    || refs.isEmpty() || (proposal != null && !proposal.valid(request.exercise() == null))) {
-                return false;
-            }
+            if (!request.id().equals(requestId) || refs.isEmpty()) return false;
             Set<String> available = new HashSet<>();
             for (Evidence item : request.evidence()) available.add(item.ref());
-            return available.containsAll(refs);
+            if (request.nutrition() != null) {
+                return feedback == null && proposal == null && cue == request.nutrition().cue()
+                        && refs.contains(NutritionCoaching.REF)
+                        && refs.stream().anyMatch(ref -> !NutritionCoaching.REF.equals(ref) && available.contains(ref))
+                        && refs.stream().allMatch(ref -> NutritionCoaching.REF.equals(ref) || available.contains(ref));
+            }
+            return cue == null && feedback != null && !feedback.trim().isEmpty()
+                    && (proposal == null || proposal.valid(request.exercise() == null)) && available.containsAll(refs);
         }
     }
 }
