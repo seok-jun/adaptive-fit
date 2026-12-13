@@ -101,7 +101,8 @@ final class DashboardHomeView extends ScrollView {
         status.addView(date);
         title = label(R.style.FitTitle, R.string.home_title, true);
         status.addView(title);
-        if (getResources().getConfiguration().fontScale <= 1.5f) {
+        // Leave the full header width for the Korean date at larger font sizes.
+        if (getResources().getConfiguration().fontScale <= 1.2f) {
             header.addView(new WorkoutMark(context), dp(64), dp(64));
         }
         workout = column();

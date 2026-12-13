@@ -17,6 +17,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 import static org.adaptivefit.mobile.CatalogScreenEvidence.bounds;
 import static org.adaptivefit.mobile.CatalogScreenEvidence.check;
@@ -75,6 +77,8 @@ public final class HomeWorkoutFlowTest extends Instrumentation {
         TextView first = label(home, "첫 운동 기록하기");
         label(home, "운동 목적 설정 (선택)");
         capture("first", first);
+        TextView date = label(home, LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE", Locale.KOREAN)));
+        check(screen.ui(() -> date.getLineCount() == 1), "date fits on one line");
         if ("full".equals(phase)) {
             launch(BodyProfileActivity.class, home.findViewById(R.id.home_goal));
             back(home);
