@@ -95,8 +95,7 @@ final class Foundation {
     }
 
     static void repAction(Button button, boolean recommended) {
-        setAction(button, recommended, recommended ? R.style.FitMetric : R.style.FitHeading,
-                recommended ? R.dimen.recommended_touch : R.dimen.rep_touch);
+        setAction(button, recommended, R.style.FitHeading, R.dimen.rep_touch);
     }
 
     static void setAction(Button button, boolean primary, int style, int height) {

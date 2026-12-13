@@ -446,7 +446,8 @@ public final class SetInputView extends LinearLayout {
             choice.setText(recommended
                     ? withUnit(context.getString(R.string.recommended, count), Integer.toString(count).length())
                     : context.getString(R.string.rep, count));
-            Foundation.repAction(choice, recommended);
+            if (recommended) Foundation.setAction(choice, true, R.style.FitMetric, R.dimen.recommended_touch);
+            else Foundation.repAction(choice, false);
             choice.setOnClickListener(button -> submit.accept(count));
             choices.add(choice);
             if (recommended) {
