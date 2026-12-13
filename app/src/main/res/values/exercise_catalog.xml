@@ -2,7 +2,10 @@
     <dimen name="chooser_icon">24dp</dimen>
     <string name="catalog_weight_section">웨이트 종목</string>
     <string name="chooser_recent">최근 웨이트</string>
-    <string name="chooser_all">웨이트 전체</string>
+    <string name="chooser_all">웨이트 종목</string>
+    <string name="chooser_filter_all">전체</string>
+    <string name="chooser_filter">%1$s %2$d\u2060개</string>
+    <string name="chooser_selected">✓ %1$s</string>
     <string name="chooser_more">기록과 코칭</string>
     <string name="chooser_resume">%1$s 이어서</string>
     <string name="chooser_empty">종목을 추가하거나 마이에서 숨긴 종목을 다시 표시해 주세요.</string>

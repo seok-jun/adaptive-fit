@@ -14,14 +14,19 @@ import java.util.Objects;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
 import android.graphics.drawable.GradientDrawable;
+import android.icu.text.Collator;
+import android.icu.text.RuleBasedCollator;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
@@ -38,6 +43,7 @@ public final class MainActivity extends AppThemeActivity {
     private WorkoutStore store;
     private LinearLayout page;
     private String exercise;
+    private int chooserFilter = R.string.chooser_filter_all;
     private LinearLayout feedbackActions;
     private LinearLayout weightActions;
     private boolean openingFinish;
@@ -347,20 +353,96 @@ public final class MainActivity extends AppThemeActivity {
         Foundation.add(feedbackActions, resume, R.dimen.space_small);
     }
 
-    private void exerciseList(int label, List<String> names) {
-        if (names.isEmpty()) return;
-        section(label);
+    private void exerciseList(LinearLayout parent, List<String> names, boolean recent) {
         LinearLayout row = null;
         for (String name : names) {
             if (row == null || row.getChildCount() == 2) {
                 row = new LinearLayout(this);
                 row.setBaselineAligned(false);
-                Foundation.add(feedbackActions, row, R.dimen.space_small);
+                Foundation.add(parent, row, R.dimen.space_small);
             }
             Button item = chooserButton(name, false, () -> selectExercise(name));
-            item.setTag((label == R.string.chooser_recent ? "recent:" : "exercise:") + name);
+            item.setTag((recent ? "recent:" : "exercise:") + name);
             addCell(row, item);
         }
+    }
+
+    private void exerciseChoices(List<ExerciseCatalog.Entry> catalog) {
+        String[] names = ExerciseCatalog.visibleNames(catalog);
+        if (names.length < 5) {
+            chooserFilter = R.string.chooser_filter_all;
+            if (names.length == 0) {
+                TextView empty = Foundation.text(this, R.style.FitBody, false);
+                empty.setText(R.string.chooser_empty);
+                Foundation.add(feedbackActions, empty, R.dimen.space_medium);
+            } else {
+                section(R.string.chooser_all);
+                exerciseList(feedbackActions, java.util.Arrays.asList(names), false);
+            }
+            return;
+        }
+
+        section(R.string.chooser_all);
+        Map<Integer, List<String>> groups = new LinkedHashMap<>();
+        for (ExerciseBodyPart part : ExerciseBodyPart.values()) groups.put(part.labelResource, new ArrayList<>());
+        groups.put(R.string.catalog_unclassified, new ArrayList<>());
+        for (ExerciseCatalog.Entry entry : catalog) {
+            if (entry.hidden()) continue;
+            int label = entry.part() == null ? R.string.catalog_unclassified : entry.part().labelResource;
+            groups.get(label).add(entry.name());
+        }
+        groups.values().removeIf(List::isEmpty);
+        RuleBasedCollator order = (RuleBasedCollator) Collator.getInstance(Locale.KOREAN);
+        order.setNumericCollation(true);
+        for (List<String> group : groups.values()) group.sort(order);
+
+        if (groups.size() == 1 || !groups.containsKey(chooserFilter)) chooserFilter = R.string.chooser_filter_all;
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        Map<Integer, Button> filters = new LinkedHashMap<>();
+        if (groups.size() > 1) {
+            List<Integer> labels = new ArrayList<>(groups.keySet());
+            labels.add(0, R.string.chooser_filter_all);
+            LinearLayout row = null;
+            for (int label : labels) {
+                if (row == null || row.getChildCount() == 2) {
+                    row = new LinearLayout(this);
+                    row.setBaselineAligned(false);
+                    Foundation.add(feedbackActions, row, R.dimen.space_small);
+                }
+                Button filter = chooserButton(getString(label), false, () -> {
+                    if (chooserFilter == label) return;
+                    chooserFilter = label;
+                    showGroups(results, groups, filters);
+                });
+                filter.setTag("filter:" + getString(label));
+                filters.put(label, filter);
+                addCell(row, filter);
+            }
+        }
+        showGroups(results, groups, filters);
+        feedbackActions.addView(results);
+    }
+
+    private void showGroups(LinearLayout results, Map<Integer, List<String>> groups, Map<Integer, Button> filters) {
+        filters.forEach((label, button) -> {
+            boolean selected = chooserFilter == label;
+            button.setSelected(selected);
+            int count = label == R.string.chooser_filter_all
+                    ? groups.values().stream().mapToInt(List::size).sum() : groups.get(label).size();
+            String name = getString(R.string.chooser_filter, getString(label), count);
+            button.setContentDescription(name.replace("\u2060", ""));
+            button.setText(selected ? getString(R.string.chooser_selected, name) : name);
+            Foundation.setAction(button, selected, R.style.FitBody, R.dimen.touch);
+        });
+        results.removeAllViews();
+        groups.forEach((label, names) -> {
+            if (chooserFilter != R.string.chooser_filter_all && chooserFilter != label) return;
+            TextView heading = Foundation.text(this, R.style.FitLabel, true);
+            heading.setText(label);
+            Foundation.add(results, heading, R.dimen.space_medium);
+            exerciseList(results, names, false);
+        });
     }
 
     private void selectExercise(String name) {
@@ -694,14 +776,11 @@ public final class MainActivity extends AppThemeActivity {
         }
         if (exercise == null) {
             if (chooser != null) {
-                exerciseList(R.string.chooser_recent, chooser.recent());
-                String[] visible = ExerciseCatalog.visibleNames(chooser.catalog());
-                exerciseList(R.string.chooser_all, java.util.Arrays.asList(visible));
-                if (visible.length == 0) {
-                    TextView empty = Foundation.text(this, R.style.FitBody, false);
-                    empty.setText(R.string.chooser_empty);
-                    Foundation.add(feedbackActions, empty, R.dimen.space_medium);
+                if (!chooser.recent().isEmpty()) {
+                    section(R.string.chooser_recent);
+                    exerciseList(feedbackActions, chooser.recent(), true);
                 }
+                exerciseChoices(chooser.catalog());
             }
             section(R.string.chooser_more);
             coachingAndSummary();
