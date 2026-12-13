@@ -196,6 +196,31 @@ final class WorkoutStore extends SQLiteOpenHelper {
                 : ExerciseCatalog.entries(context.getResources(), null, 0);
     }
 
+    record Chooser(List<ExerciseCatalog.Entry> catalog, List<String> recent, String active) {}
+
+    Chooser chooser() {
+        if (!ExerciseCatalog.hasDatabaseDirectory(context)) {
+            return new Chooser(catalogForScreen(), Collections.emptyList(), null);
+        }
+        return read((db, version) -> {
+            List<ExerciseCatalog.Entry> entries = ExerciseCatalog.entries(context.getResources(), db, version);
+            if (db == null) return new Chooser(entries, Collections.emptyList(), null);
+            List<String> recent = new ArrayList<>();
+            String active = null;
+            String current = version < 2 ? "0" : "MAX(CASE WHEN session_id=(" + OPEN_WEIGHT + ") THEN 1 ELSE 0 END)";
+            try (Cursor rows = db.rawQuery("SELECT exercise," + current + " FROM actual"
+                    + " GROUP BY exercise ORDER BY MAX(id) DESC", null)) {
+                while (rows.moveToNext() && recent.size() < 3) {
+                    String name = rows.getString(0);
+                    if (!ExerciseCatalog.isVisible(entries, name)) continue;
+                    if (active == null && rows.getInt(1) != 0) active = name;
+                    recent.add(name);
+                }
+            }
+            return new Chooser(entries, recent, active);
+        });
+    }
+
     ExerciseCatalog.Registration registerExercise(String input, ExerciseBodyPart part, BigDecimal weight, int goal) {
         String name = ExerciseCatalog.displayName(input);
         String key = ExerciseCatalog.comparisonName(name);

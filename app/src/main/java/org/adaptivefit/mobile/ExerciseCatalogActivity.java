@@ -25,7 +25,13 @@ import java.util.List;
 public final class ExerciseCatalogActivity extends AppThemeActivity {
     static final int RETAKE = RESULT_FIRST_USER + 1;
     private static final String FROM_CAMERA = "fromCamera";
+    private static final String FROM_CHOOSER = "fromChooser";
     private boolean camera;
+    private boolean direct;
+
+    static Intent forChooser(Context context) {
+        return new Intent(context, ExerciseCatalogActivity.class).putExtra(FROM_CHOOSER, true);
+    }
 
     static Intent forCamera(Context context, String suggestion) {
         return new Intent(context, ExerciseCatalogActivity.class).putExtra(FROM_CAMERA, true)
@@ -41,6 +47,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         super.onCreate(state);
         store = new WorkoutStore(this);
         camera = getIntent().getBooleanExtra(FROM_CAMERA, false);
+        direct = getIntent().getBooleanExtra(FROM_CHOOSER, false);
         if (camera && state == null) {
             String suggested = getIntent().getStringExtra(CameraSelectionActivity.SUGGESTION);
             if ("펙덱 플라이".equals(suggested) || "레그 익스텐션".equals(suggested)) {
@@ -69,7 +76,8 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         scroll.addView(page);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
-        label(getString(camera ? R.string.camera_choose : R.string.my_exercises), true);
+        label(getString(direct ? R.string.catalog_save_exercise
+                : camera ? R.string.camera_choose : R.string.my_exercises), true);
         if (camera) {
             button(getString(R.string.camera_retake), () -> {
                 setResult(RETAKE);
@@ -77,9 +85,9 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
             }).setTag("camera_retake");
             label(getString(R.string.camera_pick_hint), false);
         }
-        label(getString(R.string.catalog_weight_section), true);
+        if (!direct) label(getString(R.string.catalog_weight_section), true);
 
-        if (!camera) {
+        if (!camera && !direct) {
             button(getString(R.string.alias_manage), () -> new ExerciseAliasDialogs(this).manage())
                     .setTag("alias_manage");
             try {
@@ -114,8 +122,16 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         weight = field(R.string.initial_weight, "catalog_weight",
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, value(draft, "weight", ""));
         goal = field(R.string.goal, "catalog_goal", InputType.TYPE_CLASS_NUMBER, value(draft, "goal", "10"));
-        button(getString(camera ? R.string.camera_register : R.string.catalog_save_exercise),
-                this::register).setTag("catalog_save");
+        Button save = button(getString(direct ? R.string.chooser_save
+                : camera ? R.string.camera_register : R.string.catalog_save_exercise), this::register);
+        save.setTag("catalog_save");
+        if (direct) {
+            Foundation.setAction(save, true, R.style.FitBody, R.dimen.rep_touch);
+            Button cancel = button(getString(R.string.chooser_back), this::finish);
+            cancel.setTag("catalog_cancel");
+            Foundation.setAction(cancel, false, R.style.FitBody, R.dimen.touch);
+            return;
+        }
         if (camera) {
             label(getString(R.string.camera_existing), true);
             try {
@@ -311,7 +327,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
             error(name, R.string.catalog_reserved_exercise);
             return;
         }
-        if (camera) {
+        if (camera || direct) {
             try {
                 if (offerExisting(input)) return;
             } catch (RuntimeException failure) {
@@ -351,7 +367,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
 
     private void showRegistration(String input, ExerciseCatalog.Registration result) {
         if (result == ExerciseCatalog.Registration.SUCCESS) {
-            if (camera) {
+            if (camera || direct) {
                 returnExercise(ExerciseCatalog.displayName(input), R.string.camera_created);
                 return;
             }
@@ -362,7 +378,7 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
             fields.remove("part");
             render(fields);
         } else if (result.duplicate()) {
-            if (!camera || !offerExisting(input)) error(name, R.string.catalog_duplicate);
+            if ((!camera && !direct) || !offerExisting(input)) error(name, R.string.catalog_duplicate);
         } else if (result.hiddenMatches().size() == 1) {
             confirmRestore(input, result.hiddenMatches().get(0));
         } else {
@@ -377,8 +393,9 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         confirm(R.string.catalog_show_prompt, match, R.string.catalog_show, () -> {
             try {
                 ExerciseCatalog.Registration restored = store.restoreRegisteredExercise(input, match);
-                if (camera && restored == ExerciseCatalog.Registration.SUCCESS) returnExercise(match, R.string.camera_restored);
-                else showRegistration(input, restored);
+                if ((camera || direct) && restored == ExerciseCatalog.Registration.SUCCESS) {
+                    returnExercise(match, R.string.camera_restored);
+                } else showRegistration(input, restored);
             } catch (RuntimeException failure) {
                 showSaveFailure();
             }

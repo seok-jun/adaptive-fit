@@ -1,5 +1,13 @@
 <resources>
+    <dimen name="chooser_icon">24dp</dimen>
     <string name="catalog_weight_section">웨이트 종목</string>
+    <string name="chooser_recent">최근 웨이트</string>
+    <string name="chooser_all">웨이트 전체</string>
+    <string name="chooser_more">기록과 코칭</string>
+    <string name="chooser_resume">%1$s 이어서</string>
+    <string name="chooser_empty">종목을 추가하거나 마이에서 숨긴 종목을 다시 표시해 주세요.</string>
+    <string name="chooser_save">추가하고 세트 입력</string>
+    <string name="chooser_back">운동 선택으로 돌아가기</string>
     <string name="catalog_name">이름</string>
     <string name="catalog_body_part">운동 부위</string>
     <string name="catalog_pick_part">부위 선택</string>
