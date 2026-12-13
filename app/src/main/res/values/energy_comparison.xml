@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="home_energy" type="id" />
+    <item name="home_energy_meal" type="id" />
+    <item name="energy_balance_intake" type="id" />
+    <item name="energy_balance_estimate" type="id" />
+    <item name="energy_balance_difference" type="id" />
+    <item name="energy_balance_basis" type="id" />
+    <item name="energy_balance_workout" type="id" />
+
+    <string name="energy_balance_title">하루 에너지 비교</string>
+    <string name="energy_balance_meal">이 날짜의 식단 보기</string>
+    <string name="energy_balance_complete_intake">완료한 섭취 %1$s</string>
+    <string name="energy_balance_today_intake">오늘 지금까지 기록한 섭취 %1$s</string>
+    <string name="energy_balance_logged_intake">기록한 섭취 %1$s</string>
+    <string name="energy_balance_intake_unknown">열량 미확인</string>
+    <string name="energy_balance_kcal">%1$s kcal</string>
+    <string name="energy_balance_today_estimate">오늘 하루 총소모 추정 %1$s kcal</string>
+    <string name="energy_balance_day_estimate">하루 총소모 추정 %1$s kcal</string>
+    <string name="energy_balance_estimate_missing">하루 총소모 추정 불가</string>
+    <string name="energy_balance_difference">섭취 − 추정 소모 %1$s kcal</string>
+</resources>

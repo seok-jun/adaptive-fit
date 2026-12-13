@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.EnumMap;
 import java.util.Map;
@@ -37,6 +38,10 @@ record MealIntake(LocalDate day, DayCompletion completion, Map<Nutrient, Total> 
 
     Total total(Nutrient nutrient) {
         return amounts.get(nutrient);
+    }
+
+    static BigDecimal displayed(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
     }
 
     static MealIntake from(Day day) {

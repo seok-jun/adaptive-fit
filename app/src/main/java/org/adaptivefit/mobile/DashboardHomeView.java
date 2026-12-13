@@ -40,6 +40,7 @@ final class DashboardHomeView extends ScrollView {
     private final TextView weekRange;
     private final TextView goalHint;
     private final GoalAchievementCard achievement;
+    private final EnergyComparisonView energy;
     private final Card volume;
     private final Card consistency;
     private final Card balance;
@@ -125,6 +126,10 @@ final class DashboardHomeView extends ScrollView {
         panel.addView(goal);
         panel.setPadding(dp(16), dp(16), dp(16), dp(4));
 
+        energy = new EnergyComparisonView(context, true);
+        energy.setId(R.id.home_energy);
+        Foundation.add(page, energy, R.dimen.space_medium);
+
         weekRange = label(R.style.FitLabel, 0, false);
         volume = new Card(R.id.home_volume, weekHeading());
         goalHint = label(R.style.FitLabel, R.string.goal_achievement_empty, false);
@@ -165,6 +170,10 @@ final class DashboardHomeView extends ScrollView {
             canvas.drawRoundRect(37, 23, 41, 41, 2, 2, brush);
         }
     }
+
+    void loadingEnergy(Runnable openMeal) { energy.loading(openMeal); }
+
+    void showEnergy(EnergyComparison comparison) { energy.bind(comparison, true); }
 
     void loadingWorkout() {
         workout.removeAllViews();
@@ -363,6 +372,10 @@ final class DashboardHomeView extends ScrollView {
     }
 
     void showError(int cardId) {
+        if (cardId == R.id.home_energy) {
+            energy.showError();
+            return;
+        }
         if (cardId == R.id.home_goal_slot) {
             goalHint.setVisibility(GONE);
             achievement.error();
