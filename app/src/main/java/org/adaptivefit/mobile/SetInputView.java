@@ -4,10 +4,17 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.Switch;
@@ -37,7 +44,9 @@ public final class SetInputView extends LinearLayout {
     private final LinearLayout countRows;
     private final Button edit;
     private final TextView weightLabel;
-    private final TextView metric;
+    private final TextView hint;
+    private final TextView outcome;
+    private int completedSets;
     private final java.util.function.IntConsumer submit;
     private int displayedReps;
     private int[] displayedCounts;
@@ -51,6 +60,8 @@ public final class SetInputView extends LinearLayout {
                         int[] counts, OnSetListener listener) {
         super(context);
         Foundation.card(this);
+        int inset = Foundation.size(context, R.dimen.space_small);
+        setPadding(getPaddingLeft(), inset, getPaddingRight(), inset);
         int touch = Foundation.size(context, R.dimen.touch);
         TextView plan = Foundation.text(context, R.style.FitLabel, true);
         plan.setText(R.string.plan);
@@ -59,28 +70,18 @@ public final class SetInputView extends LinearLayout {
         nextReps = suggestedReps;
         nextCounts = counts;
         displayedReps = suggestedReps;
-        metric = Foundation.text(context, R.style.FitMetric, false);
-        metric.setText(Foundation.measurement(context.getString(R.string.result,
-                suggestedWeight.toPlainString(), suggestedReps)));
-        addView(metric);
-        TextView outcome = Foundation.text(context, R.style.FitBody, false);
-        outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        outcome.setVisibility(GONE);
-        addView(outcome);
 
-        LinearLayout options = new LinearLayout(context);
-        options.setOrientation(VERTICAL);
         edit = new Button(context, null, android.R.attr.borderlessButtonStyle);
-        edit.setText(context.getString(R.string.edit_weight, suggestedWeight.toPlainString()));
+        showWeight(suggestedWeight.toPlainString());
         edit.setMinHeight(touch);
         edit.setAllCaps(false);
-        edit.setTextAppearance(R.style.FitBody);
         edit.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
-        options.addView(edit);
+        edit.setPadding(0, 0, 0, 0);
+        addView(edit);
 
         weightLabel = Foundation.text(context, R.style.FitBody, false);
         weightLabel.setText(R.string.weight);
-        Foundation.add(options, weightLabel, R.dimen.space_medium);
+        addView(weightLabel);
         weight = new EditText(context);
         weight.setId(View.generateViewId());
         weightLabel.setLabelFor(weight.getId());
@@ -90,7 +91,7 @@ public final class SetInputView extends LinearLayout {
         weight.setMinHeight(touch);
         weight.setSelectAllOnFocus(true);
         weight.setText(suggestedWeight.toPlainString());
-        options.addView(weight);
+        addView(weight);
         weightLabel.setVisibility(GONE);
         weight.setVisibility(GONE);
 
@@ -99,29 +100,59 @@ public final class SetInputView extends LinearLayout {
         error.setText(R.string.invalid_weight);
         error.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         error.setVisibility(GONE);
-        options.addView(error);
-        edit.setOnClickListener(v -> {
-            boolean open = weight.getVisibility() != VISIBLE;
-            if (!open && !validWeight(weight.getText().toString())) {
+        addView(error);
+        InputMethodManager keyboard = context.getSystemService(InputMethodManager.class);
+        Runnable finishWeight = () -> {
+            if (!weight.isShown() || !edit.isEnabled()) return;
+            if (!validWeight(weight.getText().toString())) {
                 error.setVisibility(VISIBLE);
                 weight.requestFocus();
                 return;
             }
-            weightLabel.setVisibility(open ? VISIBLE : GONE);
-            weight.setVisibility(open ? VISIBLE : GONE);
-            edit.setText(open ? context.getString(R.string.editing_weight)
-                    : context.getString(R.string.edit_weight, weight.getText().toString()));
-            if (!open) applyDeferredIfIdle();
+            keyboard.hideSoftInputFromWindow(weight.getWindowToken(), 0);
+            weightLabel.setVisibility(GONE);
+            weight.setVisibility(GONE);
+            showWeight(weight.getText().toString());
+            applyDeferredIfIdle();
+            revealCounts();
+        };
+        edit.setOnClickListener(v -> {
+            if (weight.getVisibility() == VISIBLE) {
+                finishWeight.run();
+            } else {
+                weightLabel.setVisibility(VISIBLE);
+                weight.setVisibility(VISIBLE);
+                edit.setTextAppearance(R.style.FitBody);
+                edit.setText(R.string.editing_weight);
+                weight.requestFocus();
+                weight.post(() -> {
+                    if (weight.hasFocus()) keyboard.showSoftInput(weight, 0);
+                });
+            }
         });
+        weight.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        weight.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            finishWeight.run();
+            return true;
+        });
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            weight.setOnApplyWindowInsetsListener(new OnApplyWindowInsetsListener() {
+                private boolean editing;
+
+                @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    boolean visible = insets.isVisible(WindowInsets.Type.ime());
+                    if (editing && !visible && weight.hasFocus() && hasWindowFocus()) weight.post(finishWeight);
+                    editing = visible && weight.hasFocus();
+                    return insets;
+                }
+            });
+        }
         weight.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 editedWeight = true;
                 error.setVisibility(GONE);
-                if (validWeight(s.toString())) {
-                    metric.setText(Foundation.measurement(context.getString(R.string.result,
-                            s.toString(), displayedReps)));
-                }
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
@@ -132,7 +163,6 @@ public final class SetInputView extends LinearLayout {
         partial.setText(R.string.partial);
         partial.setTextAppearance(R.style.FitBody);
         partial.setMinHeight(touch);
-        options.addView(partial);
         partialCount = new Spinner(context);
         partialCount.setContentDescription(context.getString(R.string.partial_amount));
         partialCount.setMinimumHeight(touch);
@@ -150,7 +180,6 @@ public final class SetInputView extends LinearLayout {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         partialCount.setAdapter(adapter);
         partialCount.setVisibility(GONE);
-        options.addView(partialCount);
         partialCount.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 partialCount.setContentDescription(context.getString(R.string.partial_value, position + 1));
@@ -159,6 +188,11 @@ public final class SetInputView extends LinearLayout {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         partial.setOnCheckedChangeListener((button, checked) -> {
+            // Keep the draft when moving to the picker, without reopening the keypad on return.
+            if (checked && weight.hasFocus()) {
+                weight.clearFocus();
+                keyboard.hideSoftInputFromWindow(weight.getWindowToken(), 0);
+            }
             partialCount.setVisibility(checked ? VISIBLE : GONE);
             if (!checked) {
                 partialCount.setSelection(0);
@@ -167,11 +201,23 @@ public final class SetInputView extends LinearLayout {
             updateEnabledCounts();
         });
 
-        Foundation.add(this, options, R.dimen.space_small);
-        TextView title = Foundation.text(context, R.style.FitHeading, true);
-        title.setText(R.string.actual);
-        Foundation.add(this, title, R.dimen.space_small);
+        // The hint still determines the minimum height when a shorter result takes its place.
+        FrameLayout message = new FrameLayout(context);
+        hint = Foundation.text(context, R.style.FitLabel, false);
+        hint.setText(R.string.tap_to_record);
+        message.addView(hint);
+        outcome = Foundation.text(context, R.style.FitLabel, false);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            hint.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+            outcome.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
+        outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        outcome.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        outcome.setVisibility(GONE);
+        message.addView(outcome);
+        addView(message);
         Button other = new Button(context);
+        Foundation.setAction(other, false, R.style.FitBody, R.dimen.touch);
         submit = count -> {
             if (pending != null || android.os.SystemClock.uptimeMillis() < nextInputAt) return;
             String value = weight.getText().toString();
@@ -197,17 +243,18 @@ public final class SetInputView extends LinearLayout {
                         partial.setEnabled(true);
                         partialCount.setEnabled(true);
                         if (saved) {
+                            if (weight.hasFocus()) keyboard.hideSoftInputFromWindow(weight.getWindowToken(), 0);
                             nextInputAt = duplicateWindowEnd;
                             long remaining = nextInputAt - android.os.SystemClock.uptimeMillis();
                             if (remaining > 0) postDelayed(SetInputView.this::updateEnabledCounts, remaining);
-                            edit.setText(context.getString(R.string.edit_weight, kilograms.toPlainString()));
+                            showWeight(kilograms.toPlainString());
                             weight.setVisibility(GONE);
                             weightLabel.setVisibility(GONE);
                             partial.setChecked(false);
                             editedWeight = false;
                             if (deferredUpdate || dailyTarget) useRecommendation();
                             if (undoWeight != null) restoreAfterUndo(undoWeight);
-                            outcome.setVisibility(GONE);
+                            showProgress(completedSets);
                         } else {
                             outcome.setTextColor(context.getColor(R.color.error));
                             outcome.setText(R.string.save_failed);
@@ -218,6 +265,7 @@ public final class SetInputView extends LinearLayout {
                     });
                 }
             };
+            hint.setVisibility(INVISIBLE);
             outcome.setTextColor(context.getColor(R.color.muted));
             outcome.setText(R.string.saving);
             outcome.setVisibility(VISIBLE);
@@ -247,8 +295,52 @@ public final class SetInputView extends LinearLayout {
             });
             dialog.show();
         });
-        addView(other);
+        LinearLayout options = new LinearLayout(context);
+        if (getResources().getConfiguration().fontScale > 1.5f
+                || getResources().getConfiguration().screenWidthDp < 350) {
+            options.setOrientation(VERTICAL);
+            options.addView(other);
+            options.addView(partial);
+        } else {
+            options.setBaselineAligned(false);
+            options.addView(other, new LayoutParams(0, -2, 1));
+            LayoutParams switchCell = new LayoutParams(0, -2, 1);
+            switchCell.setMarginStart(Foundation.size(context, R.dimen.space_small));
+            options.addView(partial, switchCell);
+        }
+        Foundation.add(this, options, R.dimen.space_small);
+        addView(partialCount);
+    }
 
+    void showProgress(int sets) {
+        completedSets = sets;
+        if (pending != null) return;
+        hint.setVisibility(sets > 0 ? INVISIBLE : VISIBLE);
+        outcome.setVisibility(sets > 0 ? VISIBLE : GONE);
+        if (sets > 0) {
+            outcome.setTextColor(getContext().getColor(R.color.active));
+            outcome.setText(getContext().getString(R.string.set_progress, sets));
+        }
+    }
+
+    private void revealCounts() {
+        countRows.post(() -> countRows.requestRectangleOnScreen(
+                new android.graphics.Rect(0, 0, countRows.getWidth(), countRows.getHeight()), true));
+    }
+
+    private void showWeight(String value) {
+        edit.setTextAppearance(R.style.FitMetric);
+        String label = getContext().getString(R.string.edit_weight, value);
+        SpannableString text = withUnit(label, value.length());
+        text.setSpan(new android.text.style.UnderlineSpan(), label.lastIndexOf('\u2003') + 1, text.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        edit.setText(text);
+    }
+
+    private static SpannableString withUnit(String label, int end) {
+        SpannableString text = new SpannableString(label);
+        text.setSpan(new RelativeSizeSpan(0.55f), end, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return text;
     }
 
     void restoreAfterUndo(String kilograms) {
@@ -262,7 +354,7 @@ public final class SetInputView extends LinearLayout {
         if (hasDraft()) return;
         weight.setText(kilograms);
         editedWeight = false;
-        edit.setText(getContext().getString(R.string.edit_weight, kilograms));
+        showWeight(kilograms);
     }
 
     Bundle saveDraft() {
@@ -288,8 +380,12 @@ public final class SetInputView extends LinearLayout {
         boolean open = draft.getBoolean("weightOpen");
         weightLabel.setVisibility(open ? VISIBLE : GONE);
         weight.setVisibility(open ? VISIBLE : GONE);
-        edit.setText(open ? getContext().getString(R.string.editing_weight)
-                : getContext().getString(R.string.edit_weight, value));
+        if (open) {
+            edit.setTextAppearance(R.style.FitBody);
+            edit.setText(R.string.editing_weight);
+        } else {
+            showWeight(value);
+        }
         int segment = draft.getInt("partialReps");
         if (segment > 0) {
             partial.setChecked(true);
@@ -329,7 +425,7 @@ public final class SetInputView extends LinearLayout {
         String kg = nextWeight.toPlainString();
         weight.setText(kg);
         editedWeight = false;
-        edit.setText(getContext().getString(R.string.edit_weight, kg));
+        showWeight(kg);
         updateEnabledCounts();
     }
 
@@ -339,23 +435,34 @@ public final class SetInputView extends LinearLayout {
         choices.clear();
         countRows.removeAllViews();
         LinearLayout row = null;
-        int columns = getResources().getConfiguration().fontScale > 1.3f
-                || getResources().getConfiguration().screenWidthDp < 350 ? 1 : 2;
-        for (int i = 0; i < counts.length; i++) {
-            int count = counts[i];
-            if (i % columns == 0) {
+        int columns = getResources().getConfiguration().fontScale > 1.5f
+                || getResources().getConfiguration().screenWidthDp < 350 ? 2 : 3;
+        int alternative = 0;
+        for (int count : counts) {
+            boolean recommended = count == displayedReps;
+            Button choice = new Button(context);
+            choice.setTag(count);
+            choice.setAllCaps(false);
+            choice.setText(recommended
+                    ? withUnit(context.getString(R.string.recommended, count), Integer.toString(count).length())
+                    : context.getString(R.string.rep, count));
+            if (recommended) Foundation.setAction(choice, true, R.style.FitMetric, R.dimen.recommended_touch);
+            else Foundation.repAction(choice, false);
+            choice.setOnClickListener(button -> submit.accept(count));
+            choices.add(choice);
+            if (recommended) {
+                LayoutParams primary = new LayoutParams(-1, -2);
+                primary.topMargin = Foundation.size(context, R.dimen.space_small);
+                countRows.addView(choice, 0, primary);
+                continue;
+            }
+            if (alternative++ % columns == 0) {
                 row = new LinearLayout(context);
                 countRows.addView(row);
             }
-            Button choice = new Button(context);
-            choice.setTag(count);
-            choice.setText(context.getString(count == displayedReps ? R.string.recommended : R.string.rep, count));
-            Foundation.repAction(choice, count == displayedReps);
-            choice.setOnClickListener(button -> submit.accept(count));
-            choices.add(choice);
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             cell.topMargin = Foundation.size(context, R.dimen.space_small);
-            if (i % columns != 0) cell.setMarginStart(Foundation.size(context, R.dimen.space_small));
+            if (row.getChildCount() != 0) cell.setMarginStart(Foundation.size(context, R.dimen.space_small));
             row.addView(choice, cell);
         }
     }

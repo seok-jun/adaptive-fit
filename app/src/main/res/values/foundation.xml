@@ -13,15 +13,17 @@
     <dimen name="page_margin">20dp</dimen>
     <string name="preview_title">세트 기록 예시</string>
     <string name="exercise">레그 프레스</string>
-    <string name="plan">다음 세트 · 예정</string>
-    <string name="edit_weight">무게 변경 · %1$s kg</string>
-    <string name="editing_weight">무게 변경 닫기</string>
+    <string name="plan">다음 세트</string>
+    <string name="edit_weight">%1$s\u00a0kg\u2003무게 변경</string>
+    <string name="editing_weight">무게 적용</string>
+    <string name="tap_to_record">횟수를 누르면 바\u2060로 저장돼요</string>
+    <string name="set_progress">이 종목 %1$d\u2060세\u2060트 완료</string>
     <string name="weight">이번 세트 무게 (kg)</string>
     <string name="invalid_weight">0 이상의 무게를 입력하세요.</string>
     <string name="saving">세트를 기록하는 중…</string>
-    <string name="save_failed">세트를 기록하지 못했습니다. 같은 횟수를 눌러 다시 시도하세요.</string>
+    <string name="save_failed">저장 실패 · 다\u2060시 눌러 주세요</string>
     <color name="control_track">#E2E9E3</color>
-    <string name="partial">마지막 구간 반복</string>
+    <string name="partial">구간 반복</string>
     <string name="partial_amount">구간 반복 횟수</string>
     <string name="rep">%1$d회</string>
     <string name="recommended">%1$d회 · 추천</string>
@@ -39,6 +41,7 @@
     <color name="disabled_surface">#E4E6E3</color>
     <dimen name="radius_control">12dp</dimen>
     <dimen name="rep_touch">56dp</dimen>
+    <dimen name="recommended_touch">72dp</dimen>
     <style name="FitBody" parent="@android:style/TextAppearance.Material.Body1">
         <item name="android:textSize">16sp</item><item name="android:textColor">@color/ink</item>
     </style>

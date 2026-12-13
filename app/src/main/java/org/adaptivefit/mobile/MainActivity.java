@@ -172,8 +172,12 @@ public final class MainActivity extends AppThemeActivity {
         page.setFocusableInTouchMode(true);
         Foundation.pad(page, R.dimen.page_margin);
         scroll.addView(page);
-        TextView heading = Foundation.text(this, R.style.FitTitle, true);
+        TextView heading = Foundation.text(this, exercise == null ? R.style.FitTitle : R.style.FitHeading, true);
         heading.setText(exercise == null ? getString(title) : exercise);
+        if (exercise != null) {
+            heading.setMaxLines(2);
+            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
         page.addView(heading);
         TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
     }
@@ -266,7 +270,7 @@ public final class MainActivity extends AppThemeActivity {
             TextView status = Foundation.text(this, R.style.FitBody, false);
             status.setTag("camera_outcome");
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            page.addView(status, 1);
+            page.addView(status, page.indexOfChild(coachView));
             status.setText(getString(outcome, name));
         }
     }
@@ -287,7 +291,7 @@ public final class MainActivity extends AppThemeActivity {
     private void setup() {
         EditText weight = field(R.string.initial_weight, InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText goal = field(R.string.goal, 0);
-        button(getString(R.string.start_sets), () -> {
+        Button start = button(getString(R.string.start_sets), () -> {
             BigDecimal kg;
             int reps;
             try {
@@ -310,41 +314,45 @@ public final class MainActivity extends AppThemeActivity {
                 Toast.makeText(this, R.string.setup_failed, Toast.LENGTH_LONG).show();
                 return;
             }
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(goal.getWindowToken(), 0);
             openExercise();
         });
+        Foundation.setAction(start, true, R.style.FitHeading, R.dimen.rep_touch);
     }
 
     private void openExercise() {
         openExercise(null);
     }
 
-    private void openExercise(Bundle draft) {
-        page(R.string.choose_exercise);
-        button(getString(R.string.choose_exercise), this::choose);
+    private void addExerciseActions() {
+        Button choose = button(getString(R.string.choose_exercise), this::choose);
+        Foundation.setAction(choose, false, R.style.FitBody, R.dimen.touch);
         if (cameraExercise) {
             button(getString(R.string.alias_remember), () -> new ExerciseAliasDialogs(this).remember(exercise))
                     .setTag("alias_remember");
         }
-        coachingButton();
-        coachView = new DefaultCoachView(this, false);
         page.addView(coachView);
+        coachingButton();
+        addFeedbackActions();
+    }
+
+    private void openExercise(Bundle draft) {
+        page(R.string.choose_exercise);
+        coachView = new DefaultCoachView(this, false);
         displayedDay = LocalDate.now();
         try (Cursor plan = store.plan(exercise)) {
             if (!plan.moveToFirst()) {
                 setup();
-                addFeedbackActions();
                 bindDefault();
+                addExerciseActions();
                 return;
             }
             fallbackWeight = new BigDecimal(plan.getString(0));
             fallbackReps = plan.getInt(1);
             latest = new LinearLayout(this);
-            latest.setOrientation(LinearLayout.VERTICAL);
+            latest.setGravity(android.view.Gravity.CENTER_VERTICAL);
             latest.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            page.addView(latest);
-            if (resumed) showLatest();
-            button(getString(R.string.history), this::history);
-            page.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
             LinearLayout recording = latest;
             setInput = new SetInputView(this, fallbackWeight, fallbackReps,
                     choices(fallbackReps), (kg, reps, partial, result) -> {
@@ -370,8 +378,12 @@ public final class MainActivity extends AppThemeActivity {
                         showLatest();
                         refreshFeedbackActions();
                     });
-            Foundation.add(page, setInput, R.dimen.space_medium);
+            Foundation.add(page, setInput, R.dimen.space_small);
             if (draft != null) setInput.restoreDraft(draft);
+            Foundation.add(page, latest, R.dimen.space_small);
+            if (resumed) showLatest();
+            Button history = button(getString(R.string.history), this::history);
+            Foundation.setAction(history, false, R.style.FitBody, R.dimen.touch);
             bindDefault();
         } catch (RuntimeException failure) {
             if (draft != null && setInput != null) {
@@ -381,7 +393,7 @@ public final class MainActivity extends AppThemeActivity {
             button(getString(R.string.feedback_retry), this::openExerciseWithDraft);
             Toast.makeText(this, R.string.coaching_read_failed, Toast.LENGTH_LONG).show();
         }
-        addFeedbackActions();
+        addExerciseActions();
     }
 
     @Override protected void onResume() {
@@ -638,31 +650,38 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void showLatest() {
-        if (latest == null) return;
+        if (latest == null || setInput == null) return;
         latest.removeAllViews();
         try (Cursor rows = store.latest(exercise)) {
             if (!rows.moveToFirst()) {
+                setInput.showProgress(0);
                 undoId = 0L;
                 return;
             }
             int sets = rows.getInt(3);
             WorkoutStore.SavedSet set = WorkoutStore.SavedSet.from(rows);
+            setInput.showProgress(sets);
             String status = set.current() ? getString(R.string.saved, sets) : pastWorkout(set.recordedAt());
             latest.addView(new SetRecordView(this, status,
-                    new BigDecimal(set.weight()), set.reps(), set.partial()));
+                    new BigDecimal(set.weight()), set.reps(), set.partial()),
+                    new LinearLayout.LayoutParams(0, -2, 1));
             if (!set.current() || (undoId != null && undoId != set.id())) {
                 undoId = 0L;
                 return;
             }
             undoId = set.id();
-            Button undo = new Button(this);
+            Button undo = new Button(this, null, android.R.attr.borderlessButtonStyle);
             undo.setText(R.string.set_undo);
+            undo.setTextAppearance(R.style.FitBody);
+            undo.setMinHeight(Foundation.size(this, R.dimen.touch));
+            undo.setTextColor(getColor(R.color.active));
             undo.setContentDescription(getString(R.string.set_undo_target, set.exercise(),
                     getString(R.string.result, set.weight(), set.reps())));
             undo.setTag("set_undo");
             undo.setOnClickListener(v -> undo(set, undo));
             latest.addView(undo);
         } catch (SQLiteException failure) {
+            setInput.showProgress(0);
             Button retry = new Button(this);
             retry.setText(R.string.retry_set_record);
             retry.setOnClickListener(v -> showLatest());

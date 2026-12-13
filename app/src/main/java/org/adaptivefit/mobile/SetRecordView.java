@@ -22,13 +22,14 @@ public final class SetRecordView extends LinearLayout {
     public SetRecordView(Context context, String label, BigDecimal kg, int count, int partial) {
         super(context);
         Foundation.card(this);
+        Foundation.pad(this, R.dimen.space_small);
         if (Build.VERSION.SDK_INT >= 28) setScreenReaderFocusable(true);
         else setFocusable(true);
-        TextView status = Foundation.text(context, R.style.FitBody, false);
+        TextView status = Foundation.text(context, R.style.FitLabel, false);
         status.setTextColor(context.getColor(R.color.active));
         status.setText(label);
         addView(status);
-        TextView total = Foundation.text(context, R.style.FitMetric, true);
+        TextView total = Foundation.text(context, R.style.FitHeading, true);
         total.setText(Foundation.measurement(context.getString(R.string.result, kg.toPlainString(), count)));
         addView(total);
         if (partial > 0) {
