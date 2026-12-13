@@ -29,6 +29,7 @@ public final class SetInputView extends LinearLayout {
     }
 
     private SaveResult pending;
+    private String undoWeight;
     private long nextInputAt;
     private final EditText weight;
     private final Switch partial;
@@ -205,12 +206,14 @@ public final class SetInputView extends LinearLayout {
                             partial.setChecked(false);
                             editedWeight = false;
                             if (deferredUpdate || dailyTarget) useRecommendation();
+                            if (undoWeight != null) restoreAfterUndo(undoWeight);
                             outcome.setVisibility(GONE);
                         } else {
                             outcome.setTextColor(context.getColor(R.color.error));
                             outcome.setText(R.string.save_failed);
                             applyDeferredIfIdle();
                         }
+                        undoWeight = null;
                         updateEnabledCounts();
                     });
                 }
@@ -246,6 +249,20 @@ public final class SetInputView extends LinearLayout {
         });
         addView(other);
 
+    }
+
+    void restoreAfterUndo(String kilograms) {
+        // A fast undo can run before the posted SaveResult restores today's recommendation.
+        if (pending != null) {
+            undoWeight = kilograms;
+            return;
+        }
+        nextInputAt = 0;
+        updateEnabledCounts();
+        if (hasDraft()) return;
+        weight.setText(kilograms);
+        editedWeight = false;
+        edit.setText(getContext().getString(R.string.edit_weight, kilograms));
     }
 
     Bundle saveDraft() {

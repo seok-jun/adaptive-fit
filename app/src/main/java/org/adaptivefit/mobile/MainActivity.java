@@ -17,7 +17,9 @@ import android.text.InputType;
 import android.view.View;
 import android.widget.*;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 
 public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
@@ -31,6 +33,9 @@ public final class MainActivity extends AppThemeActivity {
     private String exercise;
     private LinearLayout feedbackActions;
     private LinearLayout latest;
+    private AlertDialog setDialog;
+    // A fresh entry may offer the current row. Zero suppresses undo until a new save or entry.
+    private Long undoId;
     private AlertDialog discardDialog;
     private boolean openingCardio;
     private boolean awaitingCameraSelection;
@@ -74,6 +79,7 @@ public final class MainActivity extends AppThemeActivity {
             choose();
         } else {
             openExerciseWithDraft();
+            if (state != null && state.containsKey("undoId")) undoId = state.getLong("undoId");
         }
         if (inWorkoutTab()) TopLevelTabs.registerBack(this, this::backFromWorkout);
     }
@@ -108,6 +114,7 @@ public final class MainActivity extends AppThemeActivity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString(ACTIVE_EXERCISE, exercise);
+        if (undoId != null) state.putLong("undoId", undoId);
         state.putBoolean("cameraExercise", cameraExercise);
         state.putBoolean(CAMERA_PENDING, awaitingCameraSelection);
         Bundle activeDraft = setInput == null ? null : setInput.saveDraft();
@@ -142,12 +149,15 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     @Override protected void onDestroy() {
+        if (setDialog != null) setDialog.dismiss();
         defaultCoach.unbind();
         store.close();
         super.onDestroy();
     }
 
     private void page(int title) {
+        if (setDialog != null) setDialog.dismiss();
+        undoId = null;
         defaultCoach.unbind();
         coachView = null;
         latest = null;
@@ -335,8 +345,13 @@ public final class MainActivity extends AppThemeActivity {
             if (resumed) showLatest();
             button(getString(R.string.history), this::history);
             page.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
+            LinearLayout recording = latest;
             setInput = new SetInputView(this, fallbackWeight, fallbackReps,
                     choices(fallbackReps), (kg, reps, partial, result) -> {
+                        if (!active(recording)) {
+                            result.complete(false);
+                            return;
+                        }
                         try {
                             LocalDate today = LocalDate.now();
                             if (!today.equals(displayedDay)) {
@@ -346,7 +361,7 @@ public final class MainActivity extends AppThemeActivity {
                                     return;
                                 }
                             }
-                            store.record(exercise, kg, reps, partial);
+                            undoId = store.record(exercise, kg, reps, partial);
                         } catch (SQLiteException failure) {
                             result.complete(false);
                             return;
@@ -617,15 +632,36 @@ public final class MainActivity extends AppThemeActivity {
         return getString(R.string.past_workout, day);
     }
 
+    private boolean active(LinearLayout recording) {
+        return resumed && !isFinishing() && !isDestroyed() && recording != null
+                && recording == latest && recording.isAttachedToWindow();
+    }
+
     private void showLatest() {
         if (latest == null) return;
         latest.removeAllViews();
         try (Cursor rows = store.latest(exercise)) {
-            if (!rows.moveToFirst()) return;
+            if (!rows.moveToFirst()) {
+                undoId = 0L;
+                return;
+            }
             int sets = rows.getInt(3);
-            String status = sets > 0 ? getString(R.string.saved, sets) : pastWorkout(rows.getLong(4));
+            WorkoutStore.SavedSet set = WorkoutStore.SavedSet.from(rows);
+            String status = set.current() ? getString(R.string.saved, sets) : pastWorkout(set.recordedAt());
             latest.addView(new SetRecordView(this, status,
-                    new BigDecimal(rows.getString(0)), rows.getInt(1), rows.getInt(2)));
+                    new BigDecimal(set.weight()), set.reps(), set.partial()));
+            if (!set.current() || (undoId != null && undoId != set.id())) {
+                undoId = 0L;
+                return;
+            }
+            undoId = set.id();
+            Button undo = new Button(this);
+            undo.setText(R.string.set_undo);
+            undo.setContentDescription(getString(R.string.set_undo_target, set.exercise(),
+                    getString(R.string.result, set.weight(), set.reps())));
+            undo.setTag("set_undo");
+            undo.setOnClickListener(v -> undo(set, undo));
+            latest.addView(undo);
         } catch (SQLiteException failure) {
             Button retry = new Button(this);
             retry.setText(R.string.retry_set_record);
@@ -634,24 +670,75 @@ public final class MainActivity extends AppThemeActivity {
         }
     }
 
-    private void history() {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(R.string.history);
-        try (Cursor rows = store.history(exercise)) {
-            String[] entries = new String[rows.getCount()];
-            while (rows.moveToNext()) {
-                int reps = rows.getInt(1), partial = rows.getInt(2);
-                String workout = rows.getInt(4) == 1 ? getString(R.string.current_workout)
-                        : pastWorkout(rows.getLong(3));
-                String entry = workout + "\n" + getString(R.string.result, rows.getString(0), reps);
-                if (partial > 0) entry += "\n" + getString(R.string.mixed, reps - partial, partial);
-                entries[rows.getPosition()] = entry;
-            }
-            if (entries.length == 0) dialog.setMessage(R.string.no_sets);
-            else dialog.setItems(entries, null);
+    private void undo(WorkoutStore.SavedSet set, Button button) {
+        if (!button.isEnabled() || button.getParent() != latest || !active(latest)) return;
+        button.setEnabled(false);
+        boolean removed;
+        try {
+            removed = store.undo(set);
         } catch (SQLiteException failure) {
-            dialog.setMessage(R.string.coaching_read_failed)
+            button.setEnabled(true);
+            Toast.makeText(this, R.string.set_undo_failed, Toast.LENGTH_LONG).show();
+            return;
+        }
+        undoId = 0L;
+        if (removed) setInput.restoreAfterUndo(set.weight());
+        else Toast.makeText(this, R.string.set_changed, Toast.LENGTH_LONG).show();
+        showLatest();
+        refreshFeedbackActions();
+    }
+
+    private void showSetDialog(AlertDialog dialog) {
+        if (setDialog != null) setDialog.dismiss();
+        setDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (setDialog == dialog) setDialog = null;
+        });
+        dialog.show();
+    }
+
+    private void history() {
+        if (latest == null || !active(latest)) return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(R.string.history)
+                .setPositiveButton(R.string.set_close, null);
+        try (Cursor rows = store.history(exercise)) {
+            List<WorkoutStore.SavedSet> sets = new ArrayList<>();
+            while (rows.moveToNext()) sets.add(WorkoutStore.SavedSet.from(rows));
+            if (sets.isEmpty()) builder.setMessage(R.string.no_sets);
+            else builder.setAdapter(new SetRecordView.History(sets, this::editSet), null);
+        } catch (SQLiteException failure) {
+            builder.setMessage(R.string.set_read_failed)
                     .setNegativeButton(R.string.retry_set_record, (ignored, which) -> history());
         }
-        dialog.setPositiveButton(android.R.string.ok, null).show();
+        showSetDialog(builder.create());
+    }
+
+    private void editSet(WorkoutStore.SavedSet set) {
+        if (setDialog == null || !setDialog.isShowing() || !active(latest)) return;
+        SetRecordView.Editor editor = new SetRecordView.Editor(this, set);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.set_edit_title)
+                .setView(editor)
+                .setNegativeButton(R.string.set_cancel, null)
+                .setPositiveButton(R.string.set_save, null).create();
+        showSetDialog(dialog);
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setOnClickListener(v -> {
+            if (dialog != setDialog || !dialog.isShowing() || !active(latest) || !save.isEnabled()) return;
+            SetRecordView.Values values = editor.validated();
+            if (values == null) return;
+            save.setEnabled(false);
+            boolean saved;
+            try {
+                saved = store.edit(set, values.weight(), values.reps(), values.partial());
+            } catch (SQLiteException failure) {
+                save.setEnabled(true);
+                editor.writeFailed();
+                return;
+            }
+            showLatest();
+            refreshFeedbackActions();
+            history();
+            if (!saved) Toast.makeText(this, R.string.set_changed, Toast.LENGTH_LONG).show();
+        });
     }
 }

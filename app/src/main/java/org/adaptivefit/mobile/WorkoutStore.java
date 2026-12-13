@@ -276,26 +276,131 @@ final class WorkoutStore extends SQLiteOpenHelper {
         });
     }
 
-    void record(String exercise, BigDecimal weight, int reps, int partial) {
+    private static ContentValues setValues(BigDecimal weight, int reps, int partial) {
+        if (weight.signum() < 0 || reps < 1 || reps > 100 || partial < 0 || partial > reps) {
+            throw new IllegalArgumentException("Invalid set values");
+        }
         ContentValues values = new ContentValues();
-        values.put("exercise", exercise);
         values.put("weight", weight.toPlainString());
         values.put("reps", reps);
         values.put("partial", partial);
+        return values;
+    }
+
+    long record(String exercise, BigDecimal weight, int reps, int partial) {
+        ContentValues values = setValues(weight, reps, partial);
+        values.put("exercise", exercise);
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
+            Corrections state = corrections(db);
             long session = id(db, OPEN_WEIGHT);
             if (session == 0) {
                 ContentValues start = new ContentValues();
+                session = next(Math.max(state.deletedSession(), id(db, "SELECT MAX(id) FROM workout_session")));
+                start.put("id", session);
                 start.put("kind", "weight");
                 start.put("request_key", java.util.UUID.randomUUID().toString());
-                session = db.insertOrThrow("workout_session", null, start);
+                if (db.insertOrThrow("workout_session", null, start) != session) {
+                    throw new SQLiteException("Missing weight session");
+                }
             }
+            long set = next(Math.max(state.deletedSet(), id(db, "SELECT MAX(id) FROM actual")));
+            values.put("id", set);
             values.put("session_id", session);
             values.put("recorded_at", System.currentTimeMillis());
-            db.insertOrThrow("actual", null, values);
+            long inserted = db.insertOrThrow("actual", null, values);
+            if (inserted != set) throw new SQLiteException("Missing set");
             db.setTransactionSuccessful();
+            return inserted;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    // SQLite can reuse the largest deleted rowid. A citation or a delayed finish must never
+    // resolve to its replacement. A revision also rejects an edit after a change and reversal.
+    private record Corrections(long revision, long deletedSet, long deletedSession) {}
+
+    private static long next(long value) {
+        if (value == Long.MAX_VALUE) throw new SQLiteException("No more workout identifiers");
+        return value + 1;
+    }
+
+    private static Corrections corrections(SQLiteDatabase db) {
+        if (id(db, "SELECT COUNT(*) FROM sqlite_master WHERE name='set_correction'") == 0) {
+            return new Corrections(0, 0, 0);
+        }
+        try (Cursor row = db.rawQuery("SELECT slot,revision,deleted_set,deleted_session FROM set_correction", null)) {
+            if (row.getCount() != 1 || !row.moveToFirst() || row.getLong(0) != 1 || row.getLong(1) < 1
+                    || row.getLong(2) < 0 || row.getLong(3) < 0) {
+                throw new SQLiteException("Invalid set correction state");
+            }
+            for (int i = 0; i < row.getColumnCount(); i++) {
+                if (row.getType(i) != Cursor.FIELD_TYPE_INTEGER) throw new SQLiteException("Invalid correction key");
+            }
+            return new Corrections(row.getLong(1), row.getLong(2), row.getLong(3));
+        }
+    }
+
+    private static void advance(SQLiteDatabase db, Corrections before, long deletedSet, long deletedSession) {
+        ContentValues values = new ContentValues();
+        values.put("revision", next(before.revision()));
+        values.put("deleted_set", Math.max(before.deletedSet(), deletedSet));
+        values.put("deleted_session", Math.max(before.deletedSession(), deletedSession));
+        if (before.revision() == 0) {
+            db.execSQL("CREATE TABLE set_correction (slot INTEGER PRIMARY KEY CHECK(slot=1), "
+                    + "revision INTEGER NOT NULL, deleted_set INTEGER NOT NULL, deleted_session INTEGER NOT NULL)");
+            values.put("slot", 1);
+            if (db.insertOrThrow("set_correction", null, values) != 1) throw new SQLiteException("Missing state");
+        } else if (db.update("set_correction", values, "slot=1", null) != 1) {
+            throw new SQLiteException("Correction not recorded");
+        }
+    }
+
+    record SavedSet(long id, String exercise, String weight, int reps, int partial, long recordedAt,
+                    Long session, boolean current, long revision) {
+        static SavedSet from(Cursor row) {
+            return new SavedSet(row.getLong(5), row.getString(8), row.getString(0), row.getInt(1), row.getInt(2),
+                    row.getLong(row.getColumnIndexOrThrow("recorded_at")), row.isNull(6) ? null : row.getLong(6),
+                    row.getInt(row.getColumnIndex("sets") >= 0 ? 3 : 4) > 0, row.getLong(7));
+        }
+    }
+
+    boolean edit(SavedSet shown, BigDecimal weight, int reps, int partial) {
+        return correct(shown, setValues(weight, reps, partial));
+    }
+
+    boolean undo(SavedSet shown) {
+        return correct(shown, null);
+    }
+
+    /** False means the snapshot expired. Write failures throw and roll back the whole correction. */
+    private boolean correct(SavedSet shown, ContentValues edit) {
+        SQLiteDatabase db = getWritableDatabase();
+        String[] key = {Long.toString(shown.id())};
+        db.beginTransaction();
+        try {
+            Corrections before = corrections(db);
+            try (Cursor current = db.rawQuery(historyQuery(VERSION, before.revision()) + " WHERE id=?", key)) {
+                if (!current.moveToFirst() || !shown.equals(SavedSet.from(current))) return false;
+            }
+            if (edit != null) {
+                if (db.update("actual", edit, "id=?", key) != 1) throw new SQLiteException("Set not edited");
+                advance(db, before, 0, 0);
+            } else {
+                if (!shown.current()) return false;
+                String session = Long.toString(shown.session());
+                if (shown.id() != id(db, "SELECT MAX(id) FROM actual WHERE exercise=? AND session_id=?",
+                        shown.exercise(), session)) return false;
+                if (db.delete("actual", "id=?", key) != 1) throw new SQLiteException("Set not removed");
+                boolean empty = id(db, "SELECT COUNT(*) FROM actual WHERE session_id=?", session) == 0;
+                if (empty && db.delete("workout_session", "id=? AND kind='weight' AND ended_at IS NULL",
+                        new String[]{session}) != 1) throw new SQLiteException("Empty workout not removed");
+                advance(db, before, shown.id(), empty ? shown.session() : 0);
+            }
+            db.setTransactionSuccessful();
+            return true;
         } finally {
             db.endTransaction();
         }
@@ -555,29 +660,42 @@ final class WorkoutStore extends SQLiteOpenHelper {
     /** The last set of this exercise in the open workout, or a historical set with sets=0. */
     Cursor latest(String exercise) {
         return read((db, version) -> {
-            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "sets", "recorded_at"});
+            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "sets",
+                    "recorded_at", "id", "session_id", "revision", "exercise"});
             String[] args = {exercise};
+            String identity = identityColumns(version, corrections(db).revision());
             if (version >= 2) {
                 try (Cursor current = db.rawQuery("SELECT weight, reps, partial, "
                         + "(SELECT COUNT(*) FROM actual WHERE session_id=a.session_id AND exercise=a.exercise) AS sets, "
-                        + "recorded_at FROM actual a WHERE exercise=? AND session_id=(" + OPEN_WEIGHT + ") "
+                        + "recorded_at" + identity + " FROM actual a WHERE exercise=? AND session_id=(" + OPEN_WEIGHT + ") "
                         + "ORDER BY id DESC LIMIT 1", args)) {
                     if (current.getCount() != 0) return copyRows(current);
                 }
             }
-            try (Cursor past = db.rawQuery("SELECT weight, reps, partial, 0 AS sets, recorded_at "
+            try (Cursor past = db.rawQuery("SELECT weight, reps, partial, 0 AS sets, recorded_at" + identity + " "
                     + "FROM actual WHERE exercise=? ORDER BY id DESC LIMIT 1", args)) {
                 return copyRows(past);
             }
         });
     }
 
+    private static String identityColumns(int version, long revision) {
+        return ",id," + (version < 2 ? "NULL AS session_id" : "session_id") + ","
+                + revision + " AS revision,exercise";
+    }
+
+    private static String historyQuery(int version, long revision) {
+        String current = version < 2 ? "0" : "CASE WHEN session_id=(" + OPEN_WEIGHT + ") THEN 1 ELSE 0 END";
+        return "SELECT weight,reps,partial,recorded_at," + current + " AS in_workout"
+                + identityColumns(version, revision) + " FROM actual";
+    }
+
     Cursor history(String exercise) {
         return read((db, version) -> {
-            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "recorded_at", "in_workout"});
-            String current = version < 2 ? "0" : "CASE WHEN session_id=(" + OPEN_WEIGHT + ") THEN 1 ELSE 0 END";
-            try (Cursor sets = db.rawQuery("SELECT weight, reps, partial, recorded_at, " + current
-                    + " AS in_workout FROM actual WHERE exercise=? ORDER BY id DESC", new String[]{exercise})) {
+            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "recorded_at",
+                    "in_workout", "id", "session_id", "revision", "exercise"});
+            try (Cursor sets = db.rawQuery(historyQuery(version, corrections(db).revision())
+                    + " WHERE exercise=? ORDER BY id DESC", new String[]{exercise})) {
                 return copyRows(sets);
             }
         });
