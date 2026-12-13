@@ -217,7 +217,6 @@ public final class SetInputView extends LinearLayout {
             outcome.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
             retrySize.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
         }
-        outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         hint.setGravity(android.view.Gravity.CENTER_VERTICAL);
         outcome.setGravity(android.view.Gravity.CENTER_VERTICAL);
         outcome.setVisibility(GONE);
@@ -261,8 +260,9 @@ public final class SetInputView extends LinearLayout {
                             editedWeight = false;
                             if (deferredUpdate || dailyTarget) useRecommendation();
                             if (undoWeight != null) restoreAfterUndo(undoWeight);
-                            showProgress(completedSets);
+                            renderProgress(undoWeight == null);
                         } else {
+                            outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
                             outcome.setTextColor(context.getColor(R.color.error));
                             outcome.setText(R.string.save_failed);
                             applyDeferredIfIdle();
@@ -273,6 +273,8 @@ public final class SetInputView extends LinearLayout {
                 }
             };
             hint.setVisibility(INVISIBLE);
+            outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_NONE);
+            outcome.setCompoundDrawablesRelative(null, null, null, null);
             outcome.setTextColor(context.getColor(R.color.muted));
             outcome.setText(R.string.saving);
             outcome.setVisibility(VISIBLE);
@@ -321,12 +323,21 @@ public final class SetInputView extends LinearLayout {
 
     void showProgress(int sets) {
         completedSets = sets;
-        if (pending != null) return;
-        hint.setVisibility(sets > 0 ? INVISIBLE : VISIBLE);
-        outcome.setVisibility(sets > 0 ? VISIBLE : GONE);
-        if (sets > 0) {
+        // The pending request posts its own result after the latest record has been read.
+        if (pending == null) renderProgress(false);
+    }
+
+    private void renderProgress(boolean saved) {
+        boolean recorded = completedSets > 0;
+        outcome.setAccessibilityLiveRegion(saved && recorded
+                ? ACCESSIBILITY_LIVE_REGION_POLITE : ACCESSIBILITY_LIVE_REGION_NONE);
+        hint.setVisibility(recorded ? INVISIBLE : VISIBLE);
+        outcome.setVisibility(recorded ? VISIBLE : GONE);
+        if (recorded) {
             outcome.setTextColor(getContext().getColor(R.color.active));
-            outcome.setText(getContext().getString(R.string.set_progress, sets));
+            Foundation.checkmark(outcome);
+            outcome.setText(saved && completedSets == 1 ? getContext().getString(R.string.first_set_saved)
+                    : getContext().getString(R.string.set_progress, completedSets));
         }
     }
 

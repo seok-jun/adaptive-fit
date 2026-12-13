@@ -96,7 +96,7 @@ final class GoalAchievementCard extends LinearLayout {
             String label = text(STATE_LABELS[state.ordinal()], total);
             summary.add(state == GoalAchievement.State.IN_PROGRESS
                     ? text(R.string.goal_achievement_spoken_today, total) : label);
-            TextView status = label(R.style.FitBody, label);
+            TextView status = label(state == GoalAchievement.State.MISSED ? R.style.FitLabel : R.style.FitBody, label);
             status.setTag("goal_achievement_state_" + state.name());
             overview.addView(status);
         });
@@ -113,8 +113,17 @@ final class GoalAchievementCard extends LinearLayout {
             addText(R.style.FitHeading, name, "goal_achievement_exercise");
             String count = text(cardio ? R.string.goal_achievement_minutes : R.string.goal_achievement_sets,
                     amount.met(), amount.target());
-            addText(R.style.FitBody, text(R.string.goal_achievement_row, count, percent(amount.ratio().percent())),
+            boolean reached = amount.met() == amount.target();
+            int row = reached ? R.string.goal_achievement_reached : R.string.goal_achievement_row;
+            TextView progress = addText(R.style.FitBody, text(row, count, percent(amount.ratio().percent())),
                     "goal_achievement_amount");
+            if (Build.VERSION.SDK_INT >= 29) {
+                progress.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+            }
+            if (reached) {
+                progress.setTextColor(getContext().getColor(R.color.active));
+                Foundation.checkmark(progress);
+            }
             Bar bar = new Bar(getContext(), amount.ratio().doubleValue(), cardio);
             addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT,
                     Foundation.size(getContext(), R.dimen.goal_achievement_bar_height)));

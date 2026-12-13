@@ -535,7 +535,7 @@ public final class MainActivity extends AppThemeActivity {
             fallbackReps = plan.getInt(1);
             latest = new LinearLayout(this);
             latest.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            latest.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            // SetInputView announces the result. This card remains available for manual review.
             LinearLayout recording = latest;
             setInput = new SetInputView(this, fallbackWeight, fallbackReps,
                     choices(fallbackReps), (kg, reps, partial, result) -> {

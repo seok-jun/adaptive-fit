@@ -553,6 +553,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 new Stop(target.getString(R.string.choose_exercise), true),
                 new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
                 new Stop(target.getString(R.string.home_volume), false),
+                new Stop("이번 주에 2일 운동했어요", false),
                 new Stop("2일", false), new Stop("2세트", false), new Stop("30분", false),
                 new Stop(target.getString(large ? R.string.home_volume_value_large : R.string.home_volume_value, number(1300)), false),
                 new Stop(target.getString(R.string.home_all_dates), true),

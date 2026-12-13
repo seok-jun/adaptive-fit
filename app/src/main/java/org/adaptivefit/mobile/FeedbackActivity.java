@@ -216,6 +216,7 @@ public final class FeedbackActivity extends AppThemeActivity {
             achievement.setTag("finish_achievement");
             achievement.setTextColor(getColor(R.color.active));
             achievement.setText(format.achievement(result.current()));
+            Foundation.checkmark(achievement);
             Foundation.add(column, achievement, R.dimen.space_small);
             if (weight) {
                 TextView volume = Foundation.text(this, R.style.FitMetric, false);

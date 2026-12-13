@@ -137,7 +137,12 @@ public final class SetInputFlowTest extends Instrumentation {
         tap(first);
         rows(1, "100", 8);
         Rect second = visible(tagged(8));
-        TextView progress = label(main.getString(R.string.set_progress, 1));
+        TextView progress = label(main.getString(R.string.first_set_saved));
+        View undo = tagged("set_undo");
+        check(screen.ui(() -> progress.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE
+                && progress.getCompoundDrawablesRelative()[0] != null
+                && ((View) undo.getParent()).getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_NONE),
+                "announce only the input result");
         check(screen.ui(() -> bounds(progress).height() == progress.getHeight()
                 && bounds(progress).bottom <= second.top), "visible progress above recommendation");
         screen.record("before=" + first + " after=" + second);
@@ -145,12 +150,16 @@ public final class SetInputFlowTest extends Instrumentation {
         capture("after");
         tap(first);
         rows(2, "100", 8);
-        label(main.getString(R.string.set_progress, 2));
-        View undo = tagged("set_undo");
-        screen.revealInScrollViewport(undo);
-        tap(visible(undo));
+        TextView repeat = label(main.getString(R.string.set_progress, 2));
+        check(screen.ui(() -> repeat.getCompoundDrawablesRelative()[0] != null
+                && repeat.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE), "repeat saved");
+        View cancel = tagged("set_undo");
+        screen.revealInScrollViewport(cancel);
+        tap(visible(cancel));
         rows(1, "100", 8);
-        label(main.getString(R.string.set_progress, 1));
+        TextView remaining = label(main.getString(R.string.set_progress, 1));
+        check(screen.ui(() -> remaining.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_NONE),
+                "undo must not repeat first save");
     }
 
     private void keyboard(boolean shown) throws Exception {
@@ -178,6 +187,8 @@ public final class SetInputFlowTest extends Instrumentation {
             tap(seven);
             rows(1, "100", 8);
             TextView error = label(main.getString(R.string.save_failed));
+            check(screen.ui(() -> error.getCompoundDrawablesRelative()[0] == null
+                    && error.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE), "error only");
             check(screen.ui(() -> bounds(error).height() == error.getHeight()), "visible retry guidance");
             check(seven.equals(visible(tagged(7))), "retry moved");
             capture("retry");

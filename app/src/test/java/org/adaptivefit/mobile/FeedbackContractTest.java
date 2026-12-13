@@ -238,7 +238,14 @@ public class FeedbackContractTest {
         String summary = text.summary(r);
         assertFalse(summary.contains("체중 차이"));
         assertFalse(summary.contains("세트"));
-        assertTrue(summary.contains("이전 기간과 비교할 기록이 아직 없어요."));
+        assertTrue(summary.contains("유산소 25분"));
+        assertFalse(summary.contains("이전 기간과 비교할 기록이 아직 없어요."));
+        assertFalse(summary.contains("비교 기간"));
+        String first = text.summary(result(null, singleSet(8), empty, NONE));
+        assertTrue(first.contains("웨이트 1세트"));
+        assertFalse(first.contains("비교"));
+        assertFalse(first.contains("체중"));
+        assertTrue(text.summary(result(null, empty, empty, NONE)).contains("이전 기간과 비교할 기록이 아직 없어요."));
         assertTrue(text.summary(result(null, empty, empty, NONE)).contains("이 기간에는 체중 기록이 없어요."));
         assertNull(LocalFeedbackModel.classify(result(null, actuals(), empty, NONE), EXAMPLES));
         assertNull(LocalFeedbackModel.classify(result("loss", empty, empty, NONE), EXAMPLES));

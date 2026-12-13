@@ -177,6 +177,18 @@ final class DashboardHomeView extends ScrollView {
         boolean underway = today.inProgress() || today.hidden();
         title.setText(underway ? R.string.home_active
                 : today.recordedToday() ? R.string.home_today : R.string.home_title);
+        if (today.recordedToday() && !today.readError()) {
+            String progress;
+            if (today.minutes() == 0) {
+                progress = text(R.string.home_today_weight_progress, today.sets());
+            } else if (today.sets() == 0) {
+                progress = text(R.string.home_today_cardio_progress, today.minutes());
+            } else {
+                progress = text(R.string.home_today_both, text(R.string.home_today_sets, today.sets()),
+                        text(R.string.home_today_minutes, today.minutes()));
+            }
+            achievement(workout, progress);
+        }
         if (today.weight() != null) {
             DashboardHomeData.Weight weight = today.weight();
             if (weight.last() != null) detail(text(R.string.home_last_set, values(weight.last())), R.style.FitBody);
@@ -202,10 +214,6 @@ final class DashboardHomeView extends ScrollView {
         }
         if (today.hidden()) detail(text(R.string.home_hidden), R.style.FitBody);
         if (!underway && today.recordedToday()) {
-            String sets = text(R.string.home_today_sets, today.sets());
-            String minutes = text(R.string.home_today_minutes, today.minutes());
-            detail(today.sets() == 0 ? minutes : today.minutes() == 0 ? sets
-                    : text(R.string.home_today_both, sets, minutes), R.style.FitHeading);
             workoutAction(text(R.string.home_view_today), "home_today", true, viewToday);
         }
         if (today.readError()) detail(text(R.string.home_read_error), R.style.FitBody);
@@ -214,7 +222,7 @@ final class DashboardHomeView extends ScrollView {
         } else if (today.recordedToday()) {
             manualAction(R.string.home_record, false);
         } else {
-            if (!today.hasHistory()) detail(text(R.string.home_intro), R.style.FitBody);
+            detail(text(today.hasHistory() ? R.string.home_welcome_back : R.string.home_intro), R.style.FitBody);
             manualAction(today.hasHistory() ? R.string.home_start : R.string.home_first, true);
         }
         if (today.readError()) workoutAction(text(R.string.home_retry), "home_workout_retry", false, retry);
@@ -222,6 +230,15 @@ final class DashboardHomeView extends ScrollView {
 
     private String values(DashboardHomeData.SetValues set) {
         return text(R.string.result, set.weight(), set.reps());
+    }
+
+    private void achievement(LinearLayout parent, String value) {
+        TextView status = label(R.style.FitHeading, 0, false);
+        balanceLines(status);
+        status.setText(value);
+        status.setTextColor(getContext().getColor(R.color.active));
+        Foundation.checkmark(status);
+        Foundation.add(parent, status, R.dimen.space_small);
     }
 
     private void detail(String value, int style) {
@@ -373,6 +390,9 @@ final class DashboardHomeView extends ScrollView {
         DashboardHomeData.Totals current = value.current(), prior = value.previous();
         boolean active = current.activeDays() > 0;
         if (active) {
+            if (current.activeDays() > 1) {
+                achievement(volume.body, text(R.string.home_week_progress, current.activeDays()));
+            }
             LinearLayout metrics = new LinearLayout(getContext());
             metrics.setBaselineAligned(false);
             boolean stack = getResources().getConfiguration().fontScale > 1.3f;

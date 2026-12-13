@@ -28,6 +28,10 @@
     <string name="home_first">첫 운동 기록하기</string>
     <string name="home_start">운동 시작하기</string>
     <string name="home_intro">한 세트부터 시작해요.</string>
+    <string name="home_welcome_back">다시 만나 반가워요!</string>
+    <string name="home_today_weight_progress">오늘 %1$d\u2060세\u2060트를 해냈어요</string>
+    <string name="home_today_cardio_progress">오늘 유산소 운동을 %1$d\u2060분 했어요</string>
+    <string name="home_week_progress">이번 주에 %1$d일 운동했어요</string>
     <string name="home_active">운동 중</string>
     <string name="home_resume">%1$s 이어하기</string>
     <string name="home_cardio_resume">유산소 · %1$s 이어하기</string>

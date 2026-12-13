@@ -149,8 +149,8 @@ final class FeedbackText {
         lines.add(text(R.string.feedback_current, currentRange(r)));
         lines.add(r.current().hasWorkout() ? performance(r.current()) : text(R.string.feedback_empty));
         if (r.current().sets() > 0) lines.add(exercises(r.current()));
-        lines.add(measurements(r.weights()));
-        lines.add(comparison(r));
+        if (r.weights().first() != null || !r.current().hasWorkout()) lines.add(measurements(r.weights()));
+        if (r.compareSets() || r.compareMinutes() || !r.current().hasWorkout()) lines.add(comparison(r));
         return lines.toString();
     }
 
