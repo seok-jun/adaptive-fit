@@ -256,7 +256,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 "automatic request omitted day, goal or yesterday's plan");
         String prior = evidence(request, DailyGoals.totalRef(EXERCISE, yesterday));
         check(prior.contains("2세트") && prior.contains("14회") && prior.contains("1회"), "wrong yesterday facts");
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(goals.target(EXERCISE, today).sets() == 3 && goals.target(EXERCISE, yesterday).sets() == 4,
                 "automatic plan replaced previous day");
         check(calls.get() == 1 && actuals().equals(initial), "duplicated call or fake actual record");
@@ -269,7 +269,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
         choose(EXERCISE, true);
         awaitFeedback(CoachingStore.GROWTH);
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(calls.get() == 1, "saved weight coaching requested again");
         // Finish the weight race while its owning Activity is still in the foreground.
         checkManualPriority();
@@ -307,7 +307,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(request.exercise() == null && request.yesterdayTarget().minutes() == 30, "cardio request scope");
         String prior = evidence(request, DailyGoals.totalRef(null, yesterday));
         check(prior.contains("16분"), "prior cardio target treated as completed minutes");
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(goals.target(null, today).minutes() == 20 && actuals().equals(initial), "cardio goal wrote actuals");
         check(ui(() -> ((TextView) tagged("feedback_minutes")).getText().toString().equals("13")), "lost draft minutes");
         closeCoach();

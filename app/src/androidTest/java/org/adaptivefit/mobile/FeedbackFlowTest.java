@@ -383,7 +383,7 @@ public final class FeedbackFlowTest extends Instrumentation {
         awaitText("다시");
         legacy.edit().remove(date).commit();
         click("feedback_retry");
-        awaitText(date);
+        awaitText("2026년 1월 7일");
 
         // Completed receipts and subsequent draft must survive a real force-stop between invocations.
         String expired = workouts.newCardio();
