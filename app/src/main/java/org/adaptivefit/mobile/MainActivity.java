@@ -242,17 +242,21 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private Button button(String text, Runnable action) {
-        Button button = new Button(this);
-        button.setText(text);
-        button.setOnClickListener(v -> action.run());
+        Button button = chooserButton(text, false, action);
         Foundation.add(page, button, R.dimen.space_small);
         return button;
     }
 
     private void coachingButton() {
+        Button connection = coachView.findViewWithTag("default_coach_settings");
+        if (connection != null) {
+            Foundation.setAction(connection, false, R.style.FitBody, R.dimen.touch);
+            Foundation.actionIcon(connection, R.drawable.ic_tab_settings);
+        }
         button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, BodyProfileActivity.class)));
-        button(getString(R.string.coach_settings_title),
+        Button settings = button(getString(R.string.coach_settings_title),
                 () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
+        Foundation.actionIcon(settings, R.drawable.ic_tab_settings);
     }
 
     private void choose() {
@@ -294,8 +298,8 @@ public final class MainActivity extends AppThemeActivity {
         tools.setBackgroundColor(getColor(R.color.surface));
         int margin = Foundation.size(this, R.dimen.page_margin);
         tools.setPadding(margin, Foundation.size(this, R.dimen.space_small), margin, 0);
-        addTool(tools, R.string.camera_entry, android.R.drawable.ic_menu_camera, REQUEST_CAMERA_SELECTION);
-        addTool(tools, R.string.catalog_save_exercise, android.R.drawable.ic_menu_add, REQUEST_ADD);
+        addTool(tools, R.string.camera_entry, R.drawable.ic_tab_camera, REQUEST_CAMERA_SELECTION);
+        addTool(tools, R.string.catalog_save_exercise, R.drawable.ic_tab_add, REQUEST_ADD);
         // Put fixed actions within reach of screen-reader swipes even for a long list.
         scroll.setId(View.generateViewId());
         tools.getChildAt(0).setAccessibilityTraversalBefore(scroll.getId());
@@ -311,15 +315,7 @@ public final class MainActivity extends AppThemeActivity {
             startActivityForResult(request == REQUEST_ADD ? ExerciseCatalogActivity.forChooser(this)
                     : new Intent(this, CameraSelectionActivity.class), request);
         });
-        android.graphics.drawable.Drawable symbol = getDrawable(icon).mutate();
-        symbol.setTint(getColor(R.color.ink));
-        int size = Foundation.size(this, R.dimen.chooser_icon);
-        symbol.setBounds(0, 0, size, size);
-        if (getResources().getConfiguration().fontScale > 1.5f) {
-            tool.setCompoundDrawables(null, symbol, null, null);
-        } else {
-            tool.setCompoundDrawablesRelative(symbol, null, null, null);
-        }
+        Foundation.actionIcon(tool, icon);
         addCell(row, tool);
     }
 
@@ -577,8 +573,7 @@ public final class MainActivity extends AppThemeActivity {
             Foundation.add(page, latest, R.dimen.space_small);
             if (resumed) showLatest();
             addWeightActions();
-            Button history = button(getString(R.string.history), this::history);
-            Foundation.setAction(history, false, R.style.FitBody, R.dimen.touch);
+            button(getString(R.string.history), this::history);
             bindDefault();
         } catch (RuntimeException failure) {
             if (draft != null && setInput != null) {
@@ -650,14 +645,11 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void action(String tag, int title, Runnable handler) {
-        Button button = new Button(this);
+        Button button = chooserButton(getString(title), false, handler);
         button.setTag(tag);
-        button.setText(title);
         if (exercise == null) {
-            Foundation.setAction(button, false, R.style.FitBody, R.dimen.touch);
             button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
         }
-        button.setOnClickListener(v -> handler.run());
         Foundation.add(feedbackActions, button, R.dimen.space_small);
     }
 
@@ -773,10 +765,8 @@ public final class MainActivity extends AppThemeActivity {
         button.setSingleLine(false);
         button.setEllipsize(null);
         button.setText(label);
-        if (exercise == null) {
-            boolean resume = "feedback_resume_cardio".equals(tag);
-            Foundation.setAction(button, resume, R.style.FitBody, resume ? R.dimen.rep_touch : R.dimen.touch);
-        }
+        boolean resume = exercise == null && "feedback_resume_cardio".equals(tag);
+        Foundation.setAction(button, resume, R.style.FitBody, resume ? R.dimen.rep_touch : R.dimen.touch);
         button.setOnClickListener(view -> {
             if (resumed && !openingCardio && discardDialog == null && view.getParent() == feedbackActions) {
                 handler.run();
