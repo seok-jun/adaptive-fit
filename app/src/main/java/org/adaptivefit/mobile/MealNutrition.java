@@ -11,9 +11,10 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -90,9 +91,25 @@ final class MealNutrition {
     }
 
     synchronized List<Candidate> lookup(String name) throws IOException {
+        String query = searchName(name);
+        if (query.isEmpty()) return List.of();
         if (byName == null) byName = read();
-        List<Candidate> found = byName.get(MealLog.clean(name));
-        return found == null ? Collections.emptyList() : found;
+        List<Candidate> exact = new ArrayList<>();
+        List<Candidate> prefix = new ArrayList<>();
+        List<Candidate> contains = new ArrayList<>();
+        for (var entry : byName.entrySet()) {
+            String candidate = entry.getKey();
+            if (candidate.equals(query)) exact.addAll(entry.getValue());
+            else if (candidate.startsWith(query)) prefix.addAll(entry.getValue());
+            else if (candidate.contains(query)) contains.addAll(entry.getValue());
+        }
+        exact.addAll(prefix);
+        exact.addAll(contains);
+        return List.copyOf(exact);
+    }
+
+    private static String searchName(String name) {
+        return MealLog.clean(name).replace('_', ' ').toLowerCase(Locale.ROOT);
     }
 
     private Map<String, List<Candidate>> read() throws IOException {
@@ -100,12 +117,12 @@ final class MealNutrition {
              var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()
                      .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)))) {
             if (!HEADER.equals(reader.readLine())) throw new IOException("Nutrition catalog header");
-            Map<String, List<Candidate>> index = new HashMap<>();
+            Map<String, List<Candidate>> index = new LinkedHashMap<>();
             Set<String> ids = new HashSet<>();
             for (String line; (line = reader.readLine()) != null;) {
                 Candidate candidate = parse(line);
                 if (candidate == null || !ids.add(candidate.id())) continue;
-                index.computeIfAbsent(candidate.name(), name -> new ArrayList<>()).add(candidate);
+                index.computeIfAbsent(searchName(candidate.name()), name -> new ArrayList<>()).add(candidate);
             }
             if (index.isEmpty()) throw new IOException("Empty nutrition catalog");
             index.replaceAll((name, items) -> Collections.unmodifiableList(items));

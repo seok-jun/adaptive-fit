@@ -114,6 +114,8 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 switch (mealPhase) {
                     case "mealNutrition" -> new MealNutritionFlowTest(this, app).beforeRestart();
                     case "mealNutritionAfterRestart" -> new MealNutritionFlowTest(this, app).afterRestart();
+                    case "mealOfflineCopy" -> new MealNutritionFlowTest(this, app).offlineEntryAndCopy();
+                    case "mealOfflineCopyAfterRestart" -> new MealNutritionFlowTest(this, app).offlineCopyAfterRestart();
                     default -> new MealFlowTest(this, app, exercise).run(mealPhase);
                 }
                 outcome = "PASS " + mealPhase + "\n";

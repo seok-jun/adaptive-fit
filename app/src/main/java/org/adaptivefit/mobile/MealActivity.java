@@ -74,25 +74,29 @@ public final class MealActivity extends AppThemeActivity {
         final List<DraftFood> rows = new ArrayList<>();
         LocalDate day;
         Slot slot;
+        final boolean copied;
         ZoneId zone;
         Instant created;
         boolean stale;
         int invalidRow = -1;
 
-        Draft(LocalDate origin, long revision, Meal meal) {
+        Draft(LocalDate origin, long revision, Meal meal, boolean copied) {
             this.origin = origin;
             this.revision = revision;
-            id = meal == null ? 0 : meal.id();
+            this.copied = copied;
+            id = meal == null || copied ? 0 : meal.id();
             day = origin;
             slot = meal == null ? Slot.BREAKFAST : meal.entry().slot();
-            if (meal == null) rows.add(new DraftFood(FoodInput.blank()));
-            else for (Food food : meal.entry().foods()) rows.add(new DraftFood(FoodInput.from(food)));
+            if (meal != null) {
+                for (Food food : meal.entry().foods()) rows.add(new DraftFood(FoodInput.from(food)));
+            }
         }
     }
 
     private static final class DraftFood {
         FoodInput input;
         MealNutrition.Candidate selected;
+        Nutrients manualNutrition;
         int lookupRevision;
 
         DraftFood(FoodInput input) {
@@ -101,13 +105,30 @@ public final class MealActivity extends AppThemeActivity {
 
         void update(FoodInput next) {
             boolean changedName = !MealLog.clean(input.name()).equals(MealLog.clean(next.name()));
-            boolean changedUnit = !MealLog.clean(input.unit()).equals(MealLog.clean(next.unit()))
-                    && (MealNutrition.unit(input.unit()).isEmpty()
-                        || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
+            boolean editedUnit = !MealLog.clean(input.unit()).equals(MealLog.clean(next.unit()));
+            boolean changedUnit = editedUnit && (MealNutrition.unit(input.unit()).isEmpty()
+                    || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
+            if (changedName || editedUnit || !MealLog.clean(input.amount()).equals(MealLog.clean(next.amount()))) {
+                manualNutrition = null;
+            }
             if (changedName || changedUnit) lookupRevision++;
             // Unit edits can pass through blank or partial text. Preview and save check compatibility.
             if (changedName) selected = null;
             input = next;
+        }
+
+        Nutrients manualValues() {
+            if (manualNutrition != null) return manualNutrition;
+            Food original = input.original();
+            if (original != null && "MANUAL".equals(original.method()) && !input.changesOriginal()) {
+                return original.nutrients();
+            }
+            return Nutrients.UNKNOWN;
+        }
+
+        Food confirmedFood() {
+            if (selected != null) return selected.confirm(input);
+            return manualNutrition == null ? input.confirmedFood() : input.withManualNutrition(manualNutrition);
         }
 
         Source sourceToReconfirm() {
@@ -236,12 +257,62 @@ public final class MealActivity extends AppThemeActivity {
         refresh();
     }
 
-    private void openEditor(Meal meal) {
-        if (screen.listing == null || screen.draft != null || busy()) return;
+    private void openEditor(Meal meal, boolean copied) {
+        if (screen.listing == null || screen.draft != null || busy() || screen.unchecked != null) return;
         screen.notice = null;
-        screen.draft = new Draft(screen.day, screen.listing.revision(), meal);
+        screen.draft = new Draft(screen.day, screen.listing.revision(), meal, copied);
+        if (meal == null) screen.draft.rows.add(blankFood());
         screen.editorOpen = true;
         render();
+    }
+
+    private DraftFood blankFood() {
+        return new DraftFood(new FoodInput("", "", getString(R.string.meal_food_servings), null));
+    }
+
+    private void chooseRecentMeal(TextView status, int generation) {
+        Button recent = findViewById(R.id.meal_recent);
+        recent.setEnabled(false);
+        setNutritionText(status, getString(R.string.meal_recent_loading));
+        MealStore database = store;
+        DATABASE.execute(() -> {
+            MealStore.Recent result;
+            try {
+                result = database.recent();
+            } catch (RuntimeException failure) {
+                result = null;
+            }
+            MealStore.Recent snapshot = result;
+            MAIN.post(() -> showRecentMeals(status, generation, snapshot));
+        });
+    }
+
+    private void showRecentMeals(TextView status, int generation, MealStore.Recent recent) {
+        if (!resumed || viewGeneration != generation || screen.listing == null || screen.draft != null
+                || busy() || screen.unchecked != null) return;
+        findViewById(R.id.meal_recent).setEnabled(true);
+        if (recent == null || recent.meals().isEmpty()) {
+            int message = recent == null ? R.string.meal_recent_failed : R.string.meal_recent_empty;
+            setNutritionText(status, getString(message));
+            return;
+        }
+        if (screen.listing.revision() != recent.revision()) {
+            screen.notice = new Notice(R.string.meal_conflict, null);
+            refresh();
+            return;
+        }
+        setNutritionText(status, "");
+        String[] labels = recent.meals().stream().map(meal -> getString(R.string.meal_recent_item,
+                meal.entry().day().toString(), slotLabel(meal.entry().slot()), foods(meal))).toArray(String[]::new);
+        present(new AlertDialog.Builder(this)
+                .setTitle(R.string.meal_recent)
+                .setItems(labels, (source, which) -> {
+                    if (dialog == source && viewGeneration == generation) {
+                        openEditor(recent.meals().get(which), true);
+                    }
+                })
+                .setNegativeButton(R.string.meal_cancel, null)
+                .create());
     }
 
     private void cancelDraft() {
@@ -266,7 +337,7 @@ public final class MealActivity extends AppThemeActivity {
                 render();
                 return;
             }
-            foods.add(draftFood.selected == null ? row.confirmedFood() : draftFood.selected.confirm(row));
+            foods.add(draftFood.confirmedFood());
         }
         draft.invalidRow = -1;
         if (draft.zone == null) {
@@ -426,8 +497,14 @@ public final class MealActivity extends AppThemeActivity {
             });
             action(card, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft);
         } else {
-            action(page, R.id.meal_add, R.string.meal_add, true, screen.listing != null && !busy()
-                    && screen.unchecked == null, () -> openEditor(null));
+            boolean ready = screen.listing != null && !busy() && screen.unchecked == null;
+            action(page, R.id.meal_add, R.string.meal_add, true, ready, () -> openEditor(null, false));
+            TextView recentStatus = label(page, "");
+            recentStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            setNutritionText(recentStatus, "");
+            int generation = viewGeneration;
+            action(page, R.id.meal_recent, R.string.meal_recent, false, ready,
+                    () -> chooseRecentMeal(recentStatus, generation));
         }
         if (screen.listing == null) return;
         if (screen.listing.meals().isEmpty()) label(page, getString(R.string.meal_empty));
@@ -442,7 +519,7 @@ public final class MealActivity extends AppThemeActivity {
                 label(card, savedNutrition(food)).setId(R.id.meal_nutrition_saved);
             }
             boolean enabled = screen.draft == null && !busy() && screen.unchecked == null;
-            Button edit = action(card, R.id.meal_edit, R.string.meal_edit, false, enabled, () -> openEditor(meal));
+            Button edit = action(card, R.id.meal_edit, R.string.meal_edit, false, enabled, () -> openEditor(meal, false));
             Button delete = action(card, R.id.meal_delete, R.string.meal_delete, false, enabled, () -> confirmDelete(meal));
             String foodNames = TextUtils.join(", ", meal.entry().foods().stream().map(Food::name).toArray());
             edit.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, edit.getText()));
@@ -452,7 +529,9 @@ public final class MealActivity extends AppThemeActivity {
 
     private void editor(LinearLayout page, Draft draft, ScrollView scroll) {
         boolean editable = !busy() && !draft.stale && screen.unchecked == null;
-        title(page, draft.id == 0 ? R.string.meal_add : R.string.meal_edit_title);
+        int title = draft.copied ? R.string.meal_recent_title
+                : draft.id == 0 ? R.string.meal_add : R.string.meal_edit_title;
+        title(page, title);
         status(page);
         label(page, getString(R.string.meal_date_label));
         add(page, dateButton(R.id.meal_edit_date, draft.day, editable, day -> {
@@ -486,7 +565,7 @@ public final class MealActivity extends AppThemeActivity {
             foodFields(page, draft, index, editable, scroll);
         }
         action(page, R.id.meal_food_add, R.string.meal_food_add, false, editable, () -> {
-            draft.rows.add(new DraftFood(FoodInput.blank()));
+            draft.rows.add(blankFood());
             render();
         });
         action(page, R.id.meal_save, R.string.meal_save, true, editable && screen.listing != null, () -> save(draft));
@@ -503,6 +582,12 @@ public final class MealActivity extends AppThemeActivity {
         EditText name = field(card, R.id.meal_food_name, R.string.meal_food_name, row.name(), index, false, editable);
         EditText amount = field(card, R.id.meal_food_amount, R.string.meal_food_amount, row.amount(), index, true, editable);
         EditText unit = field(card, R.id.meal_food_unit, R.string.meal_food_unit, row.unit(), index, false, editable);
+        Button half = draft.copied ? action(card, R.id.meal_food_half, R.string.meal_food_half, false, editable, () -> {
+            BigDecimal portion = draftFood.input.positiveAmount();
+            if (portion != null) amount.setText(decimal(portion.divide(BigDecimal.valueOf(2))));
+        }) : null;
+        if (half != null) half.setContentDescription(getString(R.string.meal_food_accessibility,
+                index + 1, half.getText()));
         TextView status = label(card, "");
         status.setId(R.id.meal_nutrition_status);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -513,6 +598,9 @@ public final class MealActivity extends AppThemeActivity {
         Button lookup = action(card, R.id.meal_nutrition_lookup, R.string.meal_nutrition_lookup, false, editable,
                 () -> lookupNutrition(draft, draftFood, generation, status));
         lookup.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, lookup.getText()));
+        Button manual = action(card, R.id.meal_nutrition_edit, R.string.meal_nutrition_edit, false, editable,
+                () -> editManualNutrition(draft, draftFood, generation));
+        manual.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, manual.getText()));
         TextView changed = label(card, getString(R.string.meal_food_snapshot_change));
         Button clearSelection = action(card, R.id.meal_nutrition_clear, R.string.meal_nutrition_clear, false, editable,
                 () -> {
@@ -523,8 +611,10 @@ public final class MealActivity extends AppThemeActivity {
         Runnable showPreview = () -> {
             updateNutritionPreview(draftFood, preview);
             clearSelection.setVisibility(draftFood.selected == null ? View.GONE : View.VISIBLE);
-            changed.setVisibility(draftFood.selected == null && draftFood.input.changesOriginal()
-                    ? View.VISIBLE : View.GONE);
+            manual.setEnabled(editable && draftFood.input.invalidField() == null);
+            if (half != null) half.setEnabled(editable && draftFood.input.positiveAmount() != null);
+            changed.setVisibility(draftFood.selected == null && draftFood.manualNutrition == null
+                    && draftFood.input.changesOriginal() ? View.VISIBLE : View.GONE);
         };
         showPreview.run();
         Runnable capture = () -> {
@@ -597,6 +687,10 @@ public final class MealActivity extends AppThemeActivity {
             List<MealNutrition.Candidate> matches = found;
             MAIN.post(() -> {
                 if (!currentLookup(draft, food, generation, revision)) return;
+                if (dialog != null) {
+                    setNutritionText(status, "");
+                    return;
+                }
                 if (matches == null || matches.isEmpty()) {
                     int message = matches == null ? R.string.meal_nutrition_failed : R.string.meal_nutrition_no_match;
                     setNutritionText(status, getString(message));
@@ -637,12 +731,12 @@ public final class MealActivity extends AppThemeActivity {
                 .setTitle(R.string.meal_nutrition_choose)
                 .setItems(labels, (source, which) -> {
                     if (dialog != source || !currentLookup(draft, food, generation, revision)) return;
-                    food.selected = ordered.get(which);
-                    View editor = findViewById(R.id.meal_screen);
-                    int y = editor.getScrollY();
-                    render();
-                    View replacement = findViewById(R.id.meal_screen);
-                    replacement.post(() -> replacement.scrollTo(0, y));
+                    MealNutrition.Candidate candidate = ordered.get(which);
+                    FoodInput input = food.input;
+                    food.update(new FoodInput(candidate.name(), input.amount(), input.unit(), input.original()));
+                    food.manualNutrition = null;
+                    food.selected = candidate;
+                    renderAtScroll();
                 })
                 .setNegativeButton(R.string.meal_cancel, null)
                 .create();
@@ -650,10 +744,73 @@ public final class MealActivity extends AppThemeActivity {
         nutritionPickerFood = food;
     }
 
+    @SuppressLint("CutPasteId") // Restore the scroll position on the newly rendered view.
+    private void renderAtScroll() {
+        View previous = findViewById(R.id.meal_screen);
+        int y = previous.getScrollY();
+        render();
+        View replacement = findViewById(R.id.meal_screen);
+        replacement.post(() -> replacement.scrollTo(0, y));
+    }
+
+    private void editManualNutrition(Draft draft, DraftFood food, int generation) {
+        int revision = ++food.lookupRevision;
+        if (!currentLookup(draft, food, generation, revision) || food.input.invalidField() != null) return;
+        hideKeyboard();
+        FoodInput portion = food.input;
+        Nutrients values = food.manualValues();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout fields = column();
+        Foundation.pad(fields, R.dimen.page_margin);
+        scroll.addView(fields);
+        label(fields, getString(R.string.meal_nutrition_manual_portion,
+                MealLog.clean(portion.name()), decimal(portion.positiveAmount()), MealLog.clean(portion.unit())));
+        int[] ids = {R.id.meal_manual_calories, R.id.meal_manual_carbohydrate,
+                R.id.meal_manual_protein, R.id.meal_manual_fat};
+        int[] prompts = {R.string.meal_manual_calories, R.string.meal_manual_carbohydrate,
+                R.string.meal_manual_protein, R.string.meal_manual_fat};
+        BigDecimal[] previous = {values.calories(), values.carbohydrate(), values.protein(), values.fat()};
+        EditText[] inputs = new EditText[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            String value = previous[i] == null ? "" : decimal(previous[i]);
+            inputs[i] = field(fields, ids[i], prompts[i], value, 0, true, true);
+            inputs[i].setContentDescription(getString(prompts[i]));
+        }
+        AlertDialog inputDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.meal_nutrition_edit)
+                .setView(scroll)
+                .setNegativeButton(R.string.meal_cancel, null)
+                .setPositiveButton(R.string.meal_nutrition_apply, null)
+                .create();
+        present(inputDialog);
+        nutritionPickerFood = food;
+        inputDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(pressed -> {
+            if (dialog != inputDialog || !currentLookup(draft, food, generation, revision)
+                    || !portion.equals(food.input)) return;
+            BigDecimal[] entered = new BigDecimal[inputs.length];
+            for (int i = 0; i < inputs.length; i++) {
+                String value = MealLog.clean(inputs[i].getText().toString());
+                if (value.isEmpty()) continue;
+                if (!MealLog.isDecimal(value)) {
+                    inputs[i].setError(getString(R.string.meal_manual_value_error));
+                    return;
+                }
+                entered[i] = new BigDecimal(value);
+            }
+            food.selected = null;
+            food.manualNutrition = new Nutrients(entered[0], entered[1], entered[2], entered[3], values.sugar(),
+                    values.fiber(), values.saturatedFat(), values.sodium(), values.cholesterol());
+            renderAtScroll();
+        });
+    }
+
     private void updateNutritionPreview(DraftFood food, TextView preview) {
         MealNutrition.Candidate selected = food.selected;
         if (selected == null) {
-            setNutritionText(preview, "");
+            Nutrients manual = food.manualValues();
+            boolean hasManualValues = food.manualNutrition != null || !manual.equals(Nutrients.UNKNOWN);
+            String text = hasManualValues ? getString(R.string.meal_nutrition_manual_preview, nutrientValues(manual)) : "";
+            setNutritionText(preview, text);
             return;
         }
         Source source = selected.source();
