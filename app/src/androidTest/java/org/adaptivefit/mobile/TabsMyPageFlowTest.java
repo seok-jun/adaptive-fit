@@ -119,6 +119,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                     case "mealEnergyComparison" -> new EnergyComparisonFlowTest(this, app).run();
                     case "nutritionGoalBeforeRestart" -> new NutritionGoalFlowTest(this, app).beforeRestart();
                     case "nutritionGoalAfterRestart" -> new NutritionGoalFlowTest(this, app).afterRestart();
+                    case "nutritionGoalTrends" -> new NutritionTrendsFlowTest(this, app).run();
                     default -> new MealFlowTest(this, app, exercise).run(mealPhase);
                 }
                 outcome = "PASS " + mealPhase + "\n";

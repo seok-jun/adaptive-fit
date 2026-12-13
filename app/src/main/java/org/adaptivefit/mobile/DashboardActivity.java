@@ -106,6 +106,8 @@ public final class DashboardActivity extends AppThemeActivity {
             if (visible && loading == request && currentDay(dates)) {
                 startActivity(MealActivity.forDay(this, dates.today()));
             }
+        }, () -> {
+            if (visible && loading == request) startActivity(new Intent(this, NutritionTrendsActivity.class));
         });
         readWorkout(loading, dates, today -> showWorkout(loading, dates, today));
         main.removeCallbacks(midnight);
