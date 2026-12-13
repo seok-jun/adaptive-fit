@@ -188,7 +188,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 open(ExerciseRecordsActivity.intent(app), "records_exercise");
                 ui(window -> first(window, "records_exercise").performClick());
                 await("records_report");
-                ui(window -> check(text(first(window, "records_session")).contains("목표 판정 미제공"),
+                ui(window -> check(text(first(window, "records_session")).contains("목표 달성 여부를 확인할 수 없어요."),
                         "missing daily plan table is unavailable in the session row"));
                 close();
             }
@@ -456,7 +456,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 check("period".equals(intent.getStringExtra("mode")), "session opens period summary");
                 check("DAY".equals(intent.getStringExtra("unit")), "session opens DAY summary");
                 check(sessionDate.toString().equals(intent.getStringExtra("day")), "session date in intent");
-                check(app.getString(R.string.record_date, sessionDate).equals(text(displayedDate)), "session date shown");
+                check(app.getString(R.string.record_date, FeedbackText.date(sessionDate)).equals(text(displayedDate)), "session date shown");
                 check(!feedback.findViewById(android.R.id.content).findViewWithTag("feedback_DAY").isEnabled(),
                         "DAY selected in summary");
             });
@@ -473,7 +473,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                 "records_evidence_banner");
         ui(window -> {
             View banner = first(window, "records_evidence_banner");
-            check(allText(banner).contains("인용 중 목표 충족 1세트"), "known citation uses supplied fulfillment");
+            check(allText(banner).contains("코칭에 참고한 세트 중 1세트 목표 달성"), "known citation uses supplied fulfillment");
             check(allText(banner).contains("코칭 날짜 " + expectedDate(today)), "coaching date in Korean");
             check(tagged(window, "records_evidence_session").size() == 1, "only cited session shows a badge");
             check(first(window, "records_period_EIGHT").isSelected(), "default evidence period");
@@ -562,7 +562,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         List<Rect> targets = new ArrayList<>();
         ui(window -> {
             check(first(window, "records_period_FOUR").isSelected(), "adjacent dates use the review's four-week period");
-            check(text(first(window, "records_plot_guide")).equals("왼쪽부터 기록순 · 점을 눌러 날짜 확인"),
+            check(text(first(window, "records_plot_guide")).equals("기록한 순서대로 보여요. 점을 누르면 날짜를 볼 수 있어요."),
                     "date guide explains displaced centers");
             Rect row = citationRow(plot);
             int y = row.centerY();
@@ -604,7 +604,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         View plot = awaitView(current, root -> first(root, "records_plot_surface"), "crowded plot");
         Point target = new Point(dp(app, 43), dp(app, 21));
         ui(window -> {
-            check(text(first(window, "records_plot_guide")).contains("같은 곳을 다시 누르면 다음 세트 표시"),
+            check(text(first(window, "records_plot_guide")).contains("같은 곳을 다시 누르면 다음 세트가 보여요."),
                     "crowded plot explains repeated taps");
             check(plotPixels(plot, R.color.chart_lower, target.y, 0).contains(target.x, target.y),
                     "leftmost crowded dot is rendered at the tap location");
@@ -647,9 +647,9 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
         repository = new ExerciseRecordsRepository(app);
         open(citation, "records_evidence_banner");
         ui(window -> {
-            check(allText(first(window, "records_evidence_banner")).contains("인용 세트의 목표 충족 수 미제공"),
+            check(allText(first(window, "records_evidence_banner")).contains("코칭에 참고한 세트의 목표 달성 여부를 확인할 수 없어요."),
                     "default repository leaves cited-day fulfillment unavailable");
-            check(text(first(window, "records_week_goal")).equals("목표 충족 세트 및 비율 미제공"),
+            check(text(first(window, "records_week_goal")).equals("목표를 채운 세트 수와 비율을 확인할 수 없어요."),
                     "default repository leaves weekly fulfillment unavailable");
         });
         close();
@@ -658,7 +658,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
                         Map.of(noPlan, new ExerciseRecordsData.GoalDay(ExerciseRecordsData.Verdict.BELOW, Set.of())))));
         open(citation, "records_evidence_banner");
         ui(window -> {
-            check(allText(first(window, "records_evidence_banner")).contains("인용 중 목표 충족 0세트"),
+            check(allText(first(window, "records_evidence_banner")).contains("코칭에 참고한 세트 중 0세트 목표 달성"),
                     "supplied citation result shows zero");
             check(text(first(window, "records_week_goal")).equals("목표 충족 0/3세트 · 0%"),
                     "supplied weekly result shows zero");

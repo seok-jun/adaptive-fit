@@ -227,7 +227,7 @@ public final class FeedbackActivity extends AppThemeActivity {
                 label(result.cardioType() == null ? getString(R.string.catalog_unspecified_cardio) : result.cardioType(),
                         false).setTag("feedback_cardio_receipt_type");
             }
-            label(result.range().label(), false);
+            label(FeedbackText.range(result.range()), false);
         }
         receiptAction("finish_home", R.string.finish_home, true, () -> {
             if (leaving) return;
@@ -264,7 +264,7 @@ public final class FeedbackActivity extends AppThemeActivity {
     }
 
     private void controls() {
-        button("feedback_date", getString(R.string.record_date, day), () -> {
+        button("feedback_date", getString(R.string.record_date, FeedbackText.date(day)), () -> {
             new DatePickerDialog(this, (view, y, m, d) -> {
                 day = LocalDate.of(y, m + 1, d);
                 refresh();

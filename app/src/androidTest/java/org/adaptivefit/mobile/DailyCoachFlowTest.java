@@ -371,10 +371,39 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 Collections.singletonList(ref), proposal);
     }
 
+    private void checkQuestions(boolean available) throws Exception {
+        for (String tag : new String[]{"daily_question", "daily_ask", "daily_suggest_0", "daily_suggest_1"}) {
+            check(ui(() -> tagged(tag).isShown() == available && (!available || tagged(tag).isEnabled())),
+                    tag + " availability " + available);
+        }
+    }
+
+    private void connectAndReturn() throws Exception {
+        checkQuestions(false);
+        ActivityMonitor monitor = addMonitor(CoachSettingsActivity.class.getName(), null, false);
+        Activity settings;
+        try {
+            click("daily_settings");
+            settings = waitForMonitorWithTimeout(monitor, 5000);
+            check(settings != null, "connection settings not opened");
+        } finally {
+            removeMonitor(monitor);
+        }
+        provide(this::respond);
+        runOnMainSync(settings::finish);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!ui(() -> page.hasWindowFocus() && tagged("daily_ask").isShown())) {
+            check(SystemClock.elapsedRealtime() < deadline, "return from settings did not restore sending");
+            SystemClock.sleep(50);
+        }
+        checkQuestions(true);
+    }
+
     private void checkMissingInputs() throws Exception {
         stage = "unconfigured goal and exercise with no history";
         provide(this::respond);
         page = launch(DailyCoachActivity.class);
+        checkQuestions(false);
         click("daily_suggest_0");
         check(ui(() -> tagged("daily_pick_goal").isShown()), "missing goal action");
         check(received.get() == null, "issued request without goal");
@@ -384,6 +413,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
             return null;
         });
         waitForIdleSync();
+        checkQuestions(false);
         click("daily_suggest_0");
         check(received.get() == null, "issued request without actuals");
         closeCoach();
@@ -392,9 +422,11 @@ public final class DailyCoachFlowTest extends Instrumentation {
     private void checkFailedAndStale() throws Exception {
         stage = "provider error and late result after question change";
         String snapshot = actuals();
+        connectAndReturn();
         provide(request -> { throw new IllegalStateException("synthetic failure"); });
         click("daily_suggest_0");
         awaitScreen(getTargetContext().getString(R.string.daily_coach_failed));
+        checkQuestions(true);
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null), "failed answer accepted");
 
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1), ended = new CountDownLatch(1);
@@ -456,7 +488,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
         waitForIdleSync();
         String initial = actuals();
-        provide(this::respond);
+        connectAndReturn();
         String recommended = ui(() -> ((TextView) tagged("daily_suggest_0")).getText().toString());
         click("daily_suggest_0");
         awaitFeedback(CoachingStore.GROWTH);
@@ -468,7 +500,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(evidence(request, "day:weight:" + EXERCISE + ":" + today).contains("11세트"), "today truncated");
         check(request.evidence().size() == 12, "expected two aggregates and ten recent records");
         check(request.evidence().stream().noneMatch(e -> e.text().contains(OTHER)), "other exercise leaked");
-        check(ui(() -> findText(tagged("daily_citations"), prior) != null), "missing locally rendered citation");
+        check(ui(() -> findText(tagged("daily_citations"), FeedbackText.evidence(prior, zone)) != null), "missing locally rendered citation");
         check(initial.equals(actuals()), "asking changed performance");
 
         for (String goal : new String[]{CoachingStore.LOSS, CoachingStore.MAINTAIN}) {
@@ -476,7 +508,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
             provide(null);
             closeCoach();
             page = launch(DailyCoachActivity.class);
-            provide(this::respond);
+            connectAndReturn();
             edit("daily_question", QUESTION);
             click("daily_ask");
             awaitFeedback(goal);
@@ -596,6 +628,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "unconnected provider retains evidence";
         provide(null);
         page = launch(DailyCoachActivity.class);
+        checkQuestions(false);
         click("daily_suggest_0");
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null
                 || !tagged("daily_apply").isShown() || !tagged("daily_apply").isEnabled()), "disconnected apply enabled");

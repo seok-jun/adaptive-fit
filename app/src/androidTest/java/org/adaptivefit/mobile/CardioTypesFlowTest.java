@@ -110,7 +110,7 @@ public final class CardioTypesFlowTest extends Instrumentation {
         Context context = getTargetContext();
         String label = context.getString(R.string.catalog_cardio_name);
         String action = context.getString(R.string.catalog_add_cardio);
-        String message = "운동별 기록에 사용하는 이름입니다. 다른 이름을 입력해 주세요.";
+        String message = "운동별 기록에서 쓰는 이름이에요. 다른 이름을 입력해 주세요.";
         TextView inlineError = visual.ui(() -> text("catalog_cardio_name:error"));
         visual.await(() -> visual.ui(() -> inlineError.isShown() && !inlineError.isLayoutRequested()
                 && inlineError.getLayout() != null && message.contentEquals(inlineError.getText())

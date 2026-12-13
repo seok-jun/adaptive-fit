@@ -259,6 +259,8 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         check(bind(BENCH).state.get().status() == DefaultCoach.Status.NO_PROVIDER, "revoked consent requested");
         check(CoachLink.connect(context) == null, "revoked connection still links");
         page = launch(new Intent(context, DailyCoachActivity.class).putExtra("exercise", BENCH));
+        check(ui(() -> !tagged("daily_ask").isShown() && !tagged("daily_suggest_0").isShown()
+                && !tagged("daily_suggest_1").isShown()), "revoked consent exposed a send action");
         edit("daily_question", "오늘 목표?");
         click("daily_ask");
         check(ui(() -> ((TextView) tagged("daily_status")).getText().toString())

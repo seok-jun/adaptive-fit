@@ -330,7 +330,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         });
         LocalDate date = MONDAY.minusWeeks(2);
         child = open(this, FeedbackActivity.class, () -> click(rows().findViewWithTag(date)));
-        check(ui(() -> hasText(child.getWindow().getDecorView(), target.getString(R.string.record_date, date))),
+        check(ui(() -> hasText(child.getWindow().getDecorView(), target.getString(R.string.record_date, FeedbackText.date(date)))),
                 "feedback opens selected day");
         check("DAY".equals(child.getIntent().getStringExtra("unit")), "DAY period extra");
         before = storage();

@@ -117,7 +117,7 @@ public final class CoachCardFlowTest extends Instrumentation {
                 .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         awaitDashboard(null, null);
-        awaitText(home, "coach_card_status", "미연결");
+        awaitText(home, "coach_card_status", "아직 연결하지 않았어요. 운동은 바로 기록할 수 있어요.");
         awaitText(home, "coach_card_settings", "AI 코칭 연결");
         check(before.equals(storage()), "dashboard created a data file");
 
@@ -149,9 +149,9 @@ public final class CoachCardFlowTest extends Instrumentation {
         String consented = prefs.getString("active", null);
         CoachSettings.revoke(context);
         refresh();
-        awaitText(home, "coach_card_status", "동의 철회됨");
+        awaitText(home, "coach_card_status", "전송 동의를 철회했어요.");
         awaitText(home, "coach_card_model", "저장된 모델");
-        awaitText(home, "coach_card_settings", "연결 설정");
+        awaitText(home, "coach_card_settings", "AI 코칭 연결");
 
         stage = "cold revocation from stored consent";
         String revoked = prefs.getString("active", null);
@@ -173,8 +173,8 @@ public final class CoachCardFlowTest extends Instrumentation {
         check(prefs.edit().putString("active", unreadable).commit(), "damage synthetic key fixture");
         CoachSettings.reload();
         refresh();
-        awaitText(home, "coach_card_status", "키 확인 필요");
-        awaitText(home, "coach_card_settings", "연결 설정");
+        awaitText(home, "coach_card_status", "키를 불러오지 못했어요. AI 코칭 연결에서 확인해 주세요.");
+        awaitText(home, "coach_card_settings", "AI 코칭 연결");
         check(prefs.edit().putString("active", active).commit(), "restore synthetic key fixture");
         CoachSettings.reload();
         AtomicInteger keyChecks = new AtomicInteger();
@@ -208,10 +208,10 @@ public final class CoachCardFlowTest extends Instrumentation {
                 && revoked.vendor() == CoachModels.Vendor.ANTHROPIC && "저장된 모델".equals(revoked.model()),
                 "cold revoked connection lost saved metadata");
         refresh();
-        awaitText(home, "coach_card_status", "동의 철회됨");
+        awaitText(home, "coach_card_status", "전송 동의를 철회했어요.");
         awaitText(home, "coach_card_provider", "Anthropic Claude");
         awaitText(home, "coach_card_model", "저장된 모델");
-        awaitText(home, "coach_card_settings", "연결 설정");
+        awaitText(home, "coach_card_settings", "AI 코칭 연결");
     }
 
     private void verifyLegacy(WorkoutStore store) throws Exception {
@@ -238,7 +238,7 @@ public final class CoachCardFlowTest extends Instrumentation {
         check(saved.citations().equals(List.of(sentence)), "legacy citation display text");
         verifyDefaultCoachText(saved);
         refresh();
-        awaitText(home, "coach_card_evidence_status", "근거 연결 정보 없음");
+        awaitText(home, "coach_card_evidence_status", "코칭에 참고한 기록을 찾을 수 없어요.");
         check(ui(() -> tag(home, "coach_card_evidence") == null), "legacy coaching shows an evidence button");
     }
 
@@ -385,7 +385,8 @@ public final class CoachCardFlowTest extends Instrumentation {
             DefaultCoachView view = new DefaultCoachView(home, saved.target().kg() == null);
             view.show(saved);
             String expected = saved.feedback() + "\n" + home.getString(R.string.daily_coach_citations)
-                    + "\n" + String.join("\n", saved.citations());
+                    + "\n" + String.join("\n", saved.citations().stream().map(s -> FeedbackText.evidence(s, zone))
+                            .collect(java.util.stream.Collectors.toList()));
             check(text(view.findViewWithTag("default_feedback")).equals(expected), "coaching sentence rendering changed");
             return null;
         });

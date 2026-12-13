@@ -65,7 +65,9 @@ final class DefaultCoachView extends LinearLayout {
             StringBuilder text = new StringBuilder(state.feedback());
             if (!state.citations().isEmpty()) {
                 text.append("\n").append(getResources().getString(R.string.daily_coach_citations));
-                for (String citation : state.citations()) text.append("\n").append(citation);
+                for (String citation : state.citations()) {
+                    text.append("\n").append(FeedbackText.evidence(citation, java.time.ZoneId.systemDefault()));
+                }
             }
             feedback.setText(text);
         } else {
@@ -73,7 +75,8 @@ final class DefaultCoachView extends LinearLayout {
                 case READY -> 0;
                 case LOADING -> R.string.default_coach_requesting;
                 case NO_PROVIDER -> R.string.daily_coach_no_provider;
-                case NO_GOAL -> R.string.daily_coach_need_goal;
+                case NO_GOAL -> CoachSettings.generation(getContext()) == null
+                        ? R.string.default_coach_optional : R.string.daily_coach_need_goal;
                 case NO_RECORDS -> cardio ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
                 case ATTEMPTED -> R.string.default_coach_attempted;
                 case FAILED -> failure(state.failure(), R.string.default_coach_failed);
@@ -81,7 +84,7 @@ final class DefaultCoachView extends LinearLayout {
             feedback.setText(message == 0 ? "" : getResources().getString(message));
         }
         feedback.setVisibility(feedback.length() == 0 ? GONE : VISIBLE);
-        settings.setVisibility(state.status() == DefaultCoach.Status.NO_PROVIDER || needsSettings(state.failure())
+        settings.setVisibility(!cardio || state.status() == DefaultCoach.Status.NO_PROVIDER || needsSettings(state.failure())
                 ? VISIBLE : GONE);
     }
 }

@@ -232,10 +232,6 @@ public final class MainActivity extends AppThemeActivity {
         scroll.addView(page);
         TextView heading = Foundation.text(this, exercise == null ? R.style.FitTitle : R.style.FitHeading, true);
         heading.setText(exercise == null ? getString(title) : exercise);
-        if (exercise != null) {
-            heading.setMaxLines(2);
-            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        }
         page.addView(heading);
         TopLevelTabs.show(this, exercise == null ? withChooserTools(scroll) : scroll,
                 TopLevelTabs.Tab.WORKOUT, this::resetWorkoutTab);
@@ -254,9 +250,6 @@ public final class MainActivity extends AppThemeActivity {
             Foundation.actionIcon(connection, R.drawable.ic_tab_settings);
         }
         button(getString(R.string.coaching_title), () -> startActivity(new Intent(this, BodyProfileActivity.class)));
-        Button settings = button(getString(R.string.coach_settings_title),
-                () -> startActivity(new Intent(this, CoachSettingsActivity.class)));
-        Foundation.actionIcon(settings, R.drawable.ic_tab_settings);
     }
 
     private void choose() {
@@ -862,7 +855,7 @@ public final class MainActivity extends AppThemeActivity {
 
     private String pastWorkout(long recordedAt) {
         LocalDate day = Instant.ofEpochMilli(recordedAt).atZone(ZoneId.systemDefault()).toLocalDate();
-        return getString(R.string.past_workout, day);
+        return getString(R.string.past_workout, FeedbackText.date(day));
     }
 
     private boolean active(LinearLayout recording) {

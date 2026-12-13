@@ -151,7 +151,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
             completeText(card.findViewById(R.id.body_latest), "74.8 kg");
             check(card.findViewById(R.id.body_month_change) == null, "one measurement hides 30-day change");
             TextView button = card.findViewById(R.id.body_open_detail);
-            completeText(button, "신체 상세 보기");
+            completeText(button, "신체 기록 상세 보기");
             check(button.isClickable() && touchSize(button), "visible detail button target");
             return null;
         });
@@ -270,7 +270,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
         });
         reveal(resumedCard.findViewById(R.id.body_latest));
         ui(() -> {
-            assertNode(resumedCard, "최근 체중 74.2kg, 30일간 1.9kg 감소, 목표 72.0kg까지 2.2kg", true);
+            assertNode(resumedCard, "최근 체중 74.2 kg, 30일간 1.9 kg 감소, 목표 72.0 kg까지 2.2 kg", true);
             return null;
         });
         verifyChip(resumedCard, R.id.body_height, "키 175.0 cm");

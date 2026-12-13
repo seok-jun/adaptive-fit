@@ -44,7 +44,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
     private List<ExerciseOption> selectionOptions = Collections.emptyList();
     private EditText question;
     private TextView status, connection;
-    private LinearLayout details, answer, evidence;
+    private LinearLayout details, questions, answer, evidence;
     private DailyCoach.Request active;
     private CoachLink.Link activeLink;
     private long activeRevision;
@@ -100,13 +100,15 @@ public final class DailyCoachActivity extends AppThemeActivity {
         });
         readSelection();
         details = section(column, "daily_details");
-        question = field(column, R.string.daily_coach_question, "daily_question", InputType.TYPE_CLASS_TEXT,
+        questions = section(column, "daily_questions");
+        question = field(questions, R.string.daily_coach_question, "daily_question", InputType.TYPE_CLASS_TEXT,
                 state == null ? "" : state.getString("question", ""));
-        button(column, R.string.daily_coach_ask, "daily_ask", this::ask);
+        button(questions, R.string.daily_coach_ask, "daily_ask", this::ask);
+        label(questions, getString(R.string.daily_coach_examples), false);
         int[] suggestions = {R.string.daily_coach_suggest_goal, R.string.daily_coach_suggest_yesterday};
         for (int i = 0; i < suggestions.length; i++) {
             int prompt = suggestions[i];
-            button(column, prompt, "daily_suggest_" + i, () -> {
+            button(questions, prompt, "daily_suggest_" + i, () -> {
                 question.setText(prompt);
                 ask();
             });
@@ -169,7 +171,22 @@ public final class DailyCoachActivity extends AppThemeActivity {
         selectionOptions = options;
         List<String> labels = new ArrayList<>();
         for (ExerciseOption option : options) labels.add(option.label());
-        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels) {
+            @Override public View getView(int position, View row, android.view.ViewGroup parent) {
+                TextView item = (TextView) super.getView(position, row, parent);
+                item.setSingleLine(false);
+                item.setEllipsize(null);
+                return item;
+            }
+
+            @Override public View getDropDownView(int position, View row, android.view.ViewGroup parent) {
+                TextView item = (TextView) super.getDropDownView(position, row, parent);
+                item.setSingleLine(false);
+                item.setEllipsize(null);
+                item.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2));
+                return item;
+            }
+        };
         choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         picker.setAdapter(choices);
         picker.setSelection(selected);
@@ -258,6 +275,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
     private Button button(LinearLayout column, int text, String tag, Runnable action) {
         Button view = new Button(this);
         view.setText(text);
+        view.setAllCaps(false);
         view.setTag(tag);
         view.setOnClickListener(v -> action.run());
         Foundation.add(column, view, R.dimen.space_small);
@@ -303,9 +321,9 @@ public final class DailyCoachActivity extends AppThemeActivity {
     }
 
     private DailyGoals.Snapshot load() {
-        if (selectionUnavailable) throw new IllegalStateException("Catalog selection unavailable");
         details.removeAllViews();
         evidence.removeAllViews();
+        if (selectionUnavailable) throw new IllegalStateException("Catalog selection unavailable");
         CoachSettings.Connection saved = CoachSettings.active(this);
         connection.setText(saved == null ? getString(R.string.coach_settings_none)
                 : saved.consented ? getString(R.string.coach_settings_current, CoachLink.label(this, saved))
@@ -314,12 +332,11 @@ public final class DailyCoachActivity extends AppThemeActivity {
         DailyGoals.Snapshot snapshot = goals.snapshot(exercise, question.getText().toString(), coaching.goal(),
                 LocalDate.now(zone), zone);
         DailyCoach.Request request = snapshot.request();
-        label(details, getString(R.string.daily_coach_date, request.day(), zone.getId()), false);
-        label(details, new FeedbackText(this).goal(request.goal()), false);
-        if (CoachSettings.generation(this) == null && (request.goal() == null || request.evidence().isEmpty())) {
-            label(details, getString(R.string.daily_coach_no_provider), false);
-        }
-        if (request.goal() == null) {
+        label(details, getString(R.string.daily_coach_date, FeedbackText.date(request.day())), false);
+        if (request.goal() != null) {
+            label(details, new FeedbackText(this).goal(request.goal()), false);
+        } else {
+            label(details, getString(R.string.daily_coach_need_goal), false);
             button(details, R.string.daily_coach_pick_goal, "daily_pick_goal",
                     () -> startActivity(new Intent(this, BodyProfileActivity.class)));
         }
@@ -331,7 +348,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
         String yesterday = DailyGoals.totalRef(exercise, request.day().minusDays(1));
         boolean hasYesterday = false;
         for (DailyCoach.Evidence fact : request.evidence()) {
-            label(evidence, fact.text(), false);
+            label(evidence, FeedbackText.evidence(fact.text(), zone), false);
             if (yesterday.equals(fact.ref())) hasYesterday = true;
         }
         if (!hasYesterday) label(evidence, getString(R.string.daily_coach_unconfirmed), false);
@@ -339,19 +356,25 @@ public final class DailyCoachActivity extends AppThemeActivity {
     }
 
     private int unavailable(DailyCoach.Request request) {
-        if (request.goal() == null) return R.string.daily_coach_need_goal;
+        if (CoachSettings.generation(this) == null) return R.string.daily_coach_no_provider;
+        if (request.goal() == null) return R.string.daily_coach_goal_for_questions;
         if (request.evidence().isEmpty())
             return exercise == null ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
-        return CoachSettings.generation(this) == null ? R.string.daily_coach_no_provider : 0;
+        return 0;
+    }
+
+    private void availability(int problem) {
+        questions.setVisibility(problem == 0 ? View.VISIBLE : View.GONE);
+        message(problem);
     }
 
     private void preview() {
         if (!resumed) return;
         clearAnswer();
         try {
-            message(unavailable(load().request()));
+            availability(unavailable(load().request()));
         } catch (RuntimeException failure) {
-            message(R.string.coaching_read_failed);
+            availability(R.string.coaching_read_failed);
         }
     }
 
@@ -365,14 +388,14 @@ public final class DailyCoachActivity extends AppThemeActivity {
         try {
             snapshot = load();
         } catch (RuntimeException failure) {
-            message(R.string.coaching_read_failed);
+            availability(R.string.coaching_read_failed);
             return;
         }
         DailyCoach.Request request = snapshot.request();
         int problem = unavailable(request);
         CoachLink.Link link = problem == 0 ? CoachLink.connect(this) : null;
         if (problem != 0 || link == null) {
-            message(problem != 0 ? problem : R.string.daily_coach_no_provider);
+            availability(problem != 0 ? problem : R.string.daily_coach_no_provider);
             return;
         }
         active = request;
@@ -415,7 +438,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
             message(R.string.daily_coach_changed);
         } catch (RuntimeException failure) {
             clearAnswer();
-            message(R.string.coaching_read_failed);
+            availability(R.string.coaching_read_failed);
         }
         return false;
     }
@@ -434,7 +457,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
         LinearLayout citations = section(answer, "daily_citations");
         label(citations, getString(R.string.daily_coach_citations), true);
         for (DailyCoach.Evidence fact : request.evidence()) {
-            if (response.refs().contains(fact.ref())) label(citations, fact.text(), false);
+            if (response.refs().contains(fact.ref())) label(citations, FeedbackText.evidence(fact.text(), request.zone()), false);
         }
         if (response.proposal() != null) editor(request, response.proposal());
     }
