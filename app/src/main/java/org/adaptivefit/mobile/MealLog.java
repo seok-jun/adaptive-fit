@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 final class MealLog {
     enum Slot { BREAKFAST, LUNCH, DINNER, SNACK }
-    enum DayCompletion { UNASSESSED }
+    enum DayCompletion { UNASSESSED, COMPLETE }
     enum Field { NAME, AMOUNT, UNIT }
 
     private static final Pattern DECIMAL = Pattern.compile("[0-9]+(?:\\.[0-9]+)?");

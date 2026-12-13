@@ -1,7 +1,20 @@
 <resources>
     <string name="meal_title">식사 기록</string>
     <string name="meal_add">식사 추가</string>
-    <string name="meal_empty">이 날짜에 기록된 식사가 없어요.</string>
+    <string name="meal_day_summary">하루 섭취량</string>
+    <string name="meal_day_unrecorded">미기록</string>
+    <string name="meal_day_in_progress">기록 중</string>
+    <string name="meal_day_complete">기록 완료</string>
+    <string name="meal_mark_complete">하루 기록 완료</string>
+    <string name="meal_day_details">영양 상세</string>
+    <string name="meal_day_unknown">%1$s 미확인</string>
+    <string name="meal_day_partial">%1$s · 부분 합계</string>
+    <string name="meal_day_writing">하루 기록 상태를 확인하는 중…</string>
+    <string name="meal_day_changed">하루 기록 상태가 바뀌었어요. 최신 상태를 확인해 주세요.</string>
+    <item type="id" name="meal_day_status" />
+    <item type="id" name="meal_day_totals" />
+    <item type="id" name="meal_day_details" />
+    <item type="id" name="meal_mark_complete" />
     <string name="meal_previous">이전 날짜</string>
     <string name="meal_next">다음 날짜</string>
     <string name="meal_today">오늘</string>

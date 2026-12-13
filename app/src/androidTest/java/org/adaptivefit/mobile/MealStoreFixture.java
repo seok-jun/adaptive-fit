@@ -28,6 +28,14 @@ final class MealStoreFixture {
         unsupportedDatabases(app);
     }
 
+    static void verifyDaily(Context app) throws Exception {
+        legacyUpgrade(app, false);
+        legacyUpgrade(app, true);
+        malformedLegacy(app, true);
+        malformedLegacy(app, false);
+        dailyTransactions(app);
+    }
+
     private static void roundTrip(Context app) {
         String name = "fixture-meal-" + UUID.randomUUID() + ".db";
         File file = app.getDatabasePath(name);
@@ -116,7 +124,7 @@ final class MealStoreFixture {
     }
 
     private static void unsupportedDatabases(Context app) throws Exception {
-        for (int version : new int[]{-1, 0, 2}) {
+        for (int version : new int[]{-1, 0, MealStore.VERSION + 1}) {
             String name = "fixture-invalid-" + UUID.randomUUID() + ".db";
             File file = app.getDatabasePath(name);
             require(file.getParentFile().isDirectory() || file.getParentFile().mkdirs(), "fixture DB directory");
@@ -139,6 +147,203 @@ final class MealStoreFixture {
             } finally {
                 app.deleteDatabase(name);
             }
+        }
+    }
+
+    private static void legacyUpgrade(Context app, boolean abortMealWrite) throws Exception {
+        String name = "fixture-legacy-" + UUID.randomUUID() + ".db";
+        File file = app.getDatabasePath(name);
+        LocalDate day = DAY.minusDays(1);
+        try (MealStore fixture = new MealStore(app, name)) {
+            createLegacy(file, false);
+            exec(file, "UPDATE meal_state SET revision=7");
+            exec(file, "INSERT INTO meal (id,local_day,zone_id,created_at,slot) VALUES (3,'" + day
+                    + "','Asia/Seoul'," + MIDNIGHT.minusSeconds(60).toEpochMilli() + ",'DINNER')");
+            exec(file, "INSERT INTO meal_food (meal_id,position,name,amount,unit,method,calories,protein,sugar,"
+                    + "sodium,source_kind,provider,data_id,data_version,basis_amount,basis_unit,source_link,"
+                    + "recognition,correction) VALUES (3,0,'fixture','12.500','g','CATALOG','0.005','0',NULL,"
+                    + "'10.25','PRODUCT','fixture provider','legacy-id','test-v1','100','g',"
+                    + "'https://example.test/catalog','SELECTED','checked')");
+            byte[] beforeRead = Files.readAllBytes(file.toPath());
+            MealLog.Day oldDay = fixture.day(day);
+            MealLog.Meal oldMeal = oldDay.meals().get(0);
+            require(oldMeal.id() == 3 && oldMeal.zone().equals(SEOUL)
+                    && oldMeal.createdAt().equals(MIDNIGHT.minusSeconds(60)), "v1 date and identity");
+            var food = oldMeal.entry().foods().get(0);
+            require(food.amount().equals(new BigDecimal("12.500"))
+                    && food.nutrients().calories().equals(new BigDecimal("0.005"))
+                    && food.nutrients().protein().equals(BigDecimal.ZERO) && food.nutrients().sugar() == null
+                    && food.nutrients().sodium().equals(new BigDecimal("10.25"))
+                    && food.source().equals(new MealLog.Source("PRODUCT", "fixture provider", "legacy-id",
+                        "test-v1", new BigDecimal("100"), "g", "https://example.test/catalog", "SELECTED", "checked")),
+                    "v1 preserved food, nutrition and source snapshot");
+            require(oldDay.revision() == 7 && oldDay.completion() == MealLog.DayCompletion.UNASSESSED
+                    && fixture.day(DAY).meals().isEmpty()
+                    && fixture.recent().equals(new MealStore.Recent(7, List.of(oldMeal)))
+                    && fixture.status(3).equals(new MealStore.Status(7, oldMeal))
+                    && version(file) == 1 && Arrays.equals(beforeRead, Files.readAllBytes(file.toPath())),
+                    "v1 reads preserve bytes and expose an unassessed stored day");
+            if (abortMealWrite) {
+                exec(file, "CREATE TRIGGER fail_legacy_food BEFORE INSERT ON meal_food "
+                        + "BEGIN SELECT RAISE(ABORT,'fixture'); END");
+                rejects(SQLiteException.class, () -> fixture.create(7, example(DAY), SEOUL, MIDNIGHT));
+                require(fixture.day(day).equals(oldDay) && fixture.day(DAY).meals().isEmpty(),
+                        "first request rollback preserves v1 food, revision and unassessed days");
+                require(count(file, "SELECT * FROM meal_day_completion") == 0,
+                        "first request rollback leaves no completion rows");
+            } else {
+                require(fixture.markComplete(7, day) == 8
+                        && fixture.day(day).equals(new MealLog.Day(day, 8, List.of(oldMeal), MealLog.DayCompletion.COMPLETE))
+                        && fixture.recent().equals(new MealStore.Recent(8, List.of(oldMeal)))
+                        && fixture.status(3).equals(new MealStore.Status(8, oldMeal)),
+                        "first completion updates revision and preserves all legacy records");
+            }
+            require(version(file) == MealStore.VERSION && count(file, "PRAGMA foreign_key_check") == 0,
+                    "first write installs complete v2 schema without breaking existing relations");
+        } finally {
+            app.deleteDatabase(name);
+        }
+    }
+
+    private static void malformedLegacy(Context app, boolean missingColumn) throws Exception {
+        String name = "fixture-malformed-legacy-" + UUID.randomUUID() + ".db";
+        File file = app.getDatabasePath(name);
+        try (MealStore fixture = new MealStore(app, name)) {
+            createLegacy(file, missingColumn);
+            if (!missingColumn) exec(file, "DELETE FROM meal_state");
+            byte[] before = Files.readAllBytes(file.toPath());
+            rejects(SQLiteException.class, () -> fixture.create(0, example(DAY), SEOUL, MIDNIGHT));
+            require(version(file) == 1 && Arrays.equals(before, Files.readAllBytes(file.toPath()))
+                    && count(file, "SELECT * FROM sqlite_master WHERE name='meal_day_completion'") == 0,
+                    "malformed v1 stays byte-identical before any writable upgrade");
+        } finally {
+            app.deleteDatabase(name);
+        }
+    }
+
+    private static void createLegacy(File file, boolean missingCalories) {
+        require(file.getParentFile().isDirectory() || file.getParentFile().mkdirs(), "fixture DB directory");
+        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(file, null)) {
+            db.execSQL("CREATE TABLE meal_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                    + "revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=0))");
+            db.execSQL("INSERT INTO meal_state(singleton,revision) VALUES(1,0)");
+            db.execSQL("CREATE TABLE meal (id INTEGER PRIMARY KEY CHECK(id>0), local_day TEXT NOT NULL, "
+                    + "zone_id TEXT NOT NULL, created_at INTEGER NOT NULL, "
+                    + "slot TEXT NOT NULL CHECK(slot IN ('BREAKFAST','LUNCH','DINNER','SNACK')))");
+            db.execSQL("CREATE INDEX meal_local_day ON meal(local_day,id DESC)");
+            db.execSQL("CREATE TABLE meal_food (meal_id INTEGER NOT NULL REFERENCES meal(id) ON DELETE CASCADE, "
+                    + "position INTEGER NOT NULL CHECK(position>=0), name TEXT NOT NULL, amount TEXT NOT NULL, "
+                    + "unit TEXT NOT NULL, method TEXT NOT NULL, " + (missingCalories ? "" : "calories TEXT, ")
+                    + "carbohydrate TEXT, protein TEXT, fat TEXT, sugar TEXT, fiber TEXT, saturated_fat TEXT, sodium TEXT, "
+                    + "cholesterol TEXT, source_kind TEXT, provider TEXT, data_id TEXT, data_version TEXT, "
+                    + "basis_amount TEXT, basis_unit TEXT, source_link TEXT, recognition TEXT, correction TEXT, "
+                    + "PRIMARY KEY(meal_id,position))");
+            db.setVersion(1);
+        }
+    }
+
+    private static void dailyTransactions(Context app) {
+        String name = "fixture-daily-" + UUID.randomUUID() + ".db";
+        File file = app.getDatabasePath(name);
+        LocalDate beforeMidnight = MealLog.localDay(MIDNIGHT.minusSeconds(60), SEOUL);
+        LocalDate afterMidnight = MealLog.localDay(MIDNIGHT, SEOUL);
+        LocalDate unrelated = afterMidnight.plusDays(5);
+        try (MealStore fixture = new MealStore(app, name)) {
+            var early = intakeEntry(beforeMidnight, "0.005");
+            var late = intakeEntry(afterMidnight, "9");
+            var moved = new MealLog.Entry(afterMidnight, early.slot(), early.foods());
+            long earlyId = fixture.create(0, early, SEOUL, MIDNIGHT.minusSeconds(60));
+            long lateId = fixture.create(1, late, SEOUL, MIDNIGHT);
+            long remainingId = fixture.create(2, intakeEntry(beforeMidnight, "3"), ZoneId.of("UTC"), MIDNIGHT);
+            fixture.create(3, example(unrelated), SEOUL, MIDNIGHT);
+            require(fixture.day(beforeMidnight).meals().stream().map(MealLog.Meal::id).toList()
+                    .equals(List.of(remainingId, earlyId))
+                    && fixture.day(afterMidnight).meals().stream().map(MealLog.Meal::id).toList().equals(List.of(lateId)),
+                    "midnight records separate by stored date, including when queried in a different time zone");
+            requireCalories(fixture.day(beforeMidnight), "3.005");
+            requireCalories(fixture.day(afterMidnight), "9");
+            rejects(MealStore.Conflict.class, () -> fixture.markComplete(4, unrelated.plusDays(1)));
+
+            MealLog.Day before = fixture.day(beforeMidnight);
+            exec(file, "CREATE TRIGGER fail_completion BEFORE INSERT ON meal_day_completion "
+                    + "BEGIN SELECT RAISE(ABORT,'fixture'); END");
+            rejects(SQLiteException.class, () -> fixture.markComplete(4, beforeMidnight));
+            require(fixture.day(beforeMidnight).equals(before), "completion INSERT rollback preserves full snapshot");
+            exec(file, "DROP TRIGGER fail_completion");
+            require(fixture.markComplete(4, beforeMidnight) == 5, "completion increments shared revision once");
+            rejects(MealStore.Conflict.class, () -> fixture.markComplete(4, beforeMidnight));
+            rejects(MealStore.Conflict.class, () -> fixture.markComplete(5, beforeMidnight));
+            rejects(MealStore.Conflict.class, () -> fixture.create(4, example(unrelated), SEOUL, MIDNIGHT));
+            rejects(MealStore.Conflict.class, () -> fixture.update(4, earlyId, moved));
+            rejects(MealStore.Conflict.class, () -> fixture.delete(4, lateId));
+            fixture.markComplete(5, afterMidnight);
+            fixture.markComplete(6, unrelated);
+            var sourceBefore = fixture.day(beforeMidnight);
+            var destinationBefore = fixture.day(afterMidnight);
+            var unrelatedBefore = fixture.day(unrelated);
+            require(sourceBefore.completion() == MealLog.DayCompletion.COMPLETE
+                    && destinationBefore.completion() == MealLog.DayCompletion.COMPLETE
+                    && unrelatedBefore.completion() == MealLog.DayCompletion.COMPLETE,
+                    "stale requests preserve all completion markers");
+
+            exec(file, "CREATE TRIGGER fail_destination BEFORE DELETE ON meal_day_completion "
+                    + "WHEN OLD.local_day='" + afterMidnight + "' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+            rejects(SQLiteException.class, () -> fixture.update(7, earlyId, moved));
+            rejects(SQLiteException.class, () -> fixture.create(7, late, SEOUL, MIDNIGHT));
+            rejects(SQLiteException.class, () -> fixture.delete(7, lateId));
+            require(fixture.day(beforeMidnight).equals(sourceBefore)
+                    && fixture.day(afterMidnight).equals(destinationBefore)
+                    && fixture.day(unrelated).equals(unrelatedBefore),
+                    "failed writes restore both markers, their food and the shared revision");
+            exec(file, "DROP TRIGGER fail_destination");
+
+            fixture.update(7, earlyId, moved);
+            var sourceAfter = fixture.day(beforeMidnight);
+            var destinationAfter = fixture.day(afterMidnight);
+            require(sourceAfter.revision() == 8 && sourceAfter.completion() == MealLog.DayCompletion.UNASSESSED
+                    && destinationAfter.revision() == 8
+                    && destinationAfter.completion() == MealLog.DayCompletion.UNASSESSED
+                    && sourceAfter.meals().stream().map(MealLog.Meal::id).toList().equals(List.of(remainingId))
+                    && destinationAfter.meals().stream().map(MealLog.Meal::id).toList().equals(List.of(lateId, earlyId))
+                    && fixture.status(earlyId).meal().createdAt().equals(MIDNIGHT.minusSeconds(60)),
+                    "successful date move clears both days and keeps a single identity");
+            requireCalories(sourceAfter, "3");
+            requireCalories(destinationAfter, "9.005");
+
+            fixture.markComplete(8, afterMidnight);
+            fixture.update(9, lateId, intakeEntry(afterMidnight, "19"));
+            require(fixture.day(afterMidnight).completion() == MealLog.DayCompletion.UNASSESSED, "same-day edit clears completion");
+            fixture.markComplete(10, afterMidnight);
+            long newId = fixture.create(11, late, SEOUL, MIDNIGHT);
+            require(fixture.day(afterMidnight).completion() == MealLog.DayCompletion.UNASSESSED, "add clears completion");
+            fixture.markComplete(12, afterMidnight);
+            fixture.delete(13, newId);
+            var finalDay = fixture.day(afterMidnight);
+            require(finalDay.revision() == 14 && finalDay.completion() == MealLog.DayCompletion.UNASSESSED
+                    && fixture.day(unrelated).completion() == MealLog.DayCompletion.COMPLETE
+                    && fixture.day(unrelated).meals().equals(unrelatedBefore.meals()),
+                    "delete clears completion for the affected day and preserves the unrelated date");
+            requireCalories(finalDay, "19.005");
+        } finally {
+            app.deleteDatabase(name);
+        }
+    }
+
+    private static MealLog.Entry intakeEntry(LocalDate day, String calories) {
+        var input = new MealLog.FoodInput("합성 음식", "1", "인분", null);
+        var food = input.withManualNutrition(new MealLog.Nutrients(new BigDecimal(calories), null, BigDecimal.ZERO,
+                null, null, null, null, null, null));
+        return new MealLog.Entry(day, MealLog.Slot.SNACK, List.of(food));
+    }
+
+    private static void requireCalories(MealLog.Day day, String expected) {
+        var calories = MealIntake.from(day).total(MealIntake.Nutrient.CALORIES);
+        require(calories.sum().equals(new BigDecimal(expected)) && !calories.partial(), "confirmed day calorie sum");
+    }
+
+    private static int version(File file) {
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null, SQLiteDatabase.OPEN_READONLY)) {
+            return db.getVersion();
         }
     }
 
