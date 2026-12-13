@@ -172,6 +172,18 @@ public final class SetInputFlowTest extends Instrumentation {
         rows(1, "100", 8);
         Rect seven = visible(tagged(7));
         capture("edited");
+        store.getWritableDatabase().execSQL(
+                "CREATE TRIGGER reject_set BEFORE INSERT ON actual BEGIN SELECT RAISE(ABORT,'test'); END");
+        try {
+            tap(seven);
+            rows(1, "100", 8);
+            TextView error = label(main.getString(R.string.save_failed));
+            check(screen.ui(() -> bounds(error).height() == error.getHeight()), "visible retry guidance");
+            check(seven.equals(visible(tagged(7))), "retry moved");
+            capture("retry");
+        } finally {
+            store.getWritableDatabase().execSQL("DROP TRIGGER reject_set");
+        }
         tap(seven);
         rows(2, "95", 7);
         screen.record("numeric keyboard dismissed, only 95 kg × 7 added");

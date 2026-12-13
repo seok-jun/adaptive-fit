@@ -191,7 +191,7 @@ API 36 합성 데이터 전용 기기에 앱과 계측 APK를 설치하고 화�
 & "$env:ANDROID_HOME/platform-tools/adb.exe" shell am instrument -w org.adaptivefit.mobile.test/org.adaptivefit.mobile.SetInputFlowTest
 ```
 
-첫 저장 전후에 추천 버튼의 좌표가 같은지 확인합니다. 같은 지점을 눌러 두 세트를 기록한 다음 한 세트를 취소합니다. 무게를 바꾸고 숫자판을 닫아도 한 세트가 남고, 7회를 눌러야 95 kg × 7회가 추가됩니다. 화면은 앱 캐시의 `before.png`, `after.png`, `keyboard.png`, `edited.png`, `options.png`에 저장됩니다. 저장 실패와 중복 방지는 같은 방식으로 `SetInputContractTest`를 실행합니다.
+첫 저장 전후에 추천 버튼의 좌표가 같은지 확인합니다. 같은 지점을 눌러 두 세트를 기록한 다음 한 세트를 취소합니다. 무게를 바꾸고 숫자판을 닫아도 한 세트가 남습니다. 첫 7회 저장을 강제로 실패시킨 뒤 같은 위치에서 다시 눌러 95 kg × 7회 한 건이 추가되는지 봅니다. 화면은 앱 캐시의 `before.png`, `after.png`, `keyboard.png`, `edited.png`, `retry.png`, `options.png`에 저장됩니다. 지연된 응답과 중복 방지는 같은 방식으로 `SetInputContractTest`를 실행합니다.
 
 ### 웨이트 세트 수 검증
 

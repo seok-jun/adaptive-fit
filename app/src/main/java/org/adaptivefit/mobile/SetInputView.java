@@ -45,7 +45,8 @@ public final class SetInputView extends LinearLayout {
     private final Button edit;
     private final TextView weightLabel;
     private final TextView hint;
-    private final TextView progress;
+    private final TextView outcome;
+    private int completedSets;
     private final java.util.function.IntConsumer submit;
     private int displayedReps;
     private int[] displayedCounts;
@@ -69,9 +70,6 @@ public final class SetInputView extends LinearLayout {
         nextReps = suggestedReps;
         nextCounts = counts;
         displayedReps = suggestedReps;
-        TextView outcome = Foundation.text(context, R.style.FitBody, false);
-        outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        outcome.setVisibility(GONE);
 
         edit = new Button(context, null, android.R.attr.borderlessButtonStyle);
         showWeight(suggestedWeight.toPlainString());
@@ -204,11 +202,11 @@ public final class SetInputView extends LinearLayout {
         hint.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
         hint.setText(R.string.tap_to_record);
         message.addView(hint);
-        progress = Foundation.text(context, R.style.FitLabel, false);
-        progress.setTextColor(context.getColor(R.color.active));
-        progress.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        progress.setVisibility(GONE);
-        message.addView(progress);
+        outcome = Foundation.text(context, R.style.FitLabel, false);
+        outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        outcome.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        outcome.setVisibility(GONE);
+        message.addView(outcome);
         addView(message);
         Button other = new Button(context);
         Foundation.setAction(other, false, R.style.FitBody, R.dimen.touch);
@@ -248,7 +246,7 @@ public final class SetInputView extends LinearLayout {
                             editedWeight = false;
                             if (deferredUpdate || dailyTarget) useRecommendation();
                             if (undoWeight != null) restoreAfterUndo(undoWeight);
-                            outcome.setVisibility(GONE);
+                            showProgress(completedSets);
                         } else {
                             outcome.setTextColor(context.getColor(R.color.error));
                             outcome.setText(R.string.save_failed);
@@ -259,6 +257,7 @@ public final class SetInputView extends LinearLayout {
                     });
                 }
             };
+            hint.setVisibility(INVISIBLE);
             outcome.setTextColor(context.getColor(R.color.muted));
             outcome.setText(R.string.saving);
             outcome.setVisibility(VISIBLE);
@@ -274,7 +273,6 @@ public final class SetInputView extends LinearLayout {
         countRows.setOrientation(VERTICAL);
         addView(countRows);
         showCounts(counts);
-        addView(outcome);
         other.setText(R.string.other_count);
         other.setOnClickListener(v -> {
             int first = Math.max(1, selectedPartialCount());
@@ -307,9 +305,14 @@ public final class SetInputView extends LinearLayout {
     }
 
     void showProgress(int sets) {
+        completedSets = sets;
+        if (pending != null) return;
         hint.setVisibility(sets > 0 ? INVISIBLE : VISIBLE);
-        progress.setVisibility(sets > 0 ? VISIBLE : GONE);
-        if (sets > 0) progress.setText(getContext().getString(R.string.set_progress, sets));
+        outcome.setVisibility(sets > 0 ? VISIBLE : GONE);
+        if (sets > 0) {
+            outcome.setTextColor(getContext().getColor(R.color.active));
+            outcome.setText(getContext().getString(R.string.set_progress, sets));
+        }
     }
 
     private void revealCounts() {
