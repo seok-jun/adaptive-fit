@@ -52,6 +52,7 @@ public final class MyPageActivity extends AppThemeActivity {
         Foundation.add(page, profile, R.dimen.space_medium);
 
         addMenu(page, R.id.my_personal, R.string.my_personal);
+        addMenu(page, R.id.my_energy, R.string.energy_title);
         addMenu(page, R.id.my_ability, R.string.my_ability);
         addMenu(page, R.id.my_exercises, R.string.my_exercises);
         addMenu(page, R.id.my_settings, R.string.my_settings);
@@ -144,7 +145,7 @@ public final class MyPageActivity extends AppThemeActivity {
         if (id == R.id.my_settings) Foundation.actionIcon(name, R.drawable.ic_tab_settings);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(name);
-        if (id == R.id.my_personal) {
+        if (id == R.id.my_personal || id == R.id.my_energy) {
             row.setContentDescription(getString(title));
             row.setFocusable(true);
             row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -154,7 +155,8 @@ public final class MyPageActivity extends AppThemeActivity {
                     info.setClassName(android.widget.Button.class.getName());
                 }
             });
-            row.setOnClickListener(view -> startActivity(new Intent(this, BodyProfileActivity.class)));
+            Class<?> destination = id == R.id.my_personal ? BodyProfileActivity.class : EnergyExpenditureActivity.class;
+            row.setOnClickListener(view -> startActivity(new Intent(this, destination)));
         } else if (id == R.id.my_exercises) {
             row.setContentDescription(getString(title));
             row.setFocusable(true);

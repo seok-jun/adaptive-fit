@@ -19,7 +19,8 @@ import static org.adaptivefit.mobile.DashboardHomeData.*;
 final class DashboardHomeWorkouts {
     private DashboardHomeWorkouts() {}
 
-    record Snapshot(DashboardAggregation.Snapshot aggregation, Map<String, ExerciseBodyPart> parts) {}
+    record Snapshot(DashboardAggregation.Snapshot aggregation, Map<String, ExerciseBodyPart> parts,
+                    boolean completedCardioSupported) {}
 
     // Independent of the weekly charts. Read the open session, plan and totals in one snapshot.
     static Today today(Context context, Dates dates, Input input) {
@@ -108,14 +109,18 @@ final class DashboardHomeWorkouts {
         }
         DashboardAggregation.Builder result = new DashboardAggregation.Builder(range);
         File path = new File(context.getDataDir(), "databases/workouts.db");
-        if (!path.exists()) return new Snapshot(result.build(), ExerciseBodyPart.forCatalog(context.getResources()));
+        if (!path.exists()) {
+            return new Snapshot(result.build(), ExerciseBodyPart.forCatalog(context.getResources()), true);
+        }
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY,
                 damaged -> { throw new SQLiteDatabaseCorruptException("Cannot read workout records"); })) {
             Map<String, ExerciseBodyPart> parts;
+            int version;
             if (Build.VERSION.SDK_INT >= 35) {
                 db.beginTransactionReadOnly();
                 try {
-                    parts = readActuals(context, db, range, result);
+                    version = readVersion(db);
+                    parts = readActuals(context, db, range, result, version);
                     db.setTransactionSuccessful();
                 } finally {
                     db.endTransaction();
@@ -124,17 +129,22 @@ final class DashboardHomeWorkouts {
                 // Keep cursor-window refills on the same read-only connection.
                 db.disableWriteAheadLogging();
                 db.execSQL("SAVEPOINT dashboard_home");
-                parts = readActuals(context, db, range, result);
+                version = readVersion(db);
+                parts = readActuals(context, db, range, result, version);
                 db.execSQL("RELEASE SAVEPOINT dashboard_home");
             }
-            return new Snapshot(result.build(), parts);
+            return new Snapshot(result.build(), parts, version >= 2);
         }
     }
 
-    private static Map<String, ExerciseBodyPart> readActuals(Context context, SQLiteDatabase db,
-            DashboardDateRange range, DashboardAggregation.Builder result) {
+    private static int readVersion(SQLiteDatabase db) {
         int version = db.getVersion();
         if (version < 1 || version > WorkoutStore.VERSION) throw new SQLiteException("Unsupported workout database schema");
+        return version;
+    }
+
+    private static Map<String, ExerciseBodyPart> readActuals(Context context, SQLiteDatabase db,
+            DashboardDateRange range, DashboardAggregation.Builder result, int version) {
         String from = Long.toString(range.from()), until = Long.toString(range.until());
         try (Cursor sets = db.rawQuery("SELECT id,recorded_at,exercise,weight,reps,partial FROM actual"
                 + " WHERE recorded_at>=? AND recorded_at<? ORDER BY recorded_at,id", new String[]{from, until})) {

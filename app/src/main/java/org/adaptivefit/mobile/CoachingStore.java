@@ -26,6 +26,7 @@ import java.util.NavigableMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 final class CoachingStore extends SQLiteOpenHelper {
@@ -142,13 +143,18 @@ final class CoachingStore extends SQLiteOpenHelper {
         }
         readLegacyWeights(data, first, last, raw);
         NavigableMap<LocalDate, BigDecimal> result = new TreeMap<>();
-        raw.forEach((key, value) -> result.put(LocalDate.parse(key), positiveDecimal(value, '.')));
+        raw.forEach((key, value) -> {
+            if (value == null) throw new SQLiteException("Cannot read body weight");
+            result.put(LocalDate.parse(key), positiveDecimal(value, '.'));
+        });
         return result;
     }
 
     private static void readWeightRows(SQLiteDatabase db, String first, String last, Map<String, String> raw) {
         if (db.getVersion() != 1) throw new SQLiteException("Unsupported coaching database version");
-        try (Cursor rows = db.rawQuery("SELECT key, value FROM coaching WHERE key >= ? AND key <= ?",
+        // Keep a damaged SQLite key authoritative without asking Cursor to convert a BLOB to text.
+        try (Cursor rows = db.rawQuery("SELECT key, CASE WHEN typeof(value) = 'text' THEN value END"
+                + " FROM coaching WHERE key >= ? AND key <= ?",
                 new String[]{first, last})) {
             while (rows.moveToNext()) raw.put(rows.getString(0), rows.getString(1));
         }
@@ -200,18 +206,31 @@ final class CoachingStore extends SQLiteOpenHelper {
     }
 
     static Profile readProfile(Context context) {
+        return readProfile(context, false);
+    }
+
+    static Profile readEnergyProfile(Context context) {
+        return readProfile(context, true);
+    }
+
+    private static Profile readProfile(Context context, boolean energyOnly) {
         synchronized (PROFILE_WRITES) {
             Map<String, String> raw = new HashMap<>();
             readProfileDatabase(context, db -> {
                 readWeightRows(db, FIRST_DATE, LAST_DATE, raw);
-                readExact(db, "goal", raw);
-                readExtrasRows(db, LAST_DATE, raw);
+                if (energyOnly) {
+                    readExtraRows(db, BodyProfileInput.Field.HEIGHT, LAST_DATE, raw);
+                } else {
+                    readExact(db, "goal", raw);
+                    readExtrasRows(db, LAST_DATE, raw);
+                }
             });
             boolean legacyError = false;
             try {
-                readProfileLegacy(context, null).forEach((key, value) -> {
-                    if (!raw.containsKey(key)) raw.put(key, value);
-                });
+                readProfileLegacy(context, key -> (!energyOnly && "goal".equals(key)) || profileDate(key) != null)
+                        .forEach((key, value) -> {
+                            if (!raw.containsKey(key)) raw.put(key, value);
+                        });
             } catch (IllegalStateException failure) {
                 legacyError = true;
             }
@@ -307,14 +326,18 @@ final class CoachingStore extends SQLiteOpenHelper {
     private static void readExtrasRows(SQLiteDatabase db, String last, Map<String, String> raw) {
         for (BodyProfileInput.Field field : BodyProfileInput.Field.values()) {
             if (field == BodyProfileInput.Field.WEIGHT) continue;
-            String firstKey = field.dated ? field.key + FIRST_DATE : field.key;
-            String lastKey = field.dated ? field.key + last : field.key;
-            // Keep a present damaged key as null without loading a non-text value into the cursor.
-            try (Cursor rows = db.rawQuery("SELECT key, CASE WHEN typeof(value) = 'text' THEN value END "
-                    + "FROM coaching WHERE key >= ? AND key <= ?",
-                    new String[]{firstKey, lastKey})) {
-                while (rows.moveToNext()) raw.put(rows.getString(0), rows.getString(1));
-            }
+            readExtraRows(db, field, last, raw);
+        }
+    }
+
+    private static void readExtraRows(SQLiteDatabase db, BodyProfileInput.Field field,
+                                      String last, Map<String, String> raw) {
+        String firstKey = field.dated ? field.key + FIRST_DATE : field.key;
+        String lastKey = field.dated ? field.key + last : field.key;
+        // Keep a present damaged key as null without loading a non-text value into the cursor.
+        try (Cursor rows = db.rawQuery("SELECT key, CASE WHEN typeof(value) = 'text' THEN value END "
+                + "FROM coaching WHERE key >= ? AND key <= ?", new String[]{firstKey, lastKey})) {
+            while (rows.moveToNext()) raw.put(rows.getString(0), rows.getString(1));
         }
     }
 
@@ -339,6 +362,10 @@ final class CoachingStore extends SQLiteOpenHelper {
     }
 
     private static Map<String, String> readProfileLegacy(Context context, String onlyKey) {
+        return readProfileLegacy(context, onlyKey::equals);
+    }
+
+    private static Map<String, String> readProfileLegacy(Context context, Predicate<String> include) {
         File prefs = new File(context.getDataDir(), "shared_prefs");
         File backup = new File(prefs, "coaching.xml.bak");
         File file = backup.exists() ? backup : new File(prefs, "coaching.xml");
@@ -352,8 +379,7 @@ final class CoachingStore extends SQLiteOpenHelper {
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.getEventType() != XmlPullParser.START_TAG || parser.getDepth() != 2) continue;
                 String key = parser.getAttributeValue(null, "name");
-                if (key == null || (onlyKey != null ? !onlyKey.equals(key)
-                        : !"goal".equals(key) && profileDate(key) == null)) continue;
+                if (key == null || !include.test(key)) continue;
                 String value = "string".equals(parser.getName()) ? readLegacyString(parser) : null;
                 raw.put(key, value);
             }
