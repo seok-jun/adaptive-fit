@@ -147,7 +147,9 @@ public final class SessionSetFlowTest extends Instrumentation {
     }
 
     private void card(String exercise, int sets, LocalDate date, String kg, int reps, int partial) throws Exception {
-        String expected = sets > 0 ? "이번 운동 · 이 종목 " + sets + "세트 완료" : "지난 운동 · " + date;
+        String expected = sets > 0 ? app.getString(R.string.saved, sets) : "지난 운동 · " + date;
+        if (sets > 0) check(expected.replace("\u2060", "").equals("이번 운동 · 이 종목 " + sets + "세트 완료"),
+                "current set label " + expected);
         String total = app.getString(R.string.result, kg, reps);
         check(screen.ui(() -> {
             SetRecordView row = (SetRecordView) find(root(), SetRecordView.class::isInstance);
@@ -323,7 +325,7 @@ public final class SessionSetFlowTest extends Instrumentation {
         capture("past", "지난 운동 · " + today, "95", 7);
         save(8);
         card(LEG, 1, today, "95", 8, 0);
-        capture("current", "이번 운동 · 이 종목 1세트 완료", "95", 8);
+        capture("current", app.getString(R.string.saved, 1), "95", 8);
         daily(2);
     }
 
@@ -332,9 +334,13 @@ public final class SessionSetFlowTest extends Instrumentation {
         View row = screen.ui(() -> find(root(), SetRecordView.class::isInstance));
         screen.revealInScrollViewport(row);
         TextView status = label(title);
-        int unit = title.indexOf("1세트");
-        if (unit >= 0) check(screen.ui(() -> status.getLayout().getLineForOffset(unit)
-                == status.getLayout().getLineForOffset(unit + 2)), "set count split across lines");
+        if (name.equals("current")) {
+            for (String word : new String[]{"종목", title.substring(title.indexOf('1'), title.indexOf('트') + 1)}) {
+                int start = title.indexOf(word);
+                check(screen.ui(() -> status.getLayout().getLineForOffset(start)
+                        == status.getLayout().getLineForOffset(start + word.length() - 1)), "split word " + word);
+            }
+        }
         var nodes = screen.window(list -> named(list, title) != null && named(list, total) != null, title);
         screen.order(name, nodes, named(nodes, title), named(nodes, total));
         SystemClock.sleep(250);

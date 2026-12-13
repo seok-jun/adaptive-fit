@@ -1,7 +1,6 @@
 package org.adaptivefit.mobile;
 
 import android.content.Context;
-import android.text.Layout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.math.BigDecimal;
@@ -13,7 +12,6 @@ public final class SetRecordView extends LinearLayout {
         Foundation.card(this);
         TextView status = Foundation.text(context, R.style.FitBody, false);
         status.setTextColor(context.getColor(R.color.active));
-        status.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         status.setText(label);
         addView(status);
         TextView total = Foundation.text(context, R.style.FitMetric, true);

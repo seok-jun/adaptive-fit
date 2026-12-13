@@ -26,7 +26,7 @@
     <string name="rep">%1$d회</string>
     <string name="recommended">%1$d회 · 추천</string>
     <string name="actual">실제 횟수 선택</string>
-    <string name="saved">이번 운동 · 이 종목 %1$d세트 완료</string>
+    <string name="saved">이번 운동 · 이 종목 %1$d\u2060세\u2060트 완료</string>
     <string name="current_workout">이번 운동</string>
     <string name="past_workout">지난 운동 · %1$s</string>
     <string name="retry_set_record">세트 기록 다시 읽기</string>
