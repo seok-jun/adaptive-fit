@@ -2,6 +2,8 @@ package org.adaptivefit.mobile;
 
 import android.content.Context;
 import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 
@@ -14,6 +16,21 @@ final class FeedbackText {
     static String number(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
     private static String signed(BigDecimal value) { return (value.signum() > 0 ? "+" : "") + number(value); }
     private String text(int resource, Object... args) { return strings.get(resource, args); }
+
+    String achievement(FeedbackRepository.Totals totals) {
+        return totals.sets() > 0 ? text(R.string.finish_sets, totals.sets())
+                : text(R.string.finish_minutes, totals.minutes());
+    }
+
+    String volume(FeedbackRepository.Totals totals) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (FeedbackRepository.Exercise exercise : totals.exercises().values()) {
+            total = total.add(exercise.volume());
+        }
+        NumberFormat display = NumberFormat.getNumberInstance(Locale.KOREA);
+        display.setMaximumFractionDigits(Math.max(0, total.scale()));
+        return text(R.string.finish_volume, display.format(total));
+    }
 
     String goal(String goal) {
         int label = R.string.feedback_no_goal;
