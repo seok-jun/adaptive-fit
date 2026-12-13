@@ -142,13 +142,18 @@ final class CoachingStore extends SQLiteOpenHelper {
         }
         readLegacyWeights(data, first, last, raw);
         NavigableMap<LocalDate, BigDecimal> result = new TreeMap<>();
-        raw.forEach((key, value) -> result.put(LocalDate.parse(key), positiveDecimal(value, '.')));
+        raw.forEach((key, value) -> {
+            if (value == null) throw new SQLiteException("Cannot read body weight");
+            result.put(LocalDate.parse(key), positiveDecimal(value, '.'));
+        });
         return result;
     }
 
     private static void readWeightRows(SQLiteDatabase db, String first, String last, Map<String, String> raw) {
         if (db.getVersion() != 1) throw new SQLiteException("Unsupported coaching database version");
-        try (Cursor rows = db.rawQuery("SELECT key, value FROM coaching WHERE key >= ? AND key <= ?",
+        // Keep a damaged SQLite key authoritative without asking Cursor to convert a BLOB to text.
+        try (Cursor rows = db.rawQuery("SELECT key, CASE WHEN typeof(value) = 'text' THEN value END"
+                + " FROM coaching WHERE key >= ? AND key <= ?",
                 new String[]{first, last})) {
             while (rows.moveToNext()) raw.put(rows.getString(0), rows.getString(1));
         }

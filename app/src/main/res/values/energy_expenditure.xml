@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="my_energy" type="id" />
+    <item name="energy_date" type="id" />
+    <item name="energy_result" type="id" />
+    <item name="energy_basis" type="id" />
+    <item name="energy_open_settings" type="id" />
+    <item name="energy_open_body" type="id" />
+    <item name="energy_status" type="id" />
+    <item name="energy_workout_result" type="id" />
+    <item name="energy_adult" type="id" />
+    <item name="energy_age" type="id" />
+    <item name="energy_group_options" type="id" />
+    <item name="energy_level_options" type="id" />
+
+    <string name="energy_title">하루 총소모 추정</string>
+    <string name="energy_date">조회 날짜</string>
+    <string name="energy_date_selection">조회 날짜 %1$s</string>
+    <string name="energy_expected">하루 예상 소모 열량</string>
+    <string name="energy_loading">불러오는 중…</string>
+    <string name="energy_kcal">%1$s kcal/일</string>
+    <string name="energy_basis">2023 DRI 성인 EER · Health Canada\n설정 적용일 %1$s\n체중 측정일 %2$s\n키 %3$s cm (현재 프로필)</string>
+    <string name="energy_uncertainty">휴식 대사, 평소 일상 활동과 운동, 소화 효과를 포함한 추정치예요. 실제 소모 열량은 사람과 날짜에 따라 달라요.</string>
+    <string name="energy_future">오늘까지의 날짜를 선택해 주세요.</string>
+    <string name="energy_missing_settings">이 날짜에 적용된 추정 설정이 없어요. 오늘부터 적용할 설정을 저장할 수 있어요.</string>
+    <string name="energy_unreadable_settings">추정 설정을 읽을 수 없어요. 잠시 후 다시 열어 주세요.</string>
+    <string name="energy_not_applicable">일반 성인 적용 기준을 충족하지 않았어요. 적용 대상에 해당하는 경우 추정 설정을 확인해 주세요.</string>
+    <string name="energy_missing_age">만 나이가 비어 있어요. 추정 설정에서 입력할 수 있어요.</string>
+    <string name="energy_missing_group">산식 구분이 비어 있어요. 추정 설정에서 선택할 수 있어요.</string>
+    <string name="energy_missing_level">평소 활동 수준이 비어 있어요. 추정 설정에서 선택할 수 있어요.</string>
+    <string name="energy_body_unreadable">신체 정보를 읽을 수 없어요. 내 정보·신체에서 키와 해당 날짜까지의 체중 기록을 확인해 주세요.</string>
+    <string name="energy_missing_height">현재 키가 비어 있어요. 내 정보·신체에서 기록할 수 있어요.</string>
+    <string name="energy_missing_weight">이 날짜까지의 체중 기록이 없어요. 내 정보·신체에서 측정일에 맞춰 기록할 수 있어요.</string>
+    <string name="energy_missing_body">현재 키와 이 날짜까지의 체중 기록이 없어요. 내 정보·신체에서 기록할 수 있어요.</string>
+    <string name="energy_invalid_estimate">입력값으로 하루 소모 열량을 계산할 수 없어요. 추정 설정과 신체 기록을 확인해 주세요.</string>
+
+    <string name="energy_workout">운동 참고 기록</string>
+    <string name="energy_workout_count">저장한 세트 %1$d개 · 완료한 유산소 %2$d분</string>
+    <string name="energy_workout_empty">저장한 세트나 완료한 유산소 기록이 없어요.</string>
+    <string name="energy_workout_legacy">저장한 세트 %1$d개 · 이전 기록 형식에는 유산소 정보가 없어요.</string>
+    <string name="energy_workout_unreadable">운동 기록을 읽을 수 없어요.</string>
+    <string name="energy_workout_explanation">운동 기록은 참고용이에요. 추정치에는 평소 활동과 운동이 이미 포함돼요.</string>
+
+    <string name="energy_open_settings">오늘 적용할 추정 설정</string>
+    <string name="energy_effective">적용일 %1$s</string>
+    <string name="energy_optional">모든 항목은 선택 사항이며 기기에 저장돼요. 계산에는 적용 확인과 세 가지 입력이 필요해요.</string>
+    <string name="energy_applicability">19세 이상 일반 성인에 해당해요 (임신·수유 기간 제외).</string>
+    <string name="energy_age">만 나이 (세)</string>
+    <string name="energy_invalid_age">만 나이를 0 이상의 정수로 입력해 주세요.</string>
+    <string name="energy_group">산식 구분</string>
+    <string name="energy_male">남성 산식</string>
+    <string name="energy_female">여성 산식</string>
+    <string name="energy_level">평소 활동 수준</string>
+    <string name="energy_level_help">일상에서 움직이는 양과 평소 운동을 함께 고려해 주세요.</string>
+    <string name="energy_inactive">비활동 · 주로 앉아서 생활</string>
+    <string name="energy_low_active">낮은 활동 · 가벼운 걷기나 활동이 조금 있음</string>
+    <string name="energy_active">활동적 · 빠르게 걷거나 운동을 꾸준히 함</string>
+    <string name="energy_very_active">매우 활동적 · 강도 높은 운동이나 신체 활동을 자주 함</string>
+    <string name="energy_no_option">선택 안 함</string>
+    <string name="energy_open_body">내 정보·신체 열기</string>
+    <string name="energy_save">저장</string>
+    <string name="energy_saved">오늘 적용할 추정 설정을 저장했어요.</string>
+    <string name="energy_save_failed">설정을 저장할 수 없어요. 다시 시도해 주세요.</string>
+    <string name="energy_date_changed">오늘 날짜를 기준으로 저장할 수 없어요. 추정 설정을 다시 열어 적용일을 확인해 주세요.</string>
+</resources>
