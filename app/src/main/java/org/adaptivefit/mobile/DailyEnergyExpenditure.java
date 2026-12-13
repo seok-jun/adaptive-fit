@@ -46,7 +46,7 @@ public final class DailyEnergyExpenditure {
 
         CoachingStore.Profile profile;
         try {
-            profile = CoachingStore.readProfile(context);
+            profile = CoachingStore.readEnergyProfile(context);
         } catch (RuntimeException failure) {
             return unavailable(date, effective, UnavailableReason.BODY_UNREADABLE);
         }

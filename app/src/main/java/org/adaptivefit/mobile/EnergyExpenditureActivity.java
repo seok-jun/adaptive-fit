@@ -20,7 +20,7 @@ import android.widget.TextView;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 import org.adaptivefit.mobile.DailyEnergyExpenditure.Result;
@@ -38,7 +38,8 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
             R.string.energy_inactive, R.string.energy_low_active, R.string.energy_active, R.string.energy_very_active
     };
 
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // A submitted save stays ahead of reads from a replacement Activity.
+    static final Executor JOBS = Executors.newSingleThreadExecutor();
     private LocalDate selected;
     private int readRequest;
     private int editorRequest;
@@ -130,11 +131,6 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         super.onPause();
     }
 
-    @Override protected void onDestroy() {
-        worker.shutdown();
-        super.onDestroy();
-    }
-
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putLong(SELECTED_DAY, selected.toEpochDay());
@@ -167,7 +163,7 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         workoutText.setText(R.string.energy_loading);
         bodyButton.setVisibility(View.GONE);
         int reading = ++readRequest;
-        worker.execute(() -> {
+        JOBS.execute(() -> {
             Result value = DailyEnergyExpenditure.estimate(getApplicationContext(), day);
             WorkoutReference workout = DailyEnergyExpenditure.workoutReference(getApplicationContext(), day, zone);
             runOnUiThread(() -> {
@@ -221,7 +217,7 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         showStatus(0);
         settingsButton.setEnabled(false);
         int opening = ++editorRequest;
-        worker.execute(() -> {
+        JOBS.execute(() -> {
             Settings current;
             try {
                 var entry = EnergyEstimateSettingsStore.read(getApplicationContext(), day);
@@ -308,12 +304,13 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
     private void save(LocalDate day, Settings next, AlertDialog dialog, TextView error) {
         if (writing) return;
         writing = true;
+        readRequest++;
         dialog.setCancelable(false);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
         settingsButton.setEnabled(false);
         int saving = editorRequest;
-        worker.execute(() -> {
+        JOBS.execute(() -> {
             SaveResult result = EnergyEstimateSettingsStore.save(getApplicationContext(), day, next);
             runOnUiThread(() -> {
                 writing = false;

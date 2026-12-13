@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -8,6 +9,8 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inspector.WindowInspector;
@@ -25,8 +28,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.adaptivefit.mobile.DailyEnergyExpenditure.UnavailableReason.*;
@@ -101,10 +108,26 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
         check(EnergyEstimateSettingsStore.save(app, first, ADULT,
                 () -> clockCalls.getAndIncrement() == 0 ? first : second) == DATE_CHANGED,
                 "rollover detected inside the first transaction");
-        check(clockCalls.get() == 2 && EnergyEstimateSettingsStore.read(app, first) == null,
-                "rollover archives no settings");
+        check(clockCalls.get() == 2, "rollover rejected after schema creation");
+        assertNoInitialFiles();
+        unavailable(first, SETTINGS_MISSING);
+        clockCalls.set(0);
+        check(EnergyEstimateSettingsStore.save(app, first, ADULT,
+                () -> clockCalls.getAndIncrement() < 2 ? first : second) == DATE_CHANGED,
+                "rollover after staging commits still prevents publication");
+        assertNoInitialFiles();
+
+        stage = "first transaction failure leaves the live path retryable";
+        clockCalls.set(0);
+        check(EnergyEstimateSettingsStore.save(app, first, ADULT, () -> {
+            if (clockCalls.getAndIncrement() == 0) return first;
+            throw new IllegalStateException("synthetic failure after schema creation");
+        }) == FAILED, "first transaction rejected after creating schema");
+        check(clockCalls.get() == 2, "failure reached the in-transaction date check");
+        assertNoInitialFiles();
         unavailable(first, SETTINGS_MISSING);
         save(first, ADULT);
+        check(EnergyEstimateSettingsStore.read(app, first).settings().equals(ADULT), "first valid retry published");
         unavailable(first.minusDays(1), SETTINGS_MISSING);
         unavailable(today.plusDays(1), FUTURE_DATE);
 
@@ -188,8 +211,11 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
         legacyXml("<map><string");
         try (CoachingStore profile = new CoachingStore(app)) {
             profile.saveWeight(middle, new BigDecimal("76.9"));
+            profile.getWritableDatabase().execSQL("INSERT INTO coaching VALUES ('goal', X'0102')");
         }
-        exact(estimate(middle).roundedKcal(), "2650", "known valid same-day SQLite weight");
+        var withDamagedGoal = estimate(middle);
+        check(middle.equals(withDamagedGoal.weightMeasuredDay()), "same-day SQLite weight remains authoritative");
+        exact(withDamagedGoal.roundedKcal(), "2650", "unrelated goal BLOB does not affect energy");
         unavailable(today, BODY_UNREADABLE);
         try (CoachingStore profile = new CoachingStore(app)) {
             profile.saveProfileScalar(BodyProfileInput.Field.HEIGHT, new BigDecimal("174"));
@@ -291,7 +317,7 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
         View underage = openEditor();
         check(main(() -> ((CheckBox) underage.findViewById(R.id.energy_adult)).isChecked()), "previous adult checked");
         main(() -> { edit(underage, "18"); return null; });
-        clickDialog(underage, true);
+        submitUnderageAndRecreate(underage);
         text(R.id.energy_result, R.string.energy_not_applicable);
         assertUnderageRow(today);
         unavailable(today, NOT_APPLICABLE);
@@ -315,6 +341,72 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
                 "next effective day masks preceding adult row");
         check(EnergyEstimateSettingsStore.read(app, today).settings().equals(OTHER_ADULT), "prior effective day retained");
         unavailable(simulated, FUTURE_DATE);
+    }
+
+    private void submitUnderageAndRecreate(View editor) throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<String> firstSettled = new AtomicReference<>();
+        String loading = app.getString(R.string.energy_loading);
+        EnergyExpenditureActivity.JOBS.execute(() -> {
+            started.countDown();
+            try {
+                release.await(25, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            check(started.await(5, TimeUnit.SECONDS), "blocker ahead of queued save");
+            clickDialog(editor, true);
+            check(main(() -> !editor.findViewById(android.R.id.button1).isEnabled()), "underage save submitted");
+            page = recreatePage();
+            check(EnergyEstimateSettingsStore.read(app, today).settings().equals(ADULT),
+                    "saved row still adult while submitted edit is blocked");
+            main(() -> {
+                TextView result = page.findViewById(R.id.energy_result);
+                check(loading.contentEquals(result.getText()), "replacement never presents the stale adult result");
+                result.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                        if (!loading.contentEquals(s)) firstSettled.compareAndSet(null, s.toString());
+                    }
+                    @Override public void afterTextChanged(Editable text) {}
+                });
+                return null;
+            });
+        } finally {
+            release.countDown();
+        }
+        text(R.id.energy_result, R.string.energy_not_applicable);
+        check(app.getString(R.string.energy_not_applicable).equals(firstSettled.get()),
+                "first settled replacement result reflects submitted underage state");
+    }
+
+    private EnergyExpenditureActivity recreatePage() throws Exception {
+        EnergyExpenditureActivity original = page;
+        var result = new CompletableFuture<EnergyExpenditureActivity>();
+        Application application = original.getApplication();
+        var listener = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(Activity activity) {
+                if (activity != original && activity instanceof EnergyExpenditureActivity replacement) {
+                    result.complete(replacement);
+                }
+            }
+            @Override public void onActivityCreated(Activity activity, Bundle state) {}
+            @Override public void onActivityStarted(Activity activity) {}
+            @Override public void onActivityPaused(Activity activity) {}
+            @Override public void onActivityStopped(Activity activity) {}
+            @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
+            @Override public void onActivityDestroyed(Activity activity) {}
+        };
+        application.registerActivityLifecycleCallbacks(listener);
+        try {
+            runOnMainSync(original::recreate);
+            return result.get(10, TimeUnit.SECONDS);
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(listener);
+        }
     }
 
     private void afterRestart() throws Exception {
@@ -351,6 +443,13 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
         var result = DailyEnergyExpenditure.workoutReference(app, today, zone);
         check(result.equals(new DailyEnergyExpenditure.WorkoutReference(status, sets, minutes)), "workout " + status);
         exact(estimate(today).rawKcal(), "2649.960", "workouts do not change the estimate");
+    }
+
+    private void assertNoInitialFiles() {
+        check(!settingsDb().exists(), "no live database from a refused or failed first save");
+        File[] pending = settingsDb().getParentFile().listFiles((dir, name) ->
+                name.startsWith(EnergyEstimateSettingsStore.DATABASE + "-") && name.contains(".pending"));
+        check(pending != null && pending.length == 0, "owned staging files cleaned up");
     }
 
     private void unreadableSettings() throws Exception {

@@ -6,8 +6,11 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.database.sqlite.SQLiteException;
+import android.system.ErrnoException;
+import android.system.Os;
 
 import java.io.File;
+import java.io.IOException;
 import java.time.LocalDate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -65,45 +68,62 @@ final class EnergyEstimateSettingsStore {
     }
 
     static synchronized SaveResult save(Context context, LocalDate day, Settings settings, Supplier<LocalDate> today) {
-        if (!day.equals(today.get())) return SaveResult.DATE_CHANGED;
         try {
+            if (!day.equals(today.get())) return SaveResult.DATE_CHANGED;
             File path = path(context);
-            boolean existing = path.exists();
-            if (existing) {
-                // Reject an unreadable file or damaged latest entry without opening it for writes.
-                try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
-                    requireVersion(db);
-                    Entry newest = latest(db, null);
-                    if (newest != null && day.isBefore(newest.day())) return SaveResult.DATE_CHANGED;
-                }
-            } else {
-                File parent = path.getParentFile();
-                if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
-                    return SaveResult.FAILED;
-                }
-            }
+            if (!path.exists()) return saveFirst(path, day, settings, today);
 
-            int flags = existing ? SQLiteDatabase.OPEN_READWRITE : SQLiteDatabase.CREATE_IF_NECESSARY;
-            try (SQLiteDatabase db = open(path, flags)) {
-                db.beginTransaction();
-                try {
-                    if (!existing) create(db);
-                    requireVersion(db);
-                    Entry newest = latest(db, null);
-                    if (!day.equals(today.get()) || (newest != null && day.isBefore(newest.day()))) {
-                        // Keep a newly initialized store retryable after a clock rollover.
-                        if (!existing) db.setTransactionSuccessful();
-                        return SaveResult.DATE_CHANGED;
-                    }
-                    db.replaceOrThrow(TABLE, null, values(day, settings));
-                    db.setTransactionSuccessful();
-                    return SaveResult.SAVED;
-                } finally {
-                    db.endTransaction();
-                }
+            // Reject a damaged latest entry before opening the existing file for writes.
+            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
+                requireVersion(db);
+                Entry newest = latest(db, null);
+                if (newest != null && day.isBefore(newest.day())) return SaveResult.DATE_CHANGED;
             }
-        } catch (RuntimeException failure) {
+            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READWRITE)) {
+                return writeSettings(db, day, settings, today, false);
+            }
+        } catch (IOException | ErrnoException | RuntimeException failure) {
             return SaveResult.FAILED;
+        }
+    }
+
+    private static SaveResult saveFirst(File path, LocalDate day, Settings settings, Supplier<LocalDate> today)
+            throws IOException, ErrnoException {
+        File parent = path.getParentFile();
+        if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) return SaveResult.FAILED;
+
+        File pending = File.createTempFile(DATABASE + "-", ".pending", parent);
+        try {
+            try (SQLiteDatabase db = open(pending, SQLiteDatabase.OPEN_READWRITE)) {
+                db.disableWriteAheadLogging();
+                SaveResult result = writeSettings(db, day, settings, today, true);
+                if (result != SaveResult.SAVED) return result;
+            }
+            if (!day.equals(today.get())) return SaveResult.DATE_CHANGED;
+            // Hold the store lock through publication so no app writer can replace an existing database.
+            if (path.exists()) return SaveResult.FAILED;
+            Os.rename(pending.getPath(), path.getPath());
+            return SaveResult.SAVED;
+        } finally {
+            SQLiteDatabase.deleteDatabase(pending);
+        }
+    }
+
+    private static SaveResult writeSettings(SQLiteDatabase db, LocalDate day, Settings settings,
+                                            Supplier<LocalDate> today, boolean initial) {
+        db.beginTransaction();
+        try {
+            if (initial) create(db);
+            requireVersion(db);
+            Entry newest = initial ? null : latest(db, null);
+            if (!day.equals(today.get()) || (newest != null && day.isBefore(newest.day()))) {
+                return SaveResult.DATE_CHANGED;
+            }
+            db.replaceOrThrow(TABLE, null, values(day, settings));
+            db.setTransactionSuccessful();
+            return SaveResult.SAVED;
+        } finally {
+            db.endTransaction();
         }
     }
 
