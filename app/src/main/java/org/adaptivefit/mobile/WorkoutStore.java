@@ -150,15 +150,6 @@ final class WorkoutStore extends SQLiteOpenHelper {
         return reader.query(db, version);
     }
 
-    private Cursor rows(int minimumVersion, String[] columns, String sql, String... args) {
-        return read((db, version) -> {
-            if (version < minimumVersion) return new MatrixCursor(columns, 0);
-            try (Cursor source = db.rawQuery(sql, args)) {
-                return copyRows(source);
-            }
-        });
-    }
-
     private static MatrixCursor copyRows(Cursor source) {
         MatrixCursor result = new MatrixCursor(source.getColumnNames());
         while (source.moveToNext()) {
@@ -561,14 +552,34 @@ final class WorkoutStore extends SQLiteOpenHelper {
         }
     }
 
+    /** The last set of this exercise in the open workout, or a historical set with sets=0. */
     Cursor latest(String exercise) {
-        return rows(1, new String[]{"weight", "reps", "partial", "sets"}, "SELECT weight, reps, partial, "
-                + "(SELECT COUNT(*) FROM actual WHERE exercise = ?) AS sets FROM actual "
-                + "WHERE exercise = ? ORDER BY id DESC LIMIT 1", exercise, exercise);
+        return read((db, version) -> {
+            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "sets", "recorded_at"});
+            String[] args = {exercise};
+            if (version >= 2) {
+                try (Cursor current = db.rawQuery("SELECT weight, reps, partial, "
+                        + "(SELECT COUNT(*) FROM actual WHERE session_id=a.session_id AND exercise=a.exercise) AS sets, "
+                        + "recorded_at FROM actual a WHERE exercise=? AND session_id=(" + OPEN_WEIGHT + ") "
+                        + "ORDER BY id DESC LIMIT 1", args)) {
+                    if (current.getCount() != 0) return copyRows(current);
+                }
+            }
+            try (Cursor past = db.rawQuery("SELECT weight, reps, partial, 0 AS sets, recorded_at "
+                    + "FROM actual WHERE exercise=? ORDER BY id DESC LIMIT 1", args)) {
+                return copyRows(past);
+            }
+        });
     }
 
     Cursor history(String exercise) {
-        return rows(1, new String[]{"weight", "reps", "partial"},
-                "SELECT weight, reps, partial FROM actual WHERE exercise=? ORDER BY id DESC", exercise);
+        return read((db, version) -> {
+            if (db == null) return new MatrixCursor(new String[]{"weight", "reps", "partial", "recorded_at", "in_workout"});
+            String current = version < 2 ? "0" : "CASE WHEN session_id=(" + OPEN_WEIGHT + ") THEN 1 ELSE 0 END";
+            try (Cursor sets = db.rawQuery("SELECT weight, reps, partial, recorded_at, " + current
+                    + " AS in_workout FROM actual WHERE exercise=? ORDER BY id DESC", new String[]{exercise})) {
+                return copyRows(sets);
+            }
+        });
     }
 }
