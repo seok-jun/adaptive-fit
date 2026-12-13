@@ -230,7 +230,7 @@ API 36 합성 데이터 전용 기기에 앱과 계측 APK를 설치하고 화�
 
 ### 하단 탭과 입력 복귀 검증
 
-API 36 합성 기기에 두 APK를 설치하고 화면 숫자판을 켭니다. 아래 명령은 라이트 테마, 글자 크기 100%에서 앱 데이터를 비운 뒤 실행합니다. `switchTheme`을 켜면 기기 테마를 바꿨다가 원래 값으로 돌립니다.
+API 36 합성 기기에 두 APK를 설치하고 화면 숫자판을 켭니다. 아래 명령은 라이트 테마, 글자 크기 100%에서 앱 데이터를 비운 뒤 실행합니다. `switchTheme` 검사는 기기가 라이트나 다크로 고정된 경우에만 테마를 바꿨다가 원래 값으로 돌립니다. 자동·예약 모드에서는 설정을 바꾸기 전에 검사를 중단합니다.
 
 ```powershell
 & $adb shell am instrument -w -e theme light -e scale 1.0 -e switchTheme true org.adaptivefit.mobile.test/org.adaptivefit.mobile.TabsMyPageFlowTest

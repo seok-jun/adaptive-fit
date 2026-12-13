@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -129,6 +130,11 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         Configuration config = app.getResources().getConfiguration();
         boolean night = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         require(night == "dark".equals(theme), "device theme matches runner argument");
+        if (switchTheme && !displayOnly) {
+            int mode = app.getSystemService(UiModeManager.class).getNightMode();
+            require(mode == (night ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO),
+                    "switchTheme requires a fixed light or dark mode on the test device");
+        }
         require(Math.abs(config.fontScale - scale) < .01f, "device font scale matches runner argument");
     }
 
