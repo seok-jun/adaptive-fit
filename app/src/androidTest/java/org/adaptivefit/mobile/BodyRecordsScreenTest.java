@@ -196,13 +196,13 @@ public final class BodyRecordsScreenTest extends Instrumentation
             fullView(card);
             completeText(card.findViewById(R.id.body_latest), "74.2 kg");
             completeText(card.findViewById(R.id.body_date), date(today));
-            completeText(card.findViewById(R.id.body_month_change), "30일간 1.9kg 감소");
+            completeText(card.findViewById(R.id.body_month_change), "30일간 1.9 kg 감소");
             check(touchSize(card), "home body card target");
             check(card.findViewById(R.id.body_bmi) == null && card.findViewById(R.id.body_height) == null
                     && card.findViewById(R.id.body_goal) == null && card.findViewById(R.id.body_remaining) == null
                     && card.findViewById(R.id.body_fat) == null && card.findViewById(R.id.body_muscle) == null,
                     "default home hides optional items");
-            assertNode(card, "최근 체중 74.2kg, 30일간 1.9kg 감소", true);
+            assertNode(card, "최근 체중 74.2 kg, 30일간 1.9 kg 감소", true);
             check(pixelCount(plot(home), R.color.chart_body_soft) > 0, "home has soft measurement points");
             return null;
         });
@@ -282,7 +282,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
 
         BodyRecords increase = new BodyRecords(today, Map.of(today.minusDays(4), kg("72.3"), today, kg("74.2")),
                 last -> BodyRecords.Extras.EMPTY);
-        verifyHomeChange(resumedCard, increase, "30일간 1.9kg 증가");
+        verifyHomeChange(resumedCard, increase, "30일간 1.9 kg 증가");
         verifyHomeChange(resumedCard, equal, "30일간 체중 변화 없음");
         verifyCoincidentMarkers(home);
         screenshot(resumedCard, "home-equal");
