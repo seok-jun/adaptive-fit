@@ -404,7 +404,7 @@ public final class GoalAchievementFlowTest extends Instrumentation {
                 "synthetic-test-key-0000");
         Map<String, String> before = storage(app.getDataDir());
         openHome(today);
-        tagText(home, "goal_achievement_amount", "목표 충족 1/1세트 · 100%");
+        tagText(home, "goal_achievement_amount", "목표 달성 1/1세트 · 100%");
         require(before.equals(storage(app.getDataDir())) && providerCalls.get() == 0, "connected read wrote or called");
         CoachLink.providers = connection -> request -> {
             providerCalls.incrementAndGet();

@@ -3,7 +3,10 @@ package org.adaptivefit.mobile;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Path;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.PathShape;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
@@ -106,6 +109,24 @@ final class Foundation {
 
     static void repAction(Button button, boolean recommended) {
         setAction(button, recommended, R.style.FitHeading, R.dimen.rep_touch);
+    }
+
+    /** A decorative, non-animated check. The label carries the full meaning for screen readers. */
+    static void checkmark(TextView label) {
+        Path path = new Path();
+        path.moveTo(1, 12);
+        path.lineTo(4, 9);
+        path.lineTo(9, 14);
+        path.lineTo(20, 3);
+        path.lineTo(23, 6);
+        path.lineTo(9, 20);
+        path.close();
+        ShapeDrawable mark = new ShapeDrawable(new PathShape(path, 24, 24));
+        mark.getPaint().setColor(label.getContext().getColor(R.color.active));
+        int size = size(label.getContext(), R.dimen.space_medium);
+        mark.setBounds(0, 0, size, size);
+        label.setCompoundDrawablePadding(size(label.getContext(), R.dimen.space_small));
+        label.setCompoundDrawablesRelative(mark, null, null, null);
     }
 
     static void actionIcon(TextView label, int icon) {

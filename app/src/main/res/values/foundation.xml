@@ -17,6 +17,7 @@
     <string name="edit_weight">%1$s\u00a0kg\u2003무게 변경</string>
     <string name="editing_weight">무게 적용</string>
     <string name="tap_to_record">횟수를 누르면 바\u2060로 저장돼요</string>
+    <string name="first_set_saved">첫 세트를 기록했어요!</string>
     <string name="set_progress">이 종목 %1$d\u2060세\u2060트 완\u2060료</string>
     <string name="weight">이번 세트 무게 (kg)</string>
     <string name="invalid_weight">무게는 0 kg 이상으로 입력해 주세요.</string>
