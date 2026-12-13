@@ -717,7 +717,7 @@ public final class MainActivity extends AppThemeActivity {
         if (setDialog == null || !setDialog.isShowing() || !active(latest)) return;
         SetRecordView.Editor editor = new SetRecordView.Editor(this, set);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.set_edit_title)
-                .setView(editor)
+                .setView(editor.view)
                 .setNegativeButton(R.string.set_cancel, null)
                 .setPositiveButton(R.string.set_save, null).create();
         showSetDialog(dialog);

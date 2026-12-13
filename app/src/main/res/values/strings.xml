@@ -34,6 +34,7 @@
     <string name="set_changed">기록이 바뀌었어요. 세트 목록에서 다시 확인해 주세요.</string>
     <string name="set_read_failed">세트 목록을 불러오지 못했어요. 다시 읽어 주세요.</string>
     <string name="set_number">%1$s · 기록 %2$d번</string>
+    <string name="set_dated_heading">%1$s\n%2$s</string>
     <string name="set_edit">수정</string>
     <string name="set_edit_target">%1$s 수정</string>
     <string name="set_close">닫기</string>
@@ -41,11 +42,11 @@
     <string name="set_edit_title">세트 수정</string>
     <string name="set_edit_weight">무게 (kg)</string>
     <string name="set_edit_reps">실제 횟수</string>
-    <string name="set_edit_partial">구간 반복 횟수 (없으면 0)</string>
+    <string name="set_edit_partial">구간 반복 (없으면\u00a00)</string>
     <string name="set_weight_error">무게는 0 kg 이상으로 입력해 주세요.</string>
     <string name="set_reps_error">실제 횟수는 1~100회로 입력해 주세요.</string>
     <string name="set_partial_error">구간 반복은 전체 횟수에 포함돼요. 0~%1$d회로 입력해 주세요.</string>
-    <string name="set_coach_note">이미 받은 코칭은 당시 기록을 기준으로 해요.</string>
+    <string name="set_coach_note">기존 코칭은 당시 기록 기준이에요.</string>
     <string name="set_save">저장</string>
     <string name="set_edit_failed">수정한 내용을 저장하지 못했어요. 다시 저장해 주세요.</string>
     <string name="no_sets">아직 기록한 세트가 없습니다.</string>

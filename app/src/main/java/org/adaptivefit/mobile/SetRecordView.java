@@ -76,7 +76,8 @@ public final class SetRecordView extends LinearLayout {
             WorkoutStore.SavedSet set = getItem(position);
             String name = number(context, set);
             String date = day(set);
-            ((TextView) row.getChildAt(0)).setText(set.current() ? name + "\n" + date : name);
+            ((TextView) row.getChildAt(0)).setText(set.current()
+                    ? context.getString(R.string.set_dated_heading, name, date) : name);
             String workout = set.current() ? context.getString(R.string.current_workout)
                     : context.getString(R.string.past_workout, date);
             String entry = workout + "\n" + context.getString(R.string.result, set.weight(), set.reps());
@@ -95,18 +96,19 @@ public final class SetRecordView extends LinearLayout {
 
     record Values(BigDecimal weight, int reps, int partial) {}
 
-    static final class Editor extends ScrollView {
+    static final class Editor {
+        final ScrollView view;
         private final EditText weight, reps, partial;
         private final TextView error;
 
         Editor(Context context, WorkoutStore.SavedSet set) {
-            super(context);
+            view = new ScrollView(context);
             LinearLayout form = new LinearLayout(context);
             form.setOrientation(VERTICAL);
             Foundation.pad(form, R.dimen.space_medium);
-            addView(form);
+            view.addView(form);
             TextView heading = Foundation.text(context, R.style.FitBody, true);
-            heading.setText(number(context, set) + "\n" + day(set));
+            heading.setText(context.getString(R.string.set_dated_heading, number(context, set), day(set)));
             form.addView(heading);
             weight = field(form, R.string.set_edit_weight, set.weight(), InputType.TYPE_NUMBER_FLAG_DECIMAL);
             reps = field(form, R.string.set_edit_reps, Integer.toString(set.reps()), 0);
@@ -123,15 +125,16 @@ public final class SetRecordView extends LinearLayout {
         }
 
         private EditText field(LinearLayout form, int title, String value, int flags) {
-            TextView label = Foundation.text(getContext(), R.style.FitBody, false);
+            Context context = form.getContext();
+            TextView label = Foundation.text(context, R.style.FitBody, false);
             label.setText(title);
             Foundation.add(form, label, R.dimen.space_medium);
-            EditText input = new EditText(getContext());
+            EditText input = new EditText(context);
             input.setId(View.generateViewId());
             label.setLabelFor(input.getId());
             input.setSingleLine();
             input.setInputType(InputType.TYPE_CLASS_NUMBER | flags);
-            input.setMinHeight(Foundation.size(getContext(), R.dimen.touch));
+            input.setMinHeight(Foundation.size(context, R.dimen.touch));
             input.setSelectAllOnFocus(true);
             input.setText(value);
             form.addView(input);
@@ -145,6 +148,7 @@ public final class SetRecordView extends LinearLayout {
         }
 
         Values validated() {
+            Context context = view.getContext();
             error.setVisibility(GONE);
             BigDecimal kg;
             int count, segment;
@@ -152,19 +156,19 @@ public final class SetRecordView extends LinearLayout {
                 kg = new BigDecimal(weight.getText().toString());
                 if (kg.signum() < 0) throw new NumberFormatException();
             } catch (NumberFormatException invalid) {
-                return invalid(weight, getContext().getString(R.string.set_weight_error));
+                return invalid(weight, context.getString(R.string.set_weight_error));
             }
             try {
                 count = Integer.parseInt(reps.getText().toString());
                 if (count < 1 || count > 100) throw new NumberFormatException();
             } catch (NumberFormatException invalid) {
-                return invalid(reps, getContext().getString(R.string.set_reps_error));
+                return invalid(reps, context.getString(R.string.set_reps_error));
             }
             try {
                 segment = Integer.parseInt(partial.getText().toString());
                 if (segment < 0 || segment > count) throw new NumberFormatException();
             } catch (NumberFormatException invalid) {
-                return invalid(partial, getContext().getString(R.string.set_partial_error, count));
+                return invalid(partial, context.getString(R.string.set_partial_error, count));
             }
             return new Values(kg, count, segment);
         }
@@ -172,7 +176,7 @@ public final class SetRecordView extends LinearLayout {
         void writeFailed() {
             error.setText(R.string.set_edit_failed);
             error.setVisibility(VISIBLE);
-            post(() -> fullScroll(FOCUS_DOWN));
+            view.post(() -> view.fullScroll(FOCUS_DOWN));
         }
     }
 }
