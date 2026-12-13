@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,7 +26,6 @@ import android.widget.TextView;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -46,6 +46,7 @@ import org.adaptivefit.mobile.MealLog.Source;
 import org.adaptivefit.mobile.MealLog.Slot;
 
 public final class MealActivity extends AppThemeActivity {
+    private static final String MEAL_DAY = "org.adaptivefit.mobile.MEAL_DAY";
     private static final ExecutorService DATABASE = Executors.newSingleThreadExecutor();
     private static final ExecutorService CATALOG = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -56,6 +57,8 @@ public final class MealActivity extends AppThemeActivity {
     private static final class Screen {
         LocalDate day = MealLog.localDay(Instant.now(), ZoneId.systemDefault());
         MealLog.Day listing;
+        EnergyComparison.Expenditure expenditure;
+        LocalDate requestedDay;
         Draft draft;
         boolean editorOpen;
         boolean readFailed;
@@ -160,10 +163,22 @@ public final class MealActivity extends AppThemeActivity {
     private AlertDialog dialog;
     private DraftFood nutritionPickerFood;
 
+    static Intent forDay(Context context, LocalDate day) {
+        return new Intent(context, MealActivity.class).putExtra(MEAL_DAY, day.toEpochDay())
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         Object retained = getLastNonConfigurationInstance();
         screen = retained instanceof Screen existing ? existing : new Screen();
+        if (retained == null) {
+            if (state != null && state.containsKey(MEAL_DAY)) {
+                screen.day = LocalDate.ofEpochDay(state.getLong(MEAL_DAY));
+            } else if (getIntent().hasExtra(MEAL_DAY)) {
+                screen.day = LocalDate.ofEpochDay(getIntent().getLongExtra(MEAL_DAY, 0));
+            }
+        }
         screen.owner = this;
         store = new MealStore(getApplicationContext());
         var assets = getApplicationContext().getAssets();
@@ -186,7 +201,18 @@ public final class MealActivity extends AppThemeActivity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (TopLevelTabs.firstScreen(intent)) showListing();
+        if (intent.hasExtra(MEAL_DAY)) {
+            screen.requestedDay = LocalDate.ofEpochDay(intent.getLongExtra(MEAL_DAY, 0));
+            showListing();
+            if (resumed) refresh();
+        } else if (TopLevelTabs.firstScreen(intent)) {
+            showListing();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putLong(MEAL_DAY, screen.day.toEpochDay());
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
@@ -226,11 +252,19 @@ public final class MealActivity extends AppThemeActivity {
             return;
         }
         Screen target = screen;
+        if (target.requestedDay != null) {
+            target.day = target.requestedDay;
+            target.requestedDay = null;
+            if (target.draft == null) target.notice = null;
+        }
         MealStore database = store;
+        Context context = getApplicationContext();
         LocalDate day = target.day;
+        ZoneId zone = ZoneId.systemDefault();
         Draft draft = target.draft;
         long generation = ++target.readGeneration;
         target.listing = null;
+        target.expenditure = null;
         target.readFailed = false;
         target.redraw();
         DATABASE.execute(() -> {
@@ -246,9 +280,12 @@ public final class MealActivity extends AppThemeActivity {
             }
             MealLog.Day result = listing;
             MealStore.Status known = status;
+            EnergyComparison.Expenditure expenditure = result == null ? null
+                    : EnergyComparison.Expenditure.read(context, day, zone);
             MAIN.post(() -> {
                 if (target.readGeneration != generation) return;
                 target.listing = result;
+                target.expenditure = expenditure;
                 target.readFailed = result == null;
                 if (result != null && draft != null && target.draft == draft && draft.revision != result.revision()) {
                     stale(target, draft.id, draft.origin, known);
@@ -460,6 +497,10 @@ public final class MealActivity extends AppThemeActivity {
                 target.notice = new Notice(R.string.meal_write_check, null);
             } else {
                 target.notice = completionNotice(request, check, result);
+                if (target.requestedDay != null && target.owner != null) {
+                    target.owner.refresh();
+                    return;
+                }
             }
             target.redraw();
         });
@@ -581,7 +622,11 @@ public final class MealActivity extends AppThemeActivity {
         }
         MealLog.Day snapshot = screen.listing;
         if (snapshot == null || !screen.day.equals(snapshot.day())) return;
-        dailySummary(page, snapshot);
+        MealIntake intake = MealIntake.from(snapshot);
+        dailySummary(page, snapshot, intake);
+        EnergyComparisonView comparison = new EnergyComparisonView(this, false);
+        comparison.bind(new EnergyComparison(intake, screen.expenditure), snapshot.day().equals(LocalDate.now()));
+        add(page, comparison);
         for (Meal meal : snapshot.meals()) {
             LinearLayout card = card(page);
             card.setId(R.id.meal_item);
@@ -601,7 +646,7 @@ public final class MealActivity extends AppThemeActivity {
         }
     }
 
-    private void dailySummary(LinearLayout page, MealLog.Day snapshot) {
+    private void dailySummary(LinearLayout page, MealLog.Day snapshot, MealIntake intake) {
         LinearLayout summary = card(page);
         TextView heading = Foundation.text(this, R.style.FitHeading, true);
         heading.setText(R.string.meal_day_summary);
@@ -613,7 +658,6 @@ public final class MealActivity extends AppThemeActivity {
         label(summary, getString(status)).setId(R.id.meal_day_status);
         if (empty) return;
 
-        MealIntake intake = MealIntake.from(snapshot);
         String totals = TextUtils.join("\n", List.of(
                 intakeValue(intake, Nutrient.CALORIES, R.string.meal_nutrition_calories, "kcal"),
                 intakeValue(intake, Nutrient.CARBOHYDRATE, R.string.meal_nutrition_carbohydrate, "g"),
@@ -647,7 +691,7 @@ public final class MealActivity extends AppThemeActivity {
         MealIntake.Total total = intake.total(nutrient);
         if (total.sum() == null) return getString(R.string.meal_day_unknown, getString(label));
         String value = getString(R.string.meal_nutrition_value, getString(label),
-                decimal(total.sum().setScale(2, RoundingMode.HALF_UP)), unit);
+                decimal(MealIntake.displayed(total.sum())), unit);
         return total.partial() ? getString(R.string.meal_day_partial, value) : value;
     }
 

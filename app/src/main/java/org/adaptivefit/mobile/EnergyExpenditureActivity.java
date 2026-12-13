@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.os.Build;
+import android.content.Context;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -187,15 +188,19 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
             });
         }
 
-        workoutText.setText(switch (workout.status()) {
-            case AVAILABLE -> getString(R.string.energy_workout_count, workout.sets(), workout.completedCardioMinutes());
-            case NO_RECORDS -> getString(R.string.energy_workout_empty);
-            case CARDIO_UNAVAILABLE -> getString(R.string.energy_workout_legacy, workout.sets());
-            case READ_FAILED -> getString(R.string.energy_workout_unreadable);
-        });
+        workoutText.setText(workoutMessage(this, workout));
     }
 
-    private static int reasonMessage(UnavailableReason reason) {
+    static String workoutMessage(Context context, WorkoutReference workout) {
+        return switch (workout.status()) {
+            case AVAILABLE -> context.getString(R.string.energy_workout_count, workout.sets(), workout.completedCardioMinutes());
+            case NO_RECORDS -> context.getString(R.string.energy_workout_empty);
+            case CARDIO_UNAVAILABLE -> context.getString(R.string.energy_workout_legacy, workout.sets());
+            case READ_FAILED -> context.getString(R.string.energy_workout_unreadable);
+        };
+    }
+
+    static int reasonMessage(UnavailableReason reason) {
         return switch (reason) {
             case FUTURE_DATE -> R.string.energy_future;
             case SETTINGS_MISSING -> R.string.energy_missing_settings;

@@ -102,11 +102,18 @@ public final class DashboardActivity extends AppThemeActivity {
         home.showDate(dates);
         opening = false;
         home.loadingWorkout();
+        home.loadingEnergy(() -> {
+            if (visible && loading == request && currentDay(dates)) {
+                startActivity(MealActivity.forDay(this, dates.today()));
+            }
+        });
         readWorkout(loading, dates, today -> showWorkout(loading, dates, today));
         main.removeCallbacks(midnight);
         long delay = Duration.between(now, dates.today().plusDays(1).atStartOfDay(dates.zone())).toMillis();
         main.postDelayed(midnight, Math.max(1, delay));
         worker.execute(() -> {
+            load(loading, R.id.home_energy,
+                    () -> EnergyComparison.read(getApplicationContext(), dates.today(), dates.zone()), home::showEnergy);
             try {
                 String purpose = DashboardHomeGoal.read(getApplicationContext());
                 publish(loading, () -> home.showGoal(purpose));
