@@ -58,6 +58,8 @@ public final class MealActivity extends AppThemeActivity {
         LocalDate day = MealLog.localDay(Instant.now(), ZoneId.systemDefault());
         MealLog.Day listing;
         EnergyComparison.Expenditure expenditure;
+        NutritionGoalStore.DayGoal nutritionGoal;
+        NutritionGoalStore.ScheduledChange nutritionGoalSchedule;
         LocalDate requestedDay;
         Draft draft;
         boolean editorOpen;
@@ -265,6 +267,8 @@ public final class MealActivity extends AppThemeActivity {
         long generation = ++target.readGeneration;
         target.listing = null;
         target.expenditure = null;
+        target.nutritionGoal = null;
+        target.nutritionGoalSchedule = null;
         target.readFailed = false;
         target.redraw();
         DATABASE.execute(() -> {
@@ -282,10 +286,16 @@ public final class MealActivity extends AppThemeActivity {
             MealStore.Status known = status;
             EnergyComparison.Expenditure expenditure = result == null ? null
                     : EnergyComparison.Expenditure.read(context, day, zone);
+            NutritionGoalStore.DayGoal goal = NutritionGoalStore.readForDay(context, day);
+            LocalDate today = LocalDate.now(zone);
+            NutritionGoalStore.ScheduledChange schedule = NutritionGoalStore.readNextAfter(context,
+                    day.isBefore(today) ? today : day);
             MAIN.post(() -> {
-                if (target.readGeneration != generation) return;
+                if (target.readGeneration != generation || !target.day.equals(day)) return;
                 target.listing = result;
                 target.expenditure = expenditure;
+                target.nutritionGoal = goal;
+                target.nutritionGoalSchedule = schedule;
                 target.readFailed = result == null;
                 if (result != null && draft != null && target.draft == draft && draft.revision != result.revision()) {
                     stale(target, draft.id, draft.origin, known);
@@ -621,9 +631,10 @@ public final class MealActivity extends AppThemeActivity {
                     () -> chooseRecentMeal(recentStatus, generation));
         }
         MealLog.Day snapshot = screen.listing;
-        if (snapshot == null || !screen.day.equals(snapshot.day())) return;
-        MealIntake intake = MealIntake.from(snapshot);
-        dailySummary(page, snapshot, intake);
+        MealIntake intake = snapshot != null && screen.day.equals(snapshot.day()) ? MealIntake.from(snapshot) : null;
+        if (intake != null) dailySummary(page, snapshot, intake);
+        nutritionGoalSummary(page, intake);
+        if (intake == null) return;
         EnergyComparisonView comparison = new EnergyComparisonView(this, false);
         comparison.bind(new EnergyComparison(intake, screen.expenditure), snapshot.day().equals(LocalDate.now()));
         add(page, comparison);
@@ -644,6 +655,50 @@ public final class MealActivity extends AppThemeActivity {
             edit.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, edit.getText()));
             delete.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, delete.getText()));
         }
+    }
+
+    private void nutritionGoalSummary(LinearLayout page, MealIntake intake) {
+        LinearLayout summary = card(page);
+        TextView heading = Foundation.text(this, R.style.FitHeading, true);
+        heading.setText(R.string.nutrition_goal_title);
+        add(summary, heading);
+        var result = screen.nutritionGoal;
+        if (result == null || !screen.day.equals(result.day())) {
+            label(summary, getString(R.string.nutrition_goal_loading)).setId(R.id.nutrition_goal_summary_status);
+        } else if (result.status() == NutritionGoalStore.Status.ACTIVE) {
+            NutritionGoal goal = result.goal();
+            label(summary, getString(R.string.nutrition_goal_active,
+                    getString(NutritionGoalActivity.purposeLabel(goal.purpose())), result.effectiveDay().toString()))
+                    .setId(R.id.nutrition_goal_summary_status);
+            List<String> targets = new ArrayList<>();
+            for (var field : NutritionGoalActivity.FIELDS) {
+                BigDecimal amount = goal.amount(field.nutrient());
+                if (amount == null) continue;
+                String name = getString(field.label());
+                BigDecimal percentage = goal.percentage(result.day(), intake, field.nutrient());
+                targets.add(percentage == null
+                        ? getString(R.string.nutrition_goal_amount, name, decimal(amount), field.unit())
+                        : getString(R.string.nutrition_goal_ratio, name, decimal(amount), field.unit(),
+                                percentage.toPlainString()));
+            }
+            label(summary, TextUtils.join("\n", targets)).setId(R.id.nutrition_goal_targets);
+        } else {
+            int message = result.status() == NutritionGoalStore.Status.ABSENT
+                    ? R.string.nutrition_goal_absent : R.string.nutrition_goal_unreadable;
+            label(summary, getString(message)).setId(R.id.nutrition_goal_summary_status);
+        }
+        var schedule = screen.nutritionGoalSchedule;
+        if (result != null && screen.day.equals(result.day()) && schedule != null) {
+            if (schedule.effectiveDay() != null) {
+                label(summary, getString(R.string.nutrition_goal_scheduled, schedule.effectiveDay().toString()))
+                        .setId(R.id.nutrition_goal_schedule);
+            } else if (schedule.unreadable() && result.status() != NutritionGoalStore.Status.UNREADABLE) {
+                label(summary, getString(R.string.nutrition_goal_schedule_unreadable))
+                        .setId(R.id.nutrition_goal_schedule);
+            }
+        }
+        action(summary, R.id.nutrition_goal_manage, R.string.nutrition_goal_manage, false, !busy(),
+                () -> startActivity(NutritionGoalActivity.forDay(this, screen.day)));
     }
 
     private void dailySummary(LinearLayout page, MealLog.Day snapshot, MealIntake intake) {

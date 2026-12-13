@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nutrition_goal_title">식단 목표</string>
+    <string name="nutrition_goal_manage">식단 목표 관리</string>
+    <string name="nutrition_goal_purpose">목적 선택</string>
+    <string name="nutrition_goal_loss">감량</string>
+    <string name="nutrition_goal_maintenance">유지</string>
+    <string name="nutrition_goal_muscle">근육 증가</string>
+    <string name="nutrition_goal_fitness">체력 향상</string>
+    <string name="nutrition_goal_calories">하루 열량 (kcal)</string>
+    <string name="nutrition_goal_carbohydrate">하루 탄수화물 (g)</string>
+    <string name="nutrition_goal_protein">하루 단백질 (g)</string>
+    <string name="nutrition_goal_fat">하루 지방 (g)</string>
+    <string name="nutrition_goal_optional">목표를 정할 항목만 입력하세요.</string>
+    <string name="nutrition_goal_loading">식단 목표 불러오는 중</string>
+    <string name="nutrition_goal_saving">식단 목표 저장 중</string>
+    <string name="nutrition_goal_absent">이 날짜에 적용된 식단 목표가 없어요.</string>
+    <string name="nutrition_goal_unreadable">식단 목표를 불러오지 못했어요.</string>
+    <string name="nutrition_goal_active">%1$s · %2$s부터 적용</string>
+    <string name="nutrition_goal_amount">%1$s %2$s %3$s/일</string>
+    <string name="nutrition_goal_ratio">%1$s %2$s %3$s/일 · 목표 대비 %4$s%%</string>
+    <string name="nutrition_goal_scheduled">다음 예약 변경 %1$s</string>
+    <string name="nutrition_goal_schedule_unreadable">예약 변경을 불러오지 못했어요.</string>
+    <string name="nutrition_goal_date">적용일 %1$s</string>
+    <string name="nutrition_goal_save">목표 저장</string>
+    <string name="nutrition_goal_clear">목표 해제</string>
+    <string name="nutrition_goal_confirm_save">%1$s부터 이 목표를 적용할까요?</string>
+    <string name="nutrition_goal_confirm_clear">%1$s부터 식단 목표를 해제할까요?</string>
+    <string name="nutrition_goal_select_purpose">목적을 선택하세요.</string>
+    <string name="nutrition_goal_need_amount">하루 목표를 한 항목 이상 입력하세요.</string>
+    <string name="nutrition_goal_invalid">단위 없이 0보다 큰 수를 입력하세요. 정수는 9자리, 소수는 2자리까지 입력할 수 있어요.</string>
+    <string name="nutrition_goal_date_changed">적용일이 지났어요. 오늘이나 이후 날짜를 다시 선택하세요.</string>
+    <string name="nutrition_goal_save_failed">변경을 저장하지 못했어요. 다시 시도하세요.</string>
+    <string name="nutrition_goal_retry">다시 불러오기</string>
+
+    <item type="id" name="nutrition_goal_manage" />
+    <item type="id" name="nutrition_goal_summary_status" />
+    <item type="id" name="nutrition_goal_targets" />
+    <item type="id" name="nutrition_goal_schedule" />
+    <item type="id" name="nutrition_goal_date" />
+    <item type="id" name="nutrition_goal_loss" />
+    <item type="id" name="nutrition_goal_maintenance" />
+    <item type="id" name="nutrition_goal_muscle" />
+    <item type="id" name="nutrition_goal_fitness" />
+    <item type="id" name="nutrition_goal_calories" />
+    <item type="id" name="nutrition_goal_carbohydrate" />
+    <item type="id" name="nutrition_goal_protein" />
+    <item type="id" name="nutrition_goal_fat" />
+    <item type="id" name="nutrition_goal_editor_status" />
+    <item type="id" name="nutrition_goal_retry" />
+    <item type="id" name="nutrition_goal_save" />
+    <item type="id" name="nutrition_goal_clear" />
+    <item type="id" name="nutrition_goal_cancel" />
+</resources>

@@ -91,7 +91,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         switchTheme = arguments != null && "true".equals(arguments.getString("switchTheme"));
         String phase = arguments == null ? "" : arguments.getString("phase", "");
         displayOnly = "display".equals(phase);
-        mealPhase = phase.startsWith("meal") ? phase : null;
+        mealPhase = phase.startsWith("meal") || phase.startsWith("nutritionGoal") ? phase : null;
         start();
     }
 
@@ -117,6 +117,8 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                     case "mealOfflineCopy" -> new MealNutritionFlowTest(this, app).offlineEntryAndCopy();
                     case "mealOfflineCopyAfterRestart" -> new MealNutritionFlowTest(this, app).offlineCopyAfterRestart();
                     case "mealEnergyComparison" -> new EnergyComparisonFlowTest(this, app).run();
+                    case "nutritionGoalBeforeRestart" -> new NutritionGoalFlowTest(this, app).beforeRestart();
+                    case "nutritionGoalAfterRestart" -> new NutritionGoalFlowTest(this, app).afterRestart();
                     default -> new MealFlowTest(this, app, exercise).run(mealPhase);
                 }
                 outcome = "PASS " + mealPhase + "\n";
