@@ -286,19 +286,21 @@ final class WorkoutStore extends SQLiteOpenHelper {
     }
 
     Cursor plan(String exercise) {
-        return read((db, version) -> {
-            if (db == null) return new MatrixCursor(new String[]{"weight", "goal"}, 0);
-            String lastWeight = "(SELECT weight FROM actual WHERE actual.exercise=e.name ORDER BY id DESC LIMIT 1)";
-            String sql = version < 3
-                    ? "SELECT COALESCE(" + lastWeight + ",e.weight) AS weight,e.goal FROM exercise e WHERE e.name=?"
-                    : "SELECT COALESCE(d.weight," + lastWeight + ",e.weight) AS weight,COALESCE(d.reps,e.goal) AS goal "
-                    + "FROM exercise e LEFT JOIN daily_goal d ON d.day=? AND d.kind='weight' AND d.exercise=e.name "
-                    + "WHERE e.name=?";
-            String[] args = version < 3 ? new String[]{exercise} : new String[]{LocalDate.now().toString(), exercise};
-            try (Cursor source = db.rawQuery(sql, args)) {
-                return copyRows(source);
-            }
-        });
+        return read((db, version) -> plan(db, version, exercise, LocalDate.now()));
+    }
+
+    static Cursor plan(SQLiteDatabase db, int version, String exercise, LocalDate day) {
+        if (db == null) return new MatrixCursor(new String[]{"weight", "goal"}, 0);
+        String lastWeight = "(SELECT weight FROM actual WHERE actual.exercise=e.name ORDER BY id DESC LIMIT 1)";
+        String sql = version < 3
+                ? "SELECT COALESCE(" + lastWeight + ",e.weight) AS weight,e.goal FROM exercise e WHERE e.name=?"
+                : "SELECT COALESCE(d.weight," + lastWeight + ",e.weight) AS weight,COALESCE(d.reps,e.goal) AS goal "
+                + "FROM exercise e LEFT JOIN daily_goal d ON d.day=? AND d.kind='weight' AND d.exercise=e.name "
+                + "WHERE e.name=?";
+        String[] args = version < 3 ? new String[]{exercise} : new String[]{day.toString(), exercise};
+        try (Cursor source = db.rawQuery(sql, args)) {
+            return copyRows(source);
+        }
     }
 
     private static ContentValues setValues(BigDecimal weight, int reps, int partial) {

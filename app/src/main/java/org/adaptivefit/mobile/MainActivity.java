@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import java.lang.ref.WeakReference;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -31,6 +32,9 @@ public final class MainActivity extends AppThemeActivity {
     private static final String RECORDING_ENTRY = "recordingEntry";
     private static final String ACTIVE_EXERCISE = "activeExercise";
     private static final String CAMERA_PENDING = "cameraPending";
+    private static final String RESUME_EXERCISE = "resumeExercise";
+    // Only the live editor owns unsaved input. Home may read a preview on the UI thread.
+    private static WeakReference<MainActivity> workoutTab = new WeakReference<>(null);
     private WorkoutStore store;
     private LinearLayout page;
     private String exercise;
@@ -69,6 +73,25 @@ public final class MainActivity extends AppThemeActivity {
         return new Intent(context, MainActivity.class).putExtra(RECORDING_ENTRY, true);
     }
 
+    static Intent forExercise(Context context, String name) {
+        return forRecording(context).putExtra(RESUME_EXERCISE, name).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+    }
+
+    static DashboardHomeData.Edit editForHome(DashboardActivity home) {
+        MainActivity tab = workoutTab.get();
+        if (tab == null || tab.isFinishing() || tab.isDestroyed() || tab.getTaskId() != home.getTaskId()
+                || tab.openingFinish || tab.completedWeight != 0) return null;
+        Bundle draft = tab.setInput == null ? null : tab.setInput.saveDraft();
+        String name = tab.exercise;
+        if (draft == null) {
+            draft = tab.tabDraft;
+            name = tab.draftExercise;
+        }
+        if (draft == null || draft.getBoolean("finished")) return null;
+        return new DashboardHomeData.Edit(name, new DashboardHomeData.SetValues(
+                draft.getString("weight"), draft.getInt("displayedReps")));
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = new WorkoutStore(this);
@@ -84,7 +107,9 @@ public final class MainActivity extends AppThemeActivity {
         } else if (!inWorkoutTab()) {
             exercise = getPreferences(MODE_PRIVATE).getString("exercise", null);
         }
-        if (exercise == null) {
+        if (state == null && getIntent().hasExtra(RESUME_EXERCISE)) {
+            selectExercise(getIntent().getStringExtra(RESUME_EXERCISE));
+        } else if (exercise == null) {
             choose();
         } else {
             openExerciseWithDraft();
@@ -98,7 +123,14 @@ public final class MainActivity extends AppThemeActivity {
         boolean wasInTab = inWorkoutTab();
         setIntent(intent);
         if (!wasInTab && inWorkoutTab()) TopLevelTabs.registerBack(this, this::backFromWorkout);
-        if (TopLevelTabs.firstScreen(intent)) resetWorkoutTab();
+        if (intent.hasExtra(RESUME_EXERCISE)) {
+            String name = intent.getStringExtra(RESUME_EXERCISE);
+            if (!name.equals(exercise) || setInput == null) {
+                rememberDraft();
+                cameraExercise = false;
+                selectExercise(name);
+            }
+        } else if (TopLevelTabs.firstScreen(intent)) resetWorkoutTab();
     }
 
     @SuppressLint("GestureBackNavigation") // API 33+ gestures use the registered platform callback.
@@ -344,6 +376,8 @@ public final class MainActivity extends AppThemeActivity {
             openingFinish = false;
             if (result == RESULT_OK && data != null) {
                 rememberDraft();
+                // The chooser can still recover this edit, but it no longer means a live workout.
+                if (tabDraft != null) tabDraft.putBoolean("finished", true);
                 completedWeight = data.getLongExtra("id", 0);
                 completedExercise = exercise;
                 choose();
@@ -547,6 +581,7 @@ public final class MainActivity extends AppThemeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (inWorkoutTab()) workoutTab = new WeakReference<>(this);
         IntentFilter filter = new IntentFilter(Intent.ACTION_DATE_CHANGED);
         filter.addAction(Intent.ACTION_TIME_CHANGED);
         filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -710,23 +745,13 @@ public final class MainActivity extends AppThemeActivity {
             cardioButton(exercise == null ? "feedback_new_cardio" : "feedback_resume_cardio",
                     getString(R.string.feedback_new_cardio), () -> openCardio(draft.key()));
         } else {
-            String summary = cardioSummary(status);
+            String summary = status.cardioSummary(this);
             if (exercise == null) section(R.string.daily_coach_cardio);
             cardioButton("feedback_resume_cardio", getString(R.string.feedback_resume_cardio, summary),
                     () -> openCardio(draft.key()));
             cardioButton("feedback_new_cardio", getString(R.string.cardio_start_over),
                     () -> confirmDiscard(draft, summary));
         }
-    }
-
-    private String cardioSummary(WorkoutTabStatus status) {
-        WorkoutStore.CardioDraft draft = status.draft();
-        String duration = getString(R.string.cardio_duration, draft.minutes());
-        if (draft.type() == null) return duration;
-        int index = 0;
-        while (status.types().get(index).id() != draft.type()) index++;
-        String name = FeedbackActivity.cardioTypeLabels(this, status.types()).get(index + 1);
-        return draft.minutes().isEmpty() ? name : getString(R.string.cardio_summary, name, duration);
     }
 
     private void cardioButton(String tag, String label, Runnable handler) {

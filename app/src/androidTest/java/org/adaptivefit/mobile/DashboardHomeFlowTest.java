@@ -477,7 +477,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         }
     }
 
-    private static DashboardActivity launch(Instrumentation test) {
+    static DashboardActivity launch(Instrumentation test) {
         return (DashboardActivity) test.startActivitySync(new Intent(test.getTargetContext(), DashboardActivity.class)
                 .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -543,8 +543,9 @@ public final class DashboardHomeFlowTest extends Instrumentation {
     private void verifyA11yOrder() throws Exception {
         DateTimeFormatter date = DateTimeFormatter.ofPattern("M/d EEE", Locale.KOREAN);
         List<Stop> visualOrder = new ArrayList<>(List.of(
+                new Stop(target.getString(R.string.home_resume, leg), true),
+                new Stop(target.getString(R.string.choose_exercise), true),
                 new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
-                new Stop(target.getString(R.string.home_record), true),
                 new Stop(target.getString(R.string.goal_achievement_title), false),
                 new Stop(target.getString(R.string.home_volume), false),
                 new Stop("2/7", false), new Stop(number(1300) + " kg×회", false), new Stop("30 분", false)));

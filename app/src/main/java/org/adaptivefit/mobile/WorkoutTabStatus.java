@@ -22,7 +22,7 @@ record WorkoutTabStatus(long openWeight, long weightReceipt, long cardioReceipt,
         }
     }
 
-    private static WorkoutTabStatus read(SQLiteDatabase db, int version) {
+    static WorkoutTabStatus read(SQLiteDatabase db, int version) {
         if (version < 2) return EMPTY;
         try (Cursor row = db.rawQuery("SELECT"
                 + " (SELECT id FROM workout_session WHERE kind='weight' AND ended_at IS NULL),"
@@ -38,5 +38,14 @@ record WorkoutTabStatus(long openWeight, long weightReceipt, long cardioReceipt,
                 return new WorkoutTabStatus(weight, weightReceipt, cardioReceipt, null, Collections.emptyList(), true);
             }
         }
+    }
+
+    String cardioSummary(Context context) {
+        String duration = context.getString(R.string.cardio_duration, draft.minutes());
+        if (draft.type() == null) return duration;
+        int index = 0;
+        while (types.get(index).id() != draft.type()) index++;
+        String name = FeedbackActivity.cardioTypeLabels(context, types).get(index + 1);
+        return draft.minutes().isEmpty() ? name : context.getString(R.string.cardio_summary, name, duration);
     }
 }

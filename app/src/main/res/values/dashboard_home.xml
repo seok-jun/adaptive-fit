@@ -20,10 +20,27 @@
     <item type="id" name="home_date_rows" />
 
     <string name="home_title">내 운동</string>
-    <string name="home_record">운동 기록</string>
-    <string name="home_goal_unset">운동 목적 미설정</string>
+    <string name="home_record">새 운동</string>
+    <string name="home_first">첫 운동 기록하기</string>
+    <string name="home_start">운동 시작하기</string>
+    <string name="home_intro">한 세트부터 시작해요.</string>
+    <string name="home_active">운동 중</string>
+    <string name="home_resume">%1$s 이어하기</string>
+    <string name="home_cardio_resume">유산소 · %1$s 이어하기</string>
+    <string name="home_last_set">최근 세트\u2002%1$s</string>
+    <string name="home_next_set">다음 예정\u2002%1$s</string>
+    <string name="home_edit_set">편집 중\u2002%1$s</string>
+    <string name="home_edit_empty">무게를 입력하고 있어요.</string>
+    <string name="home_today">오늘의 기록</string>
+    <string name="home_today_sets">웨이트 %1$d세트</string>
+    <string name="home_today_minutes">유산소 %1$d분</string>
+    <string name="home_today_both">%1$s · %2$s</string>
+    <string name="home_view_today">오늘 기록 보기</string>
+    <string name="home_hidden">숨긴 종목이에요. 운동 선택에서 이어갈 종목을 골라 주세요.</string>
+    <string name="home_read_error">기록을 읽지 못했어요. 다시 불러오거나 운동을 직접 선택해 주세요.</string>
+    <string name="home_goal_unset">운동 목적 설정 (선택)</string>
     <string name="home_goal_value">운동 목적 · %1$s</string>
-    <string name="home_goal_error">운동 목적을 불러오지 못했습니다.</string>
+    <string name="home_goal_error">목적을 읽지 못했어요. 눌러서 확인해 주세요.</string>
     <string name="home_volume">이번 주 운동량</string>
     <string name="home_consistency">꾸준함</string>
     <string name="home_balance">부위 밸런스</string>

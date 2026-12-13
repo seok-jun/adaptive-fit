@@ -24,6 +24,7 @@
     <instrumentation android:name="org.adaptivefit.mobile.DashboardChartsRenderTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DashboardRepositoryInstrumentationTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.DashboardHomeFlowTest" android:targetPackage="org.adaptivefit.mobile" />
+    <instrumentation android:name="org.adaptivefit.mobile.HomeWorkoutFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.TabsMyPageFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.ModelSwitchFlowTest" android:targetPackage="org.adaptivefit.mobile" />
     <instrumentation android:name="org.adaptivefit.mobile.SettingsFlowTest" android:targetPackage="org.adaptivefit.mobile" />
