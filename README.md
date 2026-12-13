@@ -24,6 +24,8 @@
 이미 한 세트를 기록한 운동에서 오늘 프로그램에 있는 다음 세트의 예정 무게와 횟수를 확인한다. 사용자는 기구나 기본 수치를 처음부터 다시 입력하지 않는다. 제안과 실제 결과가 달라도 실제 반복 횟수를 선택해 남길 수 있다. 제안을 보거나 수정하는 동작만으로 세트를 수행한 것으로 기록하지 않는다.
 
 ## 세트 기록 동작
+- **이번 운동**에는 진행 중인 웨이트에서 이 종목으로 기록한 세트 수와 마지막 세트가 보입니다. 다른 종목으로 바꿨다가 돌아와도 이어서 셉니다.
+- 아직 이 종목을 기록하지 않았다면 **지난 운동**의 날짜와 마지막 세트가 보입니다. 같은 날 마친 웨이트도 지난 운동에 포함됩니다. **세트 기록 보기**에서 이전 세트를 확인할 수 있습니다.
 - 추천 횟수와 같은 횟수 버튼을 한 번 누르면 해당 무게와 실제 횟수로 세트 한 건이 기록된다. 별도 완료나 확인 동작은 없다.
 - 추천과 다르면 실제로 한 횟수를 누르는 것으로 세트 기록이 끝난다. 추천 횟수가 실제 수행값을 덮어쓰지 않는다.
 - 무게는 제안된 값을 기본으로 표시한다. 사용자가 무게를 바꾼 경우에만 그 세트의 무게를 수정하며, 실제 횟수를 누르면 수정한 무게와 선택한 횟수가 함께 기록된다. 무게 수정만으로 세트를 완료하지 않는다.
@@ -175,6 +177,22 @@ $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
 대시보드 계측은 합성 데이터만 사용하는 API 36에서 실행한다. 각 실행 전 테스트 앱 데이터를 초기화하고 기기 테마를 맞춘다. `-e theme light` 또는 `-e theme dark`로 `org.adaptivefit.mobile.test/org.adaptivefit.mobile.DashboardHomeFlowTest`를 실행하면 앱 캐시의 `dashboard-home/`에 화면 이미지가 저장된다. 글꼴 크기를 200%로 설정한 실행에는 `-e font large`를 추가한다.
 
 내 정보·신체 계측은 합성 데이터 전용 기기에서 `adb shell am instrument -w -e phase fresh org.adaptivefit.mobile.test/org.adaptivefit.mobile.BodyProfileFlowTest`로 시작한다. `display`는 기기에 적용한 초기 테마·글꼴에 맞춰 `-e theme light|dark`와 200% 글꼴에서 `-e font large`를 지정한다. `-e recreate real`을 추가하면 러너가 직접 회전·테마를 전환하고 재생성을 확인한다. `beforeRestart`와 `afterRestart` 사이에는 합성 데이터를 유지하고 앱을 강제 종료한다. 화면 이미지는 앱 캐시의 `body-profile/`에 저장된다.
+
+### 웨이트 세트 수 검증
+
+API 36 합성 데이터 전용 기기에 앱과 계측 APK를 설치합니다. 빈 상태에서 아래 세 단계를 차례로 실행합니다. 두 번의 웨이트 사이와 앱을 다시 연 뒤에도 이번 종목 1세트, 두 번째 웨이트 1세트, 당일 3세트가 구분되는지 확인합니다.
+
+```powershell
+$adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
+$runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.SessionSetFlowTest"
+& $adb shell am instrument -w -e phase beforeRestart $runner
+& $adb shell am force-stop org.adaptivefit.mobile
+& $adb shell am instrument -w -e phase afterRestart $runner
+& $adb shell am force-stop org.adaptivefit.mobile
+& $adb shell am instrument -w -e phase afterFinish $runner
+```
+
+종목 전환은 `-e phase switch`, 세션이 없는 과거 기록은 `-e phase legacy`, 글자 크기와 테마별 표시는 `-e phase display`로 각각 빈 상태에서 실행합니다. 표시 검증 화면은 앱 캐시의 `past.png`와 `current.png`에 저장합니다.
 
 ### 미완료 유산소 입력 검증
 

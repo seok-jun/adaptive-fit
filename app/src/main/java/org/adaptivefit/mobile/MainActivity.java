@@ -6,7 +6,9 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Objects;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
@@ -28,6 +30,7 @@ public final class MainActivity extends AppThemeActivity {
     private LinearLayout page;
     private String exercise;
     private LinearLayout feedbackActions;
+    private LinearLayout latest;
     private AlertDialog discardDialog;
     private boolean openingCardio;
     private boolean awaitingCameraSelection;
@@ -44,7 +47,10 @@ public final class MainActivity extends AppThemeActivity {
     private LocalDate displayedDay;
     private DailyCoach.Target displayedTarget;
     private final BroadcastReceiver dateChanged = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { bindDefault(); }
+        @Override public void onReceive(Context context, Intent intent) {
+            bindDefault();
+            showLatest();
+        }
     };
 
     static Intent forRecording(Context context) {
@@ -144,6 +150,7 @@ public final class MainActivity extends AppThemeActivity {
     private void page(int title) {
         defaultCoach.unbind();
         coachView = null;
+        latest = null;
         setInput = null;
         displayedTarget = null;
         ScrollView scroll = new ScrollView(this);
@@ -321,11 +328,11 @@ public final class MainActivity extends AppThemeActivity {
             }
             fallbackWeight = new BigDecimal(plan.getString(0));
             fallbackReps = plan.getInt(1);
-            LinearLayout latest = new LinearLayout(this);
+            latest = new LinearLayout(this);
             latest.setOrientation(LinearLayout.VERTICAL);
             latest.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             page.addView(latest);
-            showLatest(latest);
+            if (resumed) showLatest();
             button(getString(R.string.history), this::history);
             page.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
             setInput = new SetInputView(this, fallbackWeight, fallbackReps,
@@ -345,7 +352,7 @@ public final class MainActivity extends AppThemeActivity {
                             return;
                         }
                         result.complete(true);
-                        showLatest(latest);
+                        showLatest();
                         refreshFeedbackActions();
                     });
             Foundation.add(page, setInput, R.dimen.space_medium);
@@ -371,6 +378,7 @@ public final class MainActivity extends AppThemeActivity {
         resumed = true;
         openingCardio = false;
         bindDefault();
+        showLatest();
         refreshFeedbackActions();
     }
 
@@ -604,11 +612,25 @@ public final class MainActivity extends AppThemeActivity {
         return counts.stream().mapToInt(Integer::intValue).toArray();
     }
 
-    private void showLatest(LinearLayout latest) {
+    private String pastWorkout(long recordedAt) {
+        LocalDate day = Instant.ofEpochMilli(recordedAt).atZone(ZoneId.systemDefault()).toLocalDate();
+        return getString(R.string.past_workout, day);
+    }
+
+    private void showLatest() {
+        if (latest == null) return;
         latest.removeAllViews();
         try (Cursor rows = store.latest(exercise)) {
-            if (rows.moveToFirst()) latest.addView(new SetRecordView(this, rows.getInt(3),
+            if (!rows.moveToFirst()) return;
+            int sets = rows.getInt(3);
+            String status = sets > 0 ? getString(R.string.saved, sets) : pastWorkout(rows.getLong(4));
+            latest.addView(new SetRecordView(this, status,
                     new BigDecimal(rows.getString(0)), rows.getInt(1), rows.getInt(2)));
+        } catch (SQLiteException failure) {
+            Button retry = new Button(this);
+            retry.setText(R.string.retry_set_record);
+            retry.setOnClickListener(v -> showLatest());
+            latest.addView(retry);
         }
     }
 
@@ -618,12 +640,17 @@ public final class MainActivity extends AppThemeActivity {
             String[] entries = new String[rows.getCount()];
             while (rows.moveToNext()) {
                 int reps = rows.getInt(1), partial = rows.getInt(2);
-                String entry = getString(R.string.result, rows.getString(0), reps);
+                String workout = rows.getInt(4) == 1 ? getString(R.string.current_workout)
+                        : pastWorkout(rows.getLong(3));
+                String entry = workout + "\n" + getString(R.string.result, rows.getString(0), reps);
                 if (partial > 0) entry += "\n" + getString(R.string.mixed, reps - partial, partial);
                 entries[rows.getPosition()] = entry;
             }
             if (entries.length == 0) dialog.setMessage(R.string.no_sets);
             else dialog.setItems(entries, null);
+        } catch (SQLiteException failure) {
+            dialog.setMessage(R.string.coaching_read_failed)
+                    .setNegativeButton(R.string.retry_set_record, (ignored, which) -> history());
         }
         dialog.setPositiveButton(android.R.string.ok, null).show();
     }
