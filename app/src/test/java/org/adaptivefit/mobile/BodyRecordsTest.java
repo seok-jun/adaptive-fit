@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import org.junit.Test;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -74,6 +75,14 @@ public class BodyRecordsTest {
         decimal("75", data.weight(DAYS_30).points().get(0).average());
         decimal("75", data.weight(DAYS_90).points().get(2).average());
         assertNull(data.monthlyChange());
+    }
+
+    @Test public void firstVisibleAverageKeepsFullPrecisionForChartCoordinates() {
+        BodyRecords data = records(Map.of(TODAY.minusDays(33), kg("74"),
+                TODAY.minusDays(30), kg("74"), TODAY.minusDays(27), kg("73")));
+        BodyRecords.Point first = data.weight(DAYS_30).points().get(0);
+        assertEquals(TODAY.minusDays(27), first.date());
+        assertEquals(kg("221").divide(kg("3"), MathContext.DECIMAL64), first.average());
     }
 
     @Test public void latestCanPredateAllChartsAndEmptyOptionalsStayAbsent() {
