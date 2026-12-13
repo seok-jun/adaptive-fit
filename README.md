@@ -26,6 +26,9 @@
 ## 세트 기록 동작
 - **이번 운동**에는 진행 중인 웨이트에서 이 종목으로 기록한 세트 수와 마지막 세트가 보입니다. 다른 종목으로 바꿨다가 돌아와도 이어서 셉니다.
 - 아직 이 종목을 기록하지 않았다면 **지난 운동**의 날짜와 마지막 세트가 보입니다. 같은 날 마친 웨이트도 지난 운동에 포함됩니다. **세트 기록 보기**에서 이전 세트를 확인할 수 있습니다.
+- 잘못 눌렀다면 이번 종목의 **마지막 세트 취소**를 누른 뒤 실제 횟수를 다시 누릅니다. 다음 세트의 무게나 구간 반복을 이미 입력했다면 그 입력을 유지합니다. 남은 세트가 하나도 없으면 이번 웨이트는 완료 기록 없이 사라집니다.
+- **세트 기록 보기**에서 날짜·종목·기록 번호를 확인하고 **수정**을 누릅니다. 무게와 실제 횟수, 구간 반복 횟수를 고쳐 **저장**합니다. 이미 마친 웨이트와 예전 세트도 같은 방법으로 수정합니다. 기록 날짜와 운동 소속은 그대로입니다.
+- 홈·기록 요약·운동별 기록은 다시 열 때 정정한 값으로 계산합니다. 오늘 목표와 이미 받은 코칭 문구는 유지합니다. 취소한 세트는 코칭 근거로 강조되지 않습니다.
 - 추천 횟수와 같은 횟수 버튼을 한 번 누르면 해당 무게와 실제 횟수로 세트 한 건이 기록된다. 별도 완료나 확인 동작은 없다.
 - 추천과 다르면 실제로 한 횟수를 누르는 것으로 세트 기록이 끝난다. 추천 횟수가 실제 수행값을 덮어쓰지 않는다.
 - 무게는 제안된 값을 기본으로 표시한다. 사용자가 무게를 바꾼 경우에만 그 세트의 무게를 수정하며, 실제 횟수를 누르면 수정한 무게와 선택한 횟수가 함께 기록된다. 무게 수정만으로 세트를 완료하지 않는다.
@@ -193,6 +196,20 @@ $runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.SessionSetFlowTest
 ```
 
 종목 전환은 `-e phase switch`, 세션이 없는 과거 기록은 `-e phase legacy`, 글자 크기와 테마별 표시는 `-e phase display`로 각각 빈 상태에서 실행합니다. 표시 검증 화면은 앱 캐시의 `past.png`와 `current.png`에 저장합니다.
+
+### 세트 취소와 수정 검증
+
+API 36 합성 데이터 전용 기기에 앱과 계측 APK를 설치합니다. 빈 상태에서 아래 두 단계를 실행합니다. 중간에 데이터를 지우면 재시작 후 기록 번호와 코칭 인용을 비교할 수 없습니다.
+
+```powershell
+$adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
+$runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.SetCorrectionFlowTest"
+& $adb shell am instrument -w -e phase beforeRestart $runner
+& $adb shell am force-stop org.adaptivefit.mobile
+& $adb shell am instrument -w -e phase afterRestart $runner
+```
+
+저장 경합과 실패 복구는 `-e phase conflicts`, 이전 버전 기록 수정은 `-e phase legacy`, 테마와 글자 크기별 확인은 `-e phase display`로 각각 빈 상태에서 실행합니다. 표시 검증은 앱 캐시에 `set-undo.png`, `set-history.png`, `set-edit.png`, `set-edit-fields.png`를 저장합니다.
 
 ### 미완료 유산소 입력 검증
 
