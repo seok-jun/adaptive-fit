@@ -49,6 +49,22 @@ final class DefaultCoachView extends LinearLayout {
         };
     }
 
+    // An automatic attempt cannot be retried today. A new question is a separate request.
+    static int automaticFailure(DailyCoach.Failure.Kind kind) {
+        if (kind == null) return R.string.default_coach_failed;
+        return switch (kind) {
+            case AUTH, MODEL -> failure(kind, R.string.default_coach_failed);
+            case RATE_LIMIT -> R.string.default_coach_rate;
+            case OFFLINE -> R.string.default_coach_offline;
+            case TIMEOUT -> R.string.default_coach_timeout;
+            case SERVER -> R.string.default_coach_server;
+            case INVALID -> R.string.default_coach_invalid;
+            case TRUNCATED -> R.string.default_coach_truncated;
+            case REFUSED -> R.string.default_coach_refused;
+            case CHANGED -> R.string.default_coach_changed;
+        };
+    }
+
     /** Problems the user can only fix in the connection settings. */
     static boolean needsSettings(DailyCoach.Failure.Kind kind) {
         return kind == DailyCoach.Failure.Kind.AUTH || kind == DailyCoach.Failure.Kind.MODEL;
@@ -79,7 +95,7 @@ final class DefaultCoachView extends LinearLayout {
                         ? R.string.default_coach_optional : R.string.daily_coach_need_goal;
                 case NO_RECORDS -> cardio ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
                 case ATTEMPTED -> R.string.default_coach_attempted;
-                case FAILED -> failure(state.failure(), R.string.default_coach_failed);
+                case FAILED -> automaticFailure(state.failure());
             };
             feedback.setText(message == 0 ? "" : getResources().getString(message));
         }

@@ -423,9 +423,33 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "provider error and late result after question change";
         String snapshot = actuals();
         connectAndReturn();
-        provide(request -> { throw new IllegalStateException("synthetic failure"); });
+        stage = "profile read failed after loading exercises, then retry without sending";
+        java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+        provide(request -> {
+            sends.incrementAndGet();
+            throw new IllegalStateException("synthetic failure");
+        });
+        edit("daily_question", QUESTION);
+        String originalGoal = coaching.goal();
+        try {
+            coaching.getWritableDatabase().execSQL("UPDATE coaching SET value='invalid' WHERE key='goal'");
+            click("daily_ask");
+            awaitScreen(getTargetContext().getString(R.string.coaching_read_failed));
+            checkQuestions(false);
+            check(ui(() -> tagged("daily_selection_retry").isShown() && tagged("daily_exercise").isEnabled()),
+                    "record retry missing after successful catalog read");
+        } finally {
+            coaching.saveGoal(originalGoal);
+        }
+        click("daily_selection_retry");
+        checkQuestions(true);
+        check(ui(() -> !tagged("daily_selection_retry").isShown()
+                && QUESTION.contentEquals(((EditText) tagged("daily_question")).getText())), "draft or retry state lost");
+        check(sends.get() == 0, "retry should only reload the record");
+        stage = "provider error and late result after question change";
         click("daily_suggest_0");
         awaitScreen(getTargetContext().getString(R.string.daily_coach_failed));
+        check(sends.get() == 1, "expected one explicit send");
         checkQuestions(true);
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null), "failed answer accepted");
 

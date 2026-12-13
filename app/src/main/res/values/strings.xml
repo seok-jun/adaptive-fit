@@ -105,7 +105,7 @@
     <string name="feedback_minutes">운동 시간 (분)</string>
     <string name="feedback_finish_cardio">기록 저장</string>
     <string name="feedback_invalid_minutes">운동 시간은 분 단위로 1부터 2,147,483,647까지 입력해 주세요. 소수점은 쓸 수 없어요.</string>
-    <string name="feedback_local">운동 기록은 이 기기에서만 분석하고 외부로 보내지 않아요. API 키가 필요 없고 요금도 들지 않아요.</string>
+    <string name="feedback_local">이 화면의 피드백은 운동 기록을 외부로 보내지 않고 기기에서만 만들어요. API 키가 필요 없고 요금도 들지 않아요.</string>
     <string name="feedback_retry">다시 시도</string>
     <string name="feedback_goal">운동 목적 · %1$s</string>
     <string name="feedback_no_goal">아직 정하지 않았어요</string>

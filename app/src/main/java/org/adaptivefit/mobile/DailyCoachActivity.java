@@ -164,7 +164,6 @@ public final class DailyCoachActivity extends AppThemeActivity {
         }
         selectionUnavailable = selected < 0;
         picker.setEnabled(!selectionUnavailable);
-        retrySelection.setVisibility(selectionUnavailable ? View.VISIBLE : View.GONE);
         if (selectionUnavailable) return;
 
         exercise = options.get(selected).key();
@@ -371,6 +370,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
     }
 
     private void availability(int problem) {
+        retrySelection.setVisibility(problem == R.string.coaching_read_failed ? View.VISIBLE : View.GONE);
         questions.setVisibility(problem == 0 ? View.VISIBLE : View.GONE);
         message(problem);
     }

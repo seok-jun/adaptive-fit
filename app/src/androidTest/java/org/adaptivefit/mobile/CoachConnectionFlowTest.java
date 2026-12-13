@@ -345,6 +345,9 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
         waitForIdleSync();
         check(KEY.equals(CoachSettings.active(context).key()), "cancel removed the selected key");
+        http.script(exchange -> FakeHttp.Answer.status(200, "{}"));
+        click("settings_list");
+        awaitScreen("모델 목록을 불러오지 못했어요. 다시 시도해 주세요.");
         http.script(this::models);
         click("settings_list");
         awaitScreen(context.getString(R.string.coach_settings_listed, 1));
@@ -411,6 +414,12 @@ public final class CoachConnectionFlowTest extends Instrumentation {
         Watch failing = bind(SQUAT);
         DefaultCoach.State state = await(failing, DefaultCoach.Status.FAILED);
         check(state.failure() == DailyCoach.Failure.Kind.SERVER && goals.target(SQUAT, today) == null, "failure kind");
+        for (DailyCoach.Failure.Kind kind : DailyCoach.Failure.Kind.values()) {
+            if (!DefaultCoachView.needsSettings(kind)) {
+                check(context.getString(DefaultCoachView.automaticFailure(kind)).contains("‘오늘의 운동 코칭’에서 직접 질문"),
+                        "automatic failure lacks a manual path: " + kind);
+            }
+        }
         unbind(failing);
         check(bind(SQUAT).state.get().status() == DefaultCoach.Status.ATTEMPTED, "second automatic attempt");
         check(http.opened.size() == before + 1 && CoachAttempts.claimed(context, SQUAT, today), "cap not durable");

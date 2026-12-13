@@ -315,20 +315,24 @@ public final class FeedbackFlowTest extends Instrumentation {
     }
 
     private void checkScreens() throws Exception {
+        String local = "이 화면의 피드백은 운동 기록을 외부로 보내지 않고 기기에서만 만들어요. API 키가 필요 없고 요금도 들지 않아요.";
         stage = "read-only old rows and date-key weights";
         launch("period", 0, "DAY", "2025-01-01");
         awaitText("이전 종목");
         awaitText("70.5");
+        awaitText(local);
         stage = "weight and cardio receipt scopes";
         launch("receipt", receipt("weight"), "DAY", "2026-01-05");
         awaitText(FIRST);
         awaitText(SECOND);
+        awaitText(local);
         check(tagged("feedback_goal").contains("근비대"), "current weight goal");
         awaitModel();
         String growthText = tagged("feedback_ai");
         check(growthText.contains("600") && growthText.contains("160"), "growth evidence lacked exercise volumes: " + growthText);
         launch("receipt", receipt("cardio"), "DAY", "2026-01-05");
         awaitText("25");
+        awaitText(local);
         check(!tagged("feedback_body").contains(FIRST), "weight leaked into cardio receipt");
         awaitModel();
 

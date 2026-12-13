@@ -1,7 +1,15 @@
 <resources>
     <string name="default_coach_change">@string/daily_coach_title</string>
     <string name="default_coach_requesting">기록을 바탕으로 오늘의 목표를 준비하고 있어요.</string>
-    <string name="default_coach_failed">코칭을 받지 못했어요. 운동은 계속 기록할 수 있어요. 코칭 화면에서 다시 질문해 주세요.</string>
+    <string name="default_coach_failed">자동 코칭을 받지 못했어요. 운동은 계속 기록할 수 있어요. ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
     <string name="default_coach_optional">운동 목적과 AI 연결은 나중에 설정해도 돼요.</string>
     <string name="default_coach_disconnected">운동은 바로 기록할 수 있어요. 코칭을 받으려면 AI를 연결해 주세요.</string>
+    <string name="default_coach_rate">호출 한도를 넘었거나 크레딧이 부족해요. 한도와 잔액을 확인한 뒤 ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_offline">인터넷에 연결할 수 없어요. 연결 상태를 확인한 뒤 ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_timeout">응답 시간이 초과됐어요. ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_server">AI 서비스에 문제가 생겼어요. 잠시 후 ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_invalid">답변의 형식이나 근거를 확인할 수 없어요. ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_truncated">답변이 길어서 중간에 끊겼어요. ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_refused">AI가 자동 코칭 요청에 답하지 않았어요. ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
+    <string name="default_coach_changed">연결 설정이 바뀌어 이전 답변을 사용하지 않았어요. 설정을 확인한 뒤 ‘오늘의 운동 코칭’에서 직접 질문해 주세요.</string>
 </resources>
