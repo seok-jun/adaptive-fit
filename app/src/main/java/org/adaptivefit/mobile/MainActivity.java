@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.Objects;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -25,6 +26,7 @@ public final class MainActivity extends AppThemeActivity {
     private static final int REQUEST_CAMERA_SELECTION = 71;
     private static final int REQUEST_CATALOG = 72;
     private static final int REQUEST_ADD = 73;
+    private static final int REQUEST_FINISH_WEIGHT = 74;
     private static final String SET_DRAFT = "setDraft", DRAFT_EXERCISE = "draftExercise";
     private static final String RECORDING_ENTRY = "recordingEntry";
     private static final String ACTIVE_EXERCISE = "activeExercise";
@@ -33,6 +35,10 @@ public final class MainActivity extends AppThemeActivity {
     private LinearLayout page;
     private String exercise;
     private LinearLayout feedbackActions;
+    private LinearLayout weightActions;
+    private boolean openingFinish;
+    private long completedWeight;
+    private String completedExercise;
     private LinearLayout latest;
     private AlertDialog setDialog;
     // A fresh entry may offer the current row. Zero suppresses undo until a new save or entry.
@@ -69,6 +75,8 @@ public final class MainActivity extends AppThemeActivity {
         defaultCoach = new DefaultCoach(this, store);
         if (state != null) {
             exercise = state.getString(ACTIVE_EXERCISE);
+            completedWeight = state.getLong("completedWeight");
+            completedExercise = state.getString("completedExercise");
             cameraExercise = state.getBoolean("cameraExercise");
             awaitingSelection = state.getBoolean(CAMERA_PENDING);
             draftExercise = state.getString(DRAFT_EXERCISE);
@@ -109,12 +117,16 @@ public final class MainActivity extends AppThemeActivity {
 
     private void resetWorkoutTab() {
         rememberDraft();
+        completedWeight = 0;
+        completedExercise = null;
         choose();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString(ACTIVE_EXERCISE, exercise);
+        state.putLong("completedWeight", completedWeight);
+        state.putString("completedExercise", completedExercise);
         if (undoId != null) state.putLong("undoId", undoId);
         state.putBoolean("cameraExercise", cameraExercise);
         state.putBoolean(CAMERA_PENDING, awaitingSelection);
@@ -168,6 +180,7 @@ public final class MainActivity extends AppThemeActivity {
         scroll.setBackgroundColor(getColor(R.color.canvas));
         scroll.setFillViewport(true);
         feedbackActions = null;
+        weightActions = null;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setFocusableInTouchMode(true);
@@ -202,8 +215,30 @@ public final class MainActivity extends AppThemeActivity {
         cameraExercise = false;
         exercise = null;
         if (!inWorkoutTab()) getPreferences(MODE_PRIVATE).edit().remove("exercise").apply();
-        page(R.string.choose_exercise);
+        page(completedWeight == 0 ? R.string.choose_exercise : R.string.feedback_weight);
         addFeedbackActions();
+    }
+
+    private void completedWorkout() {
+        if (completedExercise != null) {
+            try (Cursor rows = store.latest(completedExercise)) {
+                if (rows.moveToFirst()) {
+                    WorkoutStore.SavedSet set = WorkoutStore.SavedSet.from(rows);
+                    if (Objects.equals(set.session(), completedWeight) && !set.current()) {
+                        TextView name = Foundation.text(this, R.style.FitBody, false);
+                        name.setText(completedExercise);
+                        Foundation.add(feedbackActions, name, R.dimen.space_small);
+                        Foundation.add(feedbackActions, new SetRecordView(this, pastWorkout(set.recordedAt()),
+                                new BigDecimal(set.weight()), set.reps(), set.partial()), R.dimen.space_small);
+                    }
+                }
+            } catch (RuntimeException failure) {
+                action("retry_last_set", R.string.retry_set_record, this::refreshFeedbackActions);
+            }
+        }
+        action("completed_receipt", R.string.finish_view, () ->
+                startActivity(feedback("receipt").putExtra("id", completedWeight)));
+        section(R.string.finish_next);
     }
 
     private View withChooserTools(ScrollView scroll) {
@@ -296,6 +331,8 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void selectExercise(String name) {
+        completedWeight = 0;
+        completedExercise = null;
         exercise = name;
         getPreferences(MODE_PRIVATE).edit().putString("exercise", name).apply();
         openExerciseWithDraft();
@@ -303,6 +340,16 @@ public final class MainActivity extends AppThemeActivity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQUEST_FINISH_WEIGHT) {
+            openingFinish = false;
+            if (result == RESULT_OK && data != null) {
+                rememberDraft();
+                completedWeight = data.getLongExtra("id", 0);
+                completedExercise = exercise;
+                choose();
+            }
+            return;
+        }
         if ((request != REQUEST_CAMERA_SELECTION && request != REQUEST_CATALOG && request != REQUEST_ADD)
                 || !awaitingSelection) return;
         awaitingSelection = false;
@@ -395,8 +442,7 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void addExerciseActions() {
-        Button choose = button(getString(R.string.choose_exercise), this::resetWorkoutTab);
-        Foundation.setAction(choose, false, R.style.FitBody, R.dimen.touch);
+        if (weightActions == null) addWeightActions();
         if (cameraExercise) {
             button(getString(R.string.alias_remember), () -> new ExerciseAliasDialogs(this).remember(exercise))
                     .setTag("alias_remember");
@@ -404,6 +450,39 @@ public final class MainActivity extends AppThemeActivity {
         page.addView(coachView);
         coachingButton();
         addFeedbackActions();
+    }
+
+    private void addWeightActions() {
+        weightActions = new LinearLayout(this);
+        weightActions.setBaselineAligned(false);
+        Foundation.add(page, weightActions, R.dimen.space_small);
+    }
+
+    private void showWeightActions(long open) {
+        weightActions.removeAllViews();
+        boolean stack = getResources().getConfiguration().fontScale > 1.5f;
+        weightActions.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        int change = open == 0 ? R.string.choose_exercise : R.string.finish_change;
+        Button picker = chooserButton(getString(change), false, this::resetWorkoutTab);
+        if (stack) weightActions.addView(picker, new LinearLayout.LayoutParams(-1, -2));
+        else addCell(weightActions, picker);
+        if (open == 0) return;
+        Button finish = chooserButton(getString(R.string.feedback_finish_weight), false, () -> finishWeight(open));
+        finish.setTag("feedback_finish_weight");
+        finish.setTextColor(getColor(R.color.active));
+        finish.setTypeface(finish.getTypeface(), android.graphics.Typeface.BOLD);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(Foundation.size(this, R.dimen.radius_control));
+        outline.setStroke(Math.round(getResources().getDisplayMetrics().density), getColor(R.color.active));
+        finish.setForeground(outline);
+        if (stack) Foundation.add(weightActions, finish, R.dimen.space_small);
+        else addCell(weightActions, finish);
+    }
+
+    private void finishWeight(long open) {
+        if (!resumed || openingFinish || openingCardio) return;
+        openingFinish = true;
+        startActivityForResult(feedback("weight").putExtra("id", open), REQUEST_FINISH_WEIGHT);
     }
 
     private void openExercise(Bundle draft) {
@@ -451,6 +530,7 @@ public final class MainActivity extends AppThemeActivity {
             if (draft != null) setInput.restoreDraft(draft);
             Foundation.add(page, latest, R.dimen.space_small);
             if (resumed) showLatest();
+            addWeightActions();
             Button history = button(getString(R.string.history), this::history);
             Foundation.setAction(history, false, R.style.FitBody, R.dimen.touch);
             bindDefault();
@@ -555,6 +635,7 @@ public final class MainActivity extends AppThemeActivity {
         }
         WorkoutStore.Chooser chooser = null;
         if (exercise == null) {
+            if (completedWeight != 0) completedWorkout();
             try {
                 chooser = store.chooser();
             } catch (RuntimeException failure) {
@@ -564,6 +645,10 @@ public final class MainActivity extends AppThemeActivity {
                 action("catalog_retry", R.string.feedback_retry, this::choose);
             }
             if (chooser != null) resumeWeight(chooser);
+        } else {
+            long open = status == null ? 0 : status.openWeight();
+            showWeightActions(open);
+            if (open != 0) action("workout_chooser", R.string.choose_exercise, this::resetWorkoutTab);
         }
         if (status == null || status.cardioError()) {
             cardioReadError();
@@ -591,8 +676,8 @@ public final class MainActivity extends AppThemeActivity {
         }
         if (status == null) return;
         long open = status.openWeight();
-        if (open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
-                () -> startActivity(feedback("weight").putExtra("id", open)));
+        if (exercise == null && open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
+                () -> finishWeight(open));
         latestReceipt("weight", R.string.feedback_latest_weight, status.weightReceipt());
         latestReceipt("cardio", R.string.feedback_latest_cardio, status.cardioReceipt());
     }
@@ -754,7 +839,7 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private boolean active(LinearLayout recording) {
-        return resumed && !isFinishing() && !isDestroyed() && recording != null
+        return resumed && !openingFinish && !isFinishing() && !isDestroyed() && recording != null
                 && recording == latest && recording.isAttachedToWindow();
     }
 

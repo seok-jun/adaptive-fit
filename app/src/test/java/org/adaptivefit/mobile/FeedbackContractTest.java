@@ -120,6 +120,19 @@ public class FeedbackContractTest {
         assertEquals(2147483648L, durations.build().minutes());
     }
 
+    @Test public void receiptLeadsWithOnlyThisSessionsRecordedWork() {
+        FeedbackRepository.Builder weights = new FeedbackRepository.Builder();
+        weights.set("벤치 프레스", new BigDecimal("100.00"), 7, 0);
+        weights.set("레그 프레스", new BigDecimal("95"), 7, 3);
+        assertEquals("2세트를 해냈어요", text.achievement(weights.build()));
+        assertEquals("1,365 kg×회", text.volume(weights.build()));
+        weights.set("레그 프레스", new BigDecimal("0.0125"), 1, 0);
+        assertEquals("1,365.0125 kg×회", text.volume(weights.build()));
+        FeedbackRepository.Builder cardio = new FeedbackRepository.Builder();
+        cardio.cardio(25);
+        assertEquals("25분 동안 운동했어요", text.achievement(cardio.build()));
+    }
+
     @Test public void calendarBoundariesRetainInstantsAndRespectZoneChanges() {
         assertEquals(LocalDate.of(2024, 12, 30), RANGE.start());
         assertEquals(LocalDate.of(2025, 1, 6), RANGE.end());

@@ -60,6 +60,8 @@ public final class FeedbackActivity extends AppThemeActivity {
     private LocalDate day;
     private FeedbackRepository.Unit unit;
     private String mode, key, unsaved;
+    private String savedKind;
+    private boolean leaving;
     private long id;
     private Inference pending;
 
@@ -73,6 +75,7 @@ public final class FeedbackActivity extends AppThemeActivity {
         Bundle args = state == null ? getIntent().getExtras() : state;
         if (args == null) args = new Bundle();
         mode = args.getString("mode", "period");
+        savedKind = args.getString("savedKind");
         id = args.getLong("id");
         key = args.getString("key");
         unsaved = args.getString("unsaved");
@@ -83,6 +86,7 @@ public final class FeedbackActivity extends AppThemeActivity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("mode", mode);
+        state.putString("savedKind", savedKind);
         state.putLong("id", id);
         state.putString("key", key);
         state.putString("unsaved", unsaved);
@@ -92,6 +96,7 @@ public final class FeedbackActivity extends AppThemeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        leaving = false;
         IntentFilter filter = new IntentFilter(Intent.ACTION_TIMEZONE_CHANGED);
         filter.addAction(Intent.ACTION_DATE_CHANGED);
         filter.addAction(Intent.ACTION_TIME_CHANGED);
@@ -161,36 +166,100 @@ public final class FeedbackActivity extends AppThemeActivity {
             try {
                 id = workouts.finishWeight(id);
                 mode = "receipt";
+                savedKind = "weight";
             } catch (RuntimeException failure) {
                 error(R.string.coaching_save_failed);
                 return;
             }
         }
+        if ("weight".equals(savedKind)) setResult(RESULT_OK, new Intent().putExtra("id", id));
         try {
             if ("cardio".equals(mode) && openCardio()) return;
             boolean period = "period".equals(mode);
             FeedbackRepository.Result result = period ? repository.period(day, unit) : repository.receipt(id);
             layout();
-            int title = period ? R.string.feedback_period : "weight".equals(result.kind())
-                    ? R.string.feedback_weight : R.string.feedback_cardio;
-            label(getString(title), true);
-            if (period) controls();
-            if ("cardio".equals(result.kind())) {
-                label(result.cardioType() == null ? getString(R.string.catalog_unspecified_cardio) : result.cardioType(),
-                        false).setTag("feedback_cardio_receipt_type");
+            if (period) {
+                label(getString(R.string.feedback_period), true);
+                controls();
+            } else {
+                receiptHeader(result.kind(), result);
             }
             label(format.goal(result.goal()), false).setTag("feedback_goal");
-            label(getString(R.string.feedback_local), false);
+            if (period) label(getString(R.string.feedback_local), false);
             SessionSummaryView summary = new SessionSummaryView(this);
             Foundation.add(column, summary, R.dimen.space_medium);
             boolean infer = result.goal() != null && result.current().hasWorkout();
             summary.showEvidence(format.summary(result), infer ? getString(R.string.feedback_loading) : "");
+            if (!period) label(getString(R.string.feedback_local), false);
             if (infer) {
                 pending = new Inference(result, summary);
                 pending.start();
             }
         } catch (RuntimeException failure) {
-            error("cardio".equals(mode) ? R.string.cardio_reopen : R.string.coaching_read_failed);
+            if (savedKind != null) {
+                layout();
+                receiptHeader(savedKind, null);
+                button("feedback_retry", getString(R.string.feedback_retry), this::refresh);
+            } else {
+                error("cardio".equals(mode) ? R.string.cardio_reopen : R.string.coaching_read_failed);
+            }
+        }
+    }
+
+    private void receiptHeader(String kind, FeedbackRepository.Result result) {
+        boolean weight = "weight".equals(kind);
+        label(getString(weight ? R.string.feedback_weight : R.string.feedback_cardio), true);
+        if (result == null) {
+            label(getString(R.string.finish_saved), false);
+        } else {
+            TextView achievement = Foundation.text(this, R.style.FitHeading, false);
+            achievement.setTag("finish_achievement");
+            achievement.setTextColor(getColor(R.color.active));
+            achievement.setText(format.achievement(result.current()));
+            Foundation.add(column, achievement, R.dimen.space_small);
+            if (weight) {
+                TextView volume = Foundation.text(this, R.style.FitMetric, false);
+                volume.setTag("finish_volume");
+                volume.setText(Foundation.measurement(format.volume(result.current())));
+                volume.setContentDescription(getString(R.string.finish_volume_label, volume.getText()));
+                Foundation.add(column, volume, R.dimen.space_small);
+            } else {
+                label(result.cardioType() == null ? getString(R.string.catalog_unspecified_cardio) : result.cardioType(),
+                        false).setTag("feedback_cardio_receipt_type");
+            }
+            label(result.range().label(), false);
+        }
+        receiptAction("finish_home", R.string.finish_home, true, () -> {
+            if (leaving) return;
+            leaving = true;
+            TopLevelTabs.open(this, TopLevelTabs.Tab.HOME, true);
+            finish();
+        });
+        if (weight) receiptAction("finish_cardio", R.string.feedback_new_cardio, false, this::continueCardio);
+    }
+
+    private void receiptAction(String tag, int label, boolean primary, Runnable action) {
+        Button item = new Button(this);
+        item.setTag(tag);
+        item.setText(label);
+        item.setOnClickListener(view -> action.run());
+        Foundation.setAction(item, primary, R.style.FitBody, primary ? R.dimen.rep_touch : R.dimen.touch);
+        Foundation.add(column, item, R.dimen.space_small);
+    }
+
+    private void continueCardio() {
+        if (leaving) return;
+        leaving = true;
+        try {
+            WorkoutTabStatus status = WorkoutTabStatus.read(this);
+            if (status.cardioError()) throw new IllegalStateException("Cardio draft unavailable");
+            WorkoutStore.CardioDraft draft = status.draft();
+            String next = draft == null || draft.completed() ? workouts.newCardio(draft) : draft.key();
+            startActivity(new Intent(this, FeedbackActivity.class).putExtra("mode", "cardio").putExtra("key", next));
+            finish();
+        } catch (RuntimeException failure) {
+            leaving = false;
+            android.widget.Toast.makeText(this, R.string.cardio_open_failed, android.widget.Toast.LENGTH_LONG).show();
         }
     }
 
@@ -313,6 +382,7 @@ public final class FeedbackActivity extends AppThemeActivity {
                 id = workouts.finishCardio(draft.key(), unsaved, selectedId);
                 unsaved = null;
                 mode = "receipt";
+                savedKind = "cardio";
             } catch (WorkoutStore.CardioSelectionRequired missing) {
                 typeError.setText(R.string.catalog_choose_cardio);
                 typeError.setVisibility(View.VISIBLE);
