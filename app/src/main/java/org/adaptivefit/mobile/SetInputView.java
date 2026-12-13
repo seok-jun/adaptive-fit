@@ -199,10 +199,13 @@ public final class SetInputView extends LinearLayout {
         // The hint still determines the minimum height when a shorter result takes its place.
         FrameLayout message = new FrameLayout(context);
         hint = Foundation.text(context, R.style.FitLabel, false);
-        hint.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
         hint.setText(R.string.tap_to_record);
         message.addView(hint);
         outcome = Foundation.text(context, R.style.FitLabel, false);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            hint.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+            outcome.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
         outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         outcome.setGravity(android.view.Gravity.CENTER_VERTICAL);
         outcome.setVisibility(GONE);

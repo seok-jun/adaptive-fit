@@ -21,7 +21,7 @@
     <string name="weight">이번 세트 무게 (kg)</string>
     <string name="invalid_weight">0 이상의 무게를 입력하세요.</string>
     <string name="saving">세트를 기록하는 중…</string>
-    <string name="save_failed">저장 실패 · 다시 눌러 주세요</string>
+    <string name="save_failed">저장 실패 · 다\u2060시 눌러 주세요</string>
     <color name="control_track">#E2E9E3</color>
     <string name="partial">구간 반복</string>
     <string name="partial_amount">구간 반복 횟수</string>
