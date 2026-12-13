@@ -181,6 +181,17 @@ public final class SessionSetFlowTest extends Instrumentation {
         screen.record("dashboard day " + sets);
     }
 
+    private void history() throws Exception {
+        click(label(app.getString(R.string.history)));
+        String current = "이번 운동\n" + app.getString(R.string.result, "95", 8);
+        String past = "지난 운동 · " + today + "\n" + app.getString(R.string.result, "95", 7);
+        var entries = screen.window(list -> named(list, current) != null && named(list, past) != null,
+                "current and previous sets in history");
+        screen.order("history", entries, named(entries, current), named(entries, past));
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        focus(main);
+    }
+
     private void secondWorkout(boolean open) {
         daily(3);
         try (Cursor rows = store.getReadableDatabase().rawQuery(
@@ -215,9 +226,12 @@ public final class SessionSetFlowTest extends Instrumentation {
         check(label(app.getString(R.string.edit_weight, "95")) != null, "last weight");
         save(8);
         card(LEG, 1, today, "95", 8, 0);
+        history();
         secondWorkout(true);
+        edit("95", "91");
         summary("feedback_period", 3, 22);
         card(LEG, 1, today, "95", 8, 0);
+        check(label(app.getString(R.string.edit_weight, "91")) != null, "resume discarded draft");
     }
 
     private void afterRestart() throws Exception {
@@ -255,6 +269,15 @@ public final class SessionSetFlowTest extends Instrumentation {
         card(BENCH, 1, today, "45", 7, 0);
         choose(LEG);
         card(LEG, 1, today, "95", 8, 0);
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.execSQL("CREATE TRIGGER reject_set BEFORE INSERT ON actual BEGIN SELECT RAISE(ABORT,'test'); END");
+        try {
+            save(7);
+            check(label(app.getString(R.string.save_failed)) != null, "failed save not reported");
+            card(LEG, 1, today, "95", 8, 0);
+        } finally {
+            db.execSQL("DROP TRIGGER reject_set");
+        }
         save(7);
         card(LEG, 2, today, "95", 7, 0);
         check(id != 0 && id == store.openWeight(), "exercise change split workout");
@@ -308,6 +331,10 @@ public final class SessionSetFlowTest extends Instrumentation {
         String total = app.getString(R.string.result, kg, reps);
         View row = screen.ui(() -> find(root(), SetRecordView.class::isInstance));
         screen.revealInScrollViewport(row);
+        TextView status = label(title);
+        int unit = title.indexOf("1세트");
+        if (unit >= 0) check(screen.ui(() -> status.getLayout().getLineForOffset(unit)
+                == status.getLayout().getLineForOffset(unit + 2)), "set count split across lines");
         var nodes = screen.window(list -> named(list, title) != null && named(list, total) != null, title);
         screen.order(name, nodes, named(nodes, title), named(nodes, total));
         SystemClock.sleep(250);
