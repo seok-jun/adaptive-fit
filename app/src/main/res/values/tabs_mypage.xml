@@ -2,6 +2,8 @@
     <string name="tab_home">홈</string>
     <string name="tab_workout">운동</string>
     <string name="tab_my">마이</string>
+    <dimen name="tab_indicator_width">64dp</dimen>
+    <dimen name="tab_indicator_height">40dp</dimen>
     <string name="my_profile">프로필 요약</string>
     <string name="my_goal_label">운동 목적</string>
     <string name="my_weight_label">최근 체중</string>

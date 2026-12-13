@@ -141,6 +141,7 @@ public final class MyPageActivity extends AppThemeActivity {
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if (Build.VERSION.SDK_INT >= 28) row.setScreenReaderFocusable(true);
         TextView name = label(R.style.FitBody, title, false);
+        if (id == R.id.my_settings) Foundation.actionIcon(name, R.drawable.ic_tab_settings);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(name);
         if (id == R.id.my_personal) {

@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
@@ -96,6 +97,20 @@ final class Foundation {
 
     static void repAction(Button button, boolean recommended) {
         setAction(button, recommended, R.style.FitHeading, R.dimen.rep_touch);
+    }
+
+    static void actionIcon(TextView label, int icon) {
+        Context context = label.getContext();
+        Drawable symbol = context.getDrawable(icon).mutate();
+        symbol.setTint(context.getColor(R.color.ink));
+        int size = size(context, R.dimen.chooser_icon);
+        symbol.setBounds(0, 0, size, size);
+        label.setCompoundDrawablePadding(size(context, R.dimen.space_small));
+        if (context.getResources().getConfiguration().fontScale > 1.5f) {
+            label.setCompoundDrawables(null, symbol, null, null);
+        } else {
+            label.setCompoundDrawablesRelative(symbol, null, null, null);
+        }
     }
 
     static void setAction(Button button, boolean primary, int style, int height) {

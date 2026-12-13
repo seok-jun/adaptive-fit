@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -14,6 +15,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.util.Log;
@@ -22,9 +24,11 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
@@ -73,13 +77,18 @@ public final class TabsMyPageFlowTest extends Instrumentation {
 
     private Context app;
     private String theme;
-    private boolean large;
+    private float scale;
+    private boolean switchTheme;
+    private boolean displayOnly;
     private String exercise;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         theme = arguments == null ? "light" : arguments.getString("theme", "light");
-        large = arguments != null && "large".equals(arguments.getString("font"));
+        scale = arguments == null ? 1f : Float.parseFloat(arguments.getString("scale",
+                "large".equals(arguments.getString("font")) ? "2.0" : "1.0"));
+        switchTheme = arguments != null && "true".equals(arguments.getString("switchTheme"));
+        displayOnly = arguments != null && "display".equals(arguments.getString("phase"));
         start();
     }
 
@@ -99,11 +108,12 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             verifyConfiguration();
             DashboardActivity home = verifyEmptyAndNavigation();
             long session = seed();
-            verifyStoredProfile(home);
+            if (!displayOnly) verifyStoredProfile(home);
             verifyExerciseDraft(session);
             require(providerRequests.get() == 0, "provider requests for this synthetic flow");
-            report.putString("stream", "PASS tabs, back, draft and session, read-only profile, accessibility and layout\n"
-                    + "Screenshots: cache/tabs-mypage/" + theme + (large ? "-200" : "") + "-*.png\n");
+            report.putString("stream", (displayOnly ? "PASS tabs display and keyboard\n"
+                    : "PASS tabs, back, draft and session, read-only profile, accessibility and layout\n")
+                    + "Screenshots: cache/tabs-mypage/" + prefix() + "-*.png\n");
             result = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
@@ -120,7 +130,12 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         Configuration config = app.getResources().getConfiguration();
         boolean night = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         require(night == "dark".equals(theme), "device theme matches runner argument");
-        require(Math.abs(config.fontScale - (large ? 2f : 1f)) < .01f, "device font scale matches runner argument");
+        if (switchTheme && !displayOnly) {
+            int mode = app.getSystemService(UiModeManager.class).getNightMode();
+            require(mode == (night ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO),
+                    "switchTheme requires a fixed light or dark mode on the test device");
+        }
+        require(Math.abs(config.fontScale - scale) < .01f, "device font scale matches runner argument");
     }
 
     private DashboardActivity verifyEmptyAndNavigation() throws Exception {
@@ -139,7 +154,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         verifyProfile(my, app.getString(R.string.my_goal_empty), app.getString(R.string.my_weight_empty));
         verifyTabs(my, TopLevelTabs.Tab.MY);
         screenshot(my, "my-empty", my.findViewById(R.id.my_profile));
-        verifyMenus(my);
+        if (!displayOnly) verifyMenus(my);
         tap(my.findViewById(R.id.tab_my));
         await(() -> scroll(my).getScrollY() == 0, "reselected My scrolls to its first screen");
         require(screen(MyPageActivity.class) == my, "My reselect must reuse its Activity");
@@ -199,7 +214,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
 
     private void verifyExerciseDraft(long session) throws Exception {
         DashboardActivity home = screen(DashboardActivity.class);
-        verifyLegacyWorkoutStatuses(home);
+        if (!displayOnly) verifyLegacyWorkoutStatuses(home);
         tap(home.findViewById(R.id.home_record));
         MainActivity workout = screen(MainActivity.class);
         verifyChooser(workout);
@@ -208,7 +223,16 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         require(ui(() -> input.findViewWithTag(7) != null), "planned repetition choices");
         tap(button(workout, app.getString(R.string.edit_weight, "100")));
         EditText edit = descendant(input, EditText.class, view -> true);
+        await(() -> edit.getRootWindowInsets().isVisible(WindowInsets.Type.ime()), "weight keyboard opens");
         runOnMainSync(() -> edit.setText("92.5"));
+        screenshot(workout, "keyboard", edit);
+        verifyTabs(workout, TopLevelTabs.Tab.WORKOUT);
+        require(ui(() -> {
+            Rect bar = visible(input.getRootView().findViewById(R.id.top_level_tabs));
+            int keyboard = edit.getRootWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
+            return visible(edit).bottom <= bar.top && bar.bottom <= input.getRootView().getHeight() - keyboard;
+        }), "weight input above tabs and tabs above keyboard");
+        if (displayOnly) return;
         tap(descendant(input, Switch.class, view -> true));
         Spinner partial = descendant(input, Spinner.class, view -> true);
         runOnMainSync(() -> partial.setSelection(2));
@@ -233,6 +257,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         verifyChooser(workout);
         tap(button(workout, exercise));
         verifyDraft(workout);
+        if (switchTheme) workout = verifyThemeChange(workout);
         tap(button(workout, app.getString(R.string.coaching_title)));
         Activity coaching = screen(BodyProfileActivity.class);
         require(ui(() -> coaching.findViewById(R.id.top_level_tabs) == null), "no tabs on coaching child");
@@ -257,6 +282,31 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         await(() -> dashboard.getScrollY() == 0, "reselected Home scrolls to initial screen");
         back();
         await(() -> !home.hasWindowFocus() && resumed.get() == null, "Home back backgrounds task without visiting other tabs");
+    }
+
+    private MainActivity verifyThemeChange(MainActivity initial) throws Exception {
+        boolean dark = "dark".equals(theme);
+        try {
+            setNightMode(!dark);
+            MainActivity changed = screen(MainActivity.class, current -> current != initial
+                    && current.getResources().getConfiguration().isNightModeActive() != dark);
+            verifyTabs(changed, TopLevelTabs.Tab.WORKOUT);
+            verifyDraft(changed);
+        } finally {
+            setNightMode(dark);
+        }
+        MainActivity restored = screen(MainActivity.class, current -> current != initial
+                && current.getResources().getConfiguration().isNightModeActive() == dark);
+        verifyTabs(restored, TopLevelTabs.Tab.WORKOUT);
+        verifyDraft(restored);
+        return restored;
+    }
+
+    private void setNightMode(boolean dark) throws Exception {
+        try (var output = new ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand("cmd uimode night " + (dark ? "yes" : "no")))) {
+            while (output.read() != -1) { }
+        }
     }
 
     private void verifyLegacyWorkoutStatuses(DashboardActivity home) throws Exception {
@@ -399,25 +449,37 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             ViewGroup bar = activity.findViewById(R.id.top_level_tabs);
             int surface = ((ColorDrawable) bar.getBackground()).getColor();
             require(bar.getChildCount() == 3, "three tabs");
+            String[] labels = {"홈", "운동", "마이"};
+            int selectedCount = 0;
             Rect previous = new Rect();
             for (TopLevelTabs.Tab tab : TopLevelTabs.Tab.values()) {
-                Button button = activity.findViewById(tab.id);
+                ImageButton button = activity.findViewById(tab.id);
                 boolean active = tab == selected;
                 AccessibilityNodeInfo node = button.createAccessibilityNodeInfo();
-                require(button.isAttachedToWindow() && node.isVisibleToUser() && node.isClickable()
-                        && app.getString(tab.label).contentEquals(node.getText())
+                require(bar.getChildAt(tab.ordinal()) == button && button.isAttachedToWindow()
+                        && node.isVisibleToUser() && node.isClickable() && node.getChildCount() == 0
+                        && labels[tab.ordinal()].contentEquals(node.getContentDescription())
+                        && node.getText() == null && node.getStateDescription() == null
                         && node.isSelected() == active, "attached tab name and selected state for " + tab);
+                if (node.isSelected()) selectedCount++;
                 Rect bounds = visible(button);
                 require(bounds.width() >= touch && bounds.height() >= touch
                         && bounds.left >= previous.right, "nonoverlapping 48dp tab targets");
                 previous.set(bounds);
-                verifyText(button);
-                require(button.getLineCount() == 1, "tab name fits on one line");
+                require(bounds.width() == button.getWidth() && bounds.height() == button.getHeight(),
+                        "whole tab visible");
+                require(button.getDrawable() != null && button.getDrawable().getIntrinsicWidth() <= bounds.width()
+                        && button.getDrawable().getIntrinsicHeight() <= bounds.height(), "icon fits");
                 GradientDrawable fill = (GradientDrawable) ((RippleDrawable) button.getBackground()).getDrawable(0);
                 int background = fill.getColor().getDefaultColor();
-                require(contrast(button.getCurrentTextColor(), background) >= 4.5, "tab text contrast");
-                if (active) require(contrast(background, surface) >= 3.0, "selected tab contrast");
+                require(contrast(button.getImageTintList().getDefaultColor(), background) >= 4.5, "icon contrast");
+                if (active) {
+                    require(contrast(background, surface) >= 3.0 && fill.getCornerRadius() > 0
+                            && fill.getBounds().width() > fill.getBounds().height()
+                            && fill.getBounds().height() >= button.getDrawable().getIntrinsicHeight(), "selected pill");
+                } else require(background == surface, "unselected tab has no pill");
             }
+            require(selectedCount == 1, "one selected tab");
             return null;
         });
     }
@@ -451,6 +513,10 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return s <= .04045 ? s / 12.92 : Math.pow((s + .055) / 1.055, 2.4);
     }
 
+    private String prefix() {
+        return scale == 1f ? theme : theme + "-" + Math.round(scale * 100);
+    }
+
     private void screenshot(Activity screen, String page, View area) throws Exception {
         reveal(area);
         require(ui(() -> {
@@ -469,7 +535,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         try {
             File folder = new File(app.getCacheDir(), "tabs-mypage");
             require(folder.isDirectory() || folder.mkdir(), "screenshot directory");
-            String name = theme + (large ? "-200" : "") + "-" + page + ".png";
+            String name = prefix() + "-" + page + ".png";
             try (FileOutputStream output = new FileOutputStream(new File(folder, name))) {
                 require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output), "screenshot saved: " + name);
             }

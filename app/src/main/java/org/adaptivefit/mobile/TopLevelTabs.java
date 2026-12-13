@@ -10,7 +10,8 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.window.OnBackInvokedDispatcher;
 
@@ -18,16 +19,20 @@ final class TopLevelTabs {
     enum Back { BACKGROUND, HOME, EXERCISE_CHOOSER }
 
     enum Tab {
-        HOME(R.id.tab_home, R.string.tab_home),
-        WORKOUT(R.id.tab_workout, R.string.tab_workout),
-        MY(R.id.tab_my, R.string.tab_my);
+        HOME(R.id.tab_home, R.string.tab_home, R.drawable.ic_tab_home, R.drawable.ic_tab_home_active),
+        WORKOUT(R.id.tab_workout, R.string.tab_workout, R.drawable.ic_tab_workout, R.drawable.ic_tab_workout_active),
+        MY(R.id.tab_my, R.string.tab_my, R.drawable.ic_tab_my, R.drawable.ic_tab_my_active);
 
         final int id;
         final int label;
+        final int icon;
+        final int activeIcon;
 
-        Tab(int id, int label) {
+        Tab(int id, int label, int icon, int activeIcon) {
             this.id = id;
             this.label = label;
+            this.icon = icon;
+            this.activeIcon = activeIcon;
         }
 
         Back back(boolean exerciseOpen) {
@@ -65,38 +70,41 @@ final class TopLevelTabs {
         bar.setBaselineAligned(false);
         bar.setBackgroundColor(activity.getColor(R.color.surface));
         Foundation.pad(bar, R.dimen.space_small);
+        int touch = Foundation.size(activity, R.dimen.touch);
         for (Tab tab : Tab.values()) {
             boolean active = tab == selected;
-            Button item = new Button(activity);
+            ImageButton item = new ImageButton(activity);
             item.setId(tab.id);
-            item.setText(tab.label);
-            item.setTextAppearance(R.style.FitBody);
-            item.setTextColor(activity.getColor(active ? R.color.on_active : R.color.ink));
+            item.setContentDescription(activity.getString(tab.label));
+            item.setImageResource(active ? tab.activeIcon : tab.icon);
+            item.setImageTintList(ColorStateList.valueOf(activity.getColor(active ? R.color.on_active : R.color.muted)));
+            item.setScaleType(ImageView.ScaleType.CENTER);
             item.setSelected(active);
             item.setSaveEnabled(false);
-            item.setAllCaps(false);
-            item.setGravity(Gravity.CENTER);
-            item.setMinWidth(Foundation.size(activity, R.dimen.touch));
-            item.setMinimumWidth(0);
-            item.setMinHeight(Foundation.size(activity, R.dimen.touch));
-            item.setMinimumHeight(0);
-            item.setStateListAnimator(null);
-            item.setBackgroundTintList(null);
-            GradientDrawable fill = new GradientDrawable();
-            fill.setColor(activity.getColor(active ? R.color.active : R.color.surface));
-            fill.setCornerRadius(Foundation.size(activity, R.dimen.radius_control));
-            item.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(
-                    active ? R.color.on_active : R.color.control_track)), fill, null));
-            Foundation.pad(item, R.dimen.space_small);
+            item.setBackground(indicator(activity, active));
+            item.setPadding(0, 0, 0, 0);
             item.setOnClickListener(view -> {
                 if (active) reselect.run();
                 else open(activity, tab, true);
             });
-            bar.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
+            bar.addView(item, new LinearLayout.LayoutParams(0, touch, 1));
         }
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         activity.setContentView(root);
         Foundation.applySystemBars(activity.getWindow(), root, true);
+    }
+
+    private static RippleDrawable indicator(Activity activity, boolean active) {
+        // The pill stays compact while the whole third of the bar remains tappable.
+        int height = Foundation.size(activity, R.dimen.tab_indicator_height);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(height / 2f);
+        fill.setColor(activity.getColor(active ? R.color.active : R.color.surface));
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(activity.getColor(
+                active ? R.color.on_active : R.color.control_track)), fill, null);
+        ripple.setLayerSize(0, Foundation.size(activity, R.dimen.tab_indicator_width), height);
+        ripple.setLayerGravity(0, Gravity.CENTER);
+        return ripple;
     }
 
     static void open(Activity from, Tab tab, boolean firstScreen) {
