@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.contentcapture.ContentCaptureManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -54,6 +55,10 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentCaptureManager capture = getSystemService(ContentCaptureManager.class);
+            if (capture != null) capture.setContentCaptureEnabled(false);
+        }
         LocalDate today = LocalDate.now();
         selected = state != null && state.containsKey(SELECTED_DAY)
                 ? LocalDate.ofEpochDay(state.getLong(SELECTED_DAY)) : today;
@@ -369,9 +374,6 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         scroll.setSaveEnabled(false);
         scroll.setSaveFromParentEnabled(false);
         scroll.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        if (Build.VERSION.SDK_INT >= 29) {
-            scroll.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
-        }
         return scroll;
     }
 
