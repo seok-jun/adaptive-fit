@@ -74,8 +74,17 @@ final class Foundation {
     static TextView text(Context context, int style, boolean heading) {
         TextView text = new TextView(context);
         text.setTextAppearance(style);
+        koreanLines(text);
         if (heading && Build.VERSION.SDK_INT >= 28) text.setAccessibilityHeading(true);
         return text;
+    }
+
+    static void koreanLines(TextView view) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Keep Korean particles and units with the preceding word, even on English devices.
+            view.setTextLocale(java.util.Locale.KOREAN);
+            view.setLineBreakWordStyle(android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE);
+        }
     }
 
     static CharSequence measurement(String value) {

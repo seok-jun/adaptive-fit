@@ -147,7 +147,7 @@ public final class SessionSetFlowTest extends Instrumentation {
     }
 
     private void card(String exercise, int sets, LocalDate date, String kg, int reps, int partial) throws Exception {
-        String expected = sets > 0 ? app.getString(R.string.saved, sets) : "지난 운동 · " + date;
+        String expected = sets > 0 ? app.getString(R.string.saved, sets) : "지난 운동 · " + FeedbackText.date(date);
         if (sets > 0) check(expected.replace("\u2060", "").equals("이번 운동 · 이 종목 " + sets + "세트 완료"),
                 "current set label " + expected);
         String total = app.getString(R.string.result, kg, reps);
@@ -186,7 +186,7 @@ public final class SessionSetFlowTest extends Instrumentation {
     private void history() throws Exception {
         click(label(app.getString(R.string.history)));
         String current = "이번 운동\n" + app.getString(R.string.result, "95", 8);
-        String past = "지난 운동 · " + today + "\n" + app.getString(R.string.result, "95", 7);
+        String past = "지난 운동 · " + FeedbackText.date(today) + "\n" + app.getString(R.string.result, "95", 7);
         var entries = screen.window(list -> named(list, current) != null && named(list, past) != null,
                 "current and previous sets in history");
         screen.order("history", entries, named(entries, current), named(entries, past));
@@ -322,7 +322,7 @@ public final class SessionSetFlowTest extends Instrumentation {
         store.finishWeight(store.openWeight());
         open();
         card(LEG, 0, today, "95", 7, 0);
-        capture("past", "지난 운동 · " + today, "95", 7);
+        capture("past", "지난 운동 · " + FeedbackText.date(today), "95", 7);
         save(8);
         card(LEG, 1, today, "95", 8, 0);
         capture("current", app.getString(R.string.saved, 1), "95", 8);

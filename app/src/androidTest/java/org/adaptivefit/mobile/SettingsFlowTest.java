@@ -124,7 +124,7 @@ public final class SettingsFlowTest extends Instrumentation {
         home = (DashboardActivity) startActivitySync(launch);
         my = open(MyPageActivity.class, home.findViewById(R.id.tab_my));
         settings = open(SettingsActivity.class, my.findViewById(R.id.my_settings));
-        summary("미연결", null, null);
+        summary("아직 연결하지 않았어요. 운동은 바로 기록할 수 있어요.", null, null);
         check(before.equals(storage()) && requests.get() == 0, "fresh Settings created files or sent a request");
 
         stage = "model editor and theme picker";
@@ -134,7 +134,7 @@ public final class SettingsFlowTest extends Instrumentation {
         ui(() -> {
             check("AI 모델·추론".contentEquals(((TextView) editor.findViewById(R.id.model_switch_title)).getText()),
                     "model editor heading");
-            check("AI 코칭 연결 열기".contentEquals(((TextView) editor.findViewById(R.id.model_switch_connection))
+            check("AI 코칭 연결".contentEquals(((TextView) editor.findViewById(R.id.model_switch_connection))
                     .createAccessibilityNodeInfo().getText()), "model editor connection action");
             return null;
         });
@@ -168,7 +168,7 @@ public final class SettingsFlowTest extends Instrumentation {
         tap(editor.getWindow().getDecorView().findViewWithTag("settings_revoke"));
         before = storage();
         backTo(settings);
-        summary("동의 철회됨", "Anthropic Claude", "저장된 모델");
+        summary("전송 동의를 철회했어요.", "Anthropic Claude", "저장된 모델");
         check(before.equals(storage()), "revoked Settings wrote to storage");
 
         stage = "cold revocation and tombstone-only revocation";
@@ -190,7 +190,7 @@ public final class SettingsFlowTest extends Instrumentation {
         } finally {
             Files.delete(backup);
         }
-        reopenCold("키 확인 필요", null, null);
+        reopenCold("키를 불러오지 못했어요. AI 코칭 연결에서 확인해 주세요.", null, null);
         check(prefs.edit().putString("active", active).commit(), "restore synthetic connection");
         reopenCold("연결됨", "OpenAI", "저장된 모델");
     }
@@ -204,7 +204,7 @@ public final class SettingsFlowTest extends Instrumentation {
         AtomicInteger checks = new AtomicInteger();
         check(CoachSettings.cardConnection(app, checks::incrementAndGet).status() == CoachSettings.CardStatus.REVOKED
                 && checks.get() == 0, "revocation read checked the key");
-        reopenCold("동의 철회됨", "Anthropic Claude", "저장된 모델");
+        reopenCold("전송 동의를 철회했어요.", "Anthropic Claude", "저장된 모델");
     }
 
     private void reopenCold(String expected, String provider, String model) throws Exception {
@@ -381,7 +381,7 @@ public final class SettingsFlowTest extends Instrumentation {
         backTo(home);
         View decor = home.getWindow().getDecorView();
         await(() -> decor.findViewWithTag("coach_card_settings") instanceof TextView button
-                        && "연결 설정".contentEquals(button.getText()), "Dashboard connection settings");
+                        && "AI 코칭 연결".contentEquals(button.getText()), "Dashboard connection settings");
         CoachSettingsActivity editor = open(CoachSettingsActivity.class, decor.findViewWithTag("coach_card_settings"));
         verifyEditor(editor);
         backTo(home);

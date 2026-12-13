@@ -3,6 +3,11 @@ package org.adaptivefit.mobile;
 import android.content.Context;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
@@ -12,6 +17,40 @@ final class FeedbackText {
     private final Strings strings;
     FeedbackText(Context context) { this(context::getString); }
     FeedbackText(Strings strings) { this.strings = strings; }
+
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy년 M월 d일", Locale.KOREAN);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy년 M월 d일 a h시 m분", Locale.KOREAN);
+
+    static String date(LocalDate day) { return DATE.format(day); }
+
+    static String range(FeedbackRepository.Range range) {
+        LocalDate last = range.end().minusDays(1);
+        return range.start().equals(last) ? date(last) : date(range.start()) + " ~ " + date(last);
+    }
+
+    // Only the UI adapts DailyGoals' ISO prefix. Keep the request, saved citations and exercise names intact.
+    static String evidence(String raw, ZoneId zone) {
+        int firstSpace = raw.indexOf(' ');
+        if (firstSpace < 0) return raw;
+        String stamp = raw.substring(0, firstSpace);
+        String detail = raw.substring(firstSpace);
+        try {
+            if (stamp.length() == 10) {
+                int total = detail.lastIndexOf(" 실제 합계 ");
+                if (total >= 0) detail = detail.substring(0, total) + " · 합계 " + detail.substring(total + " 실제 합계 ".length());
+                return date(LocalDate.parse(stamp)) + " ·" + detail;
+            }
+            String time = TIME.format(OffsetDateTime.parse(stamp).atZoneSameInstant(zone));
+            int actual = detail.lastIndexOf(" 실제 ");
+            if (actual >= 0) {
+                String value = detail.substring(actual + " 실제 ".length());
+                detail = detail.substring(0, actual) + " · " + value.replaceFirst("^([0-9.]+)kg × ", "$1 kg × ");
+            }
+            return time + " ·" + detail;
+        } catch (DateTimeParseException legacy) {
+            return raw;
+        }
+    }
 
     static String number(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
     private static String signed(BigDecimal value) { return (value.signum() > 0 ? "+" : "") + number(value); }
@@ -77,20 +116,20 @@ final class FeedbackText {
         String current = exercises(r.current());
         String changes = exerciseChanges(r);
         if (changes.isEmpty()) return current;
-        return current + "\n" + text(R.string.feedback_previous, r.previousRange().label()) + "\n" + changes;
+        return current + "\n" + text(R.string.feedback_previous, range(r.previousRange())) + "\n" + changes;
     }
 
     private String measurements(FeedbackRepository.Measurements m) {
         if (m.first() == null) return text(R.string.feedback_no_measure);
-        String first = text(R.string.feedback_measure, m.first(), number(m.firstKg()));
+        String first = text(R.string.feedback_measure, date(m.first()), number(m.firstKg()));
         if (m.delta() == null) return first;
-        return first + "\n" + text(R.string.feedback_measure, m.last(), number(m.lastKg()))
+        return first + "\n" + text(R.string.feedback_measure, date(m.last()), number(m.lastKg()))
                 + "\n" + text(R.string.feedback_mass_change, signed(m.delta()));
     }
 
     private String comparison(FeedbackRepository.Result r) {
         StringJoiner lines = new StringJoiner("\n");
-        if (r.previousRange() != null) lines.add(text(R.string.feedback_previous, r.previousRange().label()));
+        if (r.previousRange() != null) lines.add(text(R.string.feedback_previous, range(r.previousRange())));
         if (r.compareSets()) lines.add(text(R.string.feedback_sets_change,
                 signed(BigDecimal.valueOf(r.current().sets() - r.previous().sets()))));
         if (r.compareMinutes()) lines.add(text(R.string.feedback_minutes_change,
@@ -102,7 +141,7 @@ final class FeedbackText {
     }
 
     private String currentRange(FeedbackRepository.Result r) {
-        return r.range().label() + (r.ongoing() ? " · " + text(R.string.feedback_ongoing) : "");
+        return range(r.range()) + (r.ongoing() ? " · " + text(R.string.feedback_ongoing) : "");
     }
 
     String summary(FeedbackRepository.Result r) {

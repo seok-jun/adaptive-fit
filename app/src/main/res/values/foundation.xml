@@ -17,25 +17,25 @@
     <string name="edit_weight">%1$s\u00a0kg\u2003무게 변경</string>
     <string name="editing_weight">무게 적용</string>
     <string name="tap_to_record">횟수를 누르면 바\u2060로 저장돼요</string>
-    <string name="set_progress">이 종목 %1$d\u2060세\u2060트 완료</string>
+    <string name="set_progress">이 종목 %1$d\u2060세\u2060트 완\u2060료</string>
     <string name="weight">이번 세트 무게 (kg)</string>
-    <string name="invalid_weight">0 이상의 무게를 입력하세요.</string>
+    <string name="invalid_weight">무게는 0 kg 이상으로 입력해 주세요.</string>
     <string name="saving">세트를 기록하는 중…</string>
-    <string name="save_failed">저장 실패 · 다\u2060시 눌러 주세요</string>
+    <string name="save_failed">저장하지 못했어요. 다시 눌러 주세요.</string>
     <color name="control_track">#E2E9E3</color>
     <string name="partial">구간 반복</string>
     <string name="partial_amount">구간 반복 횟수</string>
     <string name="rep">%1$d회</string>
     <string name="recommended">%1$d회 · 추천</string>
     <string name="actual">실제 횟수 선택</string>
-    <string name="saved">이번 운동 · 이 종목 %1$d\u2060세\u2060트 완료</string>
+    <string name="saved">이번 운동 · 이 종목 %1$d\u2060세\u2060트 완\u2060료</string>
     <string name="current_workout">이번 운동</string>
     <string name="past_workout">지난 운동 · %1$s</string>
-    <string name="retry_set_record">세트 기록 다시 읽기</string>
+    <string name="retry_set_record">세트 기록 다시 불러오기</string>
     <string name="result">%1$s\u00a0kg × %2$d\u2060회</string>
     <string name="mixed">전 구간 %1$d회 · 구간 반복 %2$d회</string>
     <string name="summary">운동 종료 요약 예시</string>
-    <string name="empty_summary">기록한 세트가 생기면 여기에 표시됩니다.</string>
+    <string name="empty_summary">첫 세트를 기록하면 여기에 보여요.</string>
     <string name="summary_count">기록한 세트 %1$d개</string>
     <color name="action_secondary">#E7EEE8</color>
     <color name="disabled_surface">#E4E6E3</color>
@@ -56,6 +56,6 @@
         <item name="android:textSize">32sp</item><item name="android:fontFeatureSettings">tnum</item>
     </style>
     <string name="partial_value">구간 반복 횟수, %1$d회</string>
-    <string name="feedback_mixed">최근 세트에서는 구간 반복을 따로 세어 전 구간 %1$d\u2060회를 수행했습니다.</string>
-    <string name="feedback_full">최근 세트의 %1$d\u2060회는 모두 전 구간 반복이었습니다.</string>
+    <string name="feedback_mixed">최근 세트에서 전 구간으로 %1$d회 반복했어요. 구간 반복은 따로 셌어요.</string>
+    <string name="feedback_full">최근 세트는 %1$d회 모두 전 구간으로 반복했어요.</string>
 </resources>

@@ -105,6 +105,30 @@ public class FeedbackContractTest {
                 true, totals, previous, m);
     }
 
+    @Test public void localizesOnlyEvidenceDatesAndUnits() {
+        String name = "시티드 레그 프레스 10kg 실제 2번 기구";
+        String set = "2026-12-13T05:30:00.234Z " + name + " 실제 0.5kg × 1회 · 전 구간 1회 · 구간 반복 0회";
+        assertEquals("2026년 12월 13일 오후 2시 30분 · " + name + " · 0.5 kg × 1회 · 전 구간 1회 · 구간 반복 0회",
+                FeedbackText.evidence(set, SEOUL));
+        assertEquals("2026년 12월 12일 오후 7시 30분 · 유산소 · 10분",
+                FeedbackText.evidence("2026-12-13T09:30:00+09:00 유산소 실제 10분", NY));
+        assertEquals("2026년 12월 13일 · 벤치 프레스 · 합계 10세트",
+                FeedbackText.evidence("2026-12-13 벤치 프레스 실제 합계 10세트", NY));
+        assertEquals("저장된 인용", FeedbackText.evidence("저장된 인용", SEOUL));
+        assertEquals("2026-02-30 기록", FeedbackText.evidence("2026-02-30 기록", SEOUL));
+        assertEquals("운동 목적 · 감량", text.goal("loss"));
+        assertEquals("운동 목적 · 아직 정하지 않았어요", text.goal(null));
+        assertEquals("1세트를 해냈어요", text.achievement(singleSet(1)));
+        assertTrue(text.summary(result(null, singleSet(10), new FeedbackRepository.Builder().build(), NONE))
+                .contains("0.5 kg × 10회"));
+    }
+
+    private static FeedbackRepository.Totals singleSet(int reps) {
+        FeedbackRepository.Builder sets = new FeedbackRepository.Builder();
+        sets.set("스쿼트", new BigDecimal("0.5"), reps, 0);
+        return sets.build();
+    }
+
     @Test public void measuresOnlyRecordedSetsAndMinutes() {
         FeedbackRepository.Totals totals = actuals();
         assertEquals(2, totals.sets());
@@ -179,15 +203,15 @@ public class FeedbackContractTest {
             assertEquals(expected[i], output);
             String message = text.feedback(r, output);
             assertTrue(message, message.contains(values[i]));
-            assertTrue(message.contains(RANGE.label()));
+            assertTrue(message.contains("2024년 12월 30일 ~ 2025년 1월 5일"));
             if (output == LocalFeedbackModel.Evidence.REPS) {
                 assertTrue(message, message.contains("진행 중"));
-                assertTrue(message, message.contains(r.previousRange().label()));
-                assertTrue(message, message.contains("레그 프레스 직전과의 차이 · 수행량 +250 kg×회 · 전 구간 0회 · 구간 반복 +5회"));
-                assertTrue(message, message.contains("벤치 프레스 직전과의 차이 · 수행량 -40 kg×회 · 전 구간 0회 · 구간 반복 0회"));
+                assertTrue(message, message.contains("2024년 12월 23일 ~ 2024년 12월 29일"));
+                assertTrue(message, message.contains("레그 프레스 · 이전 기간과 비교 · 운동량 +250 kg×회 · 전 구간 0회 · 구간 반복 +5회"));
+                assertTrue(message, message.contains("벤치 프레스 · 이전 기간과 비교 · 운동량 -40 kg×회 · 전 구간 0회 · 구간 반복 0회"));
             }
             String summary = text.summary(r);
-            for (String s : new String[]{"진행 중","2024-12-23","전 구간 18회","구간 반복 5회","160 kg×회","유산소 25분"}) {
+            for (String s : new String[]{"진행 중","2024년 12월 23일","전 구간 18회","구간 반복 5회","160 kg×회","유산소 25분"}) {
                 assertTrue(summary, summary.contains(s));
             }
         }
@@ -199,7 +223,7 @@ public class FeedbackContractTest {
         FeedbackRepository.Result r = result("growth", actuals(), previous.build(), NONE);
         String message = text.feedback(r, LocalFeedbackModel.Evidence.REPS);
         assertTrue(message.contains("600 kg×회"));
-        assertFalse(message.contains("직전과의 차이"));
+        assertFalse(message.contains("이전 기간과 비교"));
     }
 
     @Test public void absentInputsAndCardioOnlyAreGrounded() {
@@ -214,8 +238,8 @@ public class FeedbackContractTest {
         String summary = text.summary(r);
         assertFalse(summary.contains("체중 차이"));
         assertFalse(summary.contains("세트"));
-        assertTrue(summary.contains("비교할 운동 기록이 부족"));
-        assertTrue(text.summary(result(null, empty, empty, NONE)).contains("미측정"));
+        assertTrue(summary.contains("이전 기간과 비교할 기록이 아직 없어요."));
+        assertTrue(text.summary(result(null, empty, empty, NONE)).contains("이 기간에는 체중 기록이 없어요."));
         assertNull(LocalFeedbackModel.classify(result(null, actuals(), empty, NONE), EXAMPLES));
         assertNull(LocalFeedbackModel.classify(result("loss", empty, empty, NONE), EXAMPLES));
         assertEquals(LocalFeedbackModel.Evidence.PERFORMANCE,

@@ -256,7 +256,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 "automatic request omitted day, goal or yesterday's plan");
         String prior = evidence(request, DailyGoals.totalRef(EXERCISE, yesterday));
         check(prior.contains("2세트") && prior.contains("14회") && prior.contains("1회"), "wrong yesterday facts");
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(goals.target(EXERCISE, today).sets() == 3 && goals.target(EXERCISE, yesterday).sets() == 4,
                 "automatic plan replaced previous day");
         check(calls.get() == 1 && actuals().equals(initial), "duplicated call or fake actual record");
@@ -269,7 +269,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
         choose(EXERCISE, true);
         awaitFeedback(CoachingStore.GROWTH);
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(calls.get() == 1, "saved weight coaching requested again");
         // Finish the weight race while its owning Activity is still in the foreground.
         checkManualPriority();
@@ -307,7 +307,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(request.exercise() == null && request.yesterdayTarget().minutes() == 30, "cardio request scope");
         String prior = evidence(request, DailyGoals.totalRef(null, yesterday));
         check(prior.contains("16분"), "prior cardio target treated as completed minutes");
-        awaitScreen(prior);
+        awaitScreen(FeedbackText.evidence(prior, zone));
         check(goals.target(null, today).minutes() == 20 && actuals().equals(initial), "cardio goal wrote actuals");
         check(ui(() -> ((TextView) tagged("feedback_minutes")).getText().toString().equals("13")), "lost draft minutes");
         closeCoach();
@@ -371,10 +371,39 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 Collections.singletonList(ref), proposal);
     }
 
+    private void checkQuestions(boolean available) throws Exception {
+        for (String tag : new String[]{"daily_question", "daily_ask", "daily_suggest_0", "daily_suggest_1"}) {
+            check(ui(() -> tagged(tag).isShown() == available && (!available || tagged(tag).isEnabled())),
+                    tag + " availability " + available);
+        }
+    }
+
+    private void connectAndReturn() throws Exception {
+        checkQuestions(false);
+        ActivityMonitor monitor = addMonitor(CoachSettingsActivity.class.getName(), null, false);
+        Activity settings;
+        try {
+            click("daily_settings");
+            settings = waitForMonitorWithTimeout(monitor, 5000);
+            check(settings != null, "connection settings not opened");
+        } finally {
+            removeMonitor(monitor);
+        }
+        provide(this::respond);
+        runOnMainSync(settings::finish);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!ui(() -> page.hasWindowFocus() && tagged("daily_ask").isShown())) {
+            check(SystemClock.elapsedRealtime() < deadline, "return from settings did not restore sending");
+            SystemClock.sleep(50);
+        }
+        checkQuestions(true);
+    }
+
     private void checkMissingInputs() throws Exception {
         stage = "unconfigured goal and exercise with no history";
         provide(this::respond);
         page = launch(DailyCoachActivity.class);
+        checkQuestions(false);
         click("daily_suggest_0");
         check(ui(() -> tagged("daily_pick_goal").isShown()), "missing goal action");
         check(received.get() == null, "issued request without goal");
@@ -384,6 +413,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
             return null;
         });
         waitForIdleSync();
+        checkQuestions(false);
         click("daily_suggest_0");
         check(received.get() == null, "issued request without actuals");
         closeCoach();
@@ -392,9 +422,35 @@ public final class DailyCoachFlowTest extends Instrumentation {
     private void checkFailedAndStale() throws Exception {
         stage = "provider error and late result after question change";
         String snapshot = actuals();
-        provide(request -> { throw new IllegalStateException("synthetic failure"); });
+        connectAndReturn();
+        stage = "profile read failed after loading exercises, then retry without sending";
+        java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+        provide(request -> {
+            sends.incrementAndGet();
+            throw new IllegalStateException("synthetic failure");
+        });
+        edit("daily_question", QUESTION);
+        String originalGoal = coaching.goal();
+        try {
+            coaching.getWritableDatabase().execSQL("UPDATE coaching SET value='invalid' WHERE key='goal'");
+            click("daily_ask");
+            awaitScreen(getTargetContext().getString(R.string.coaching_read_failed));
+            checkQuestions(false);
+            check(ui(() -> tagged("daily_selection_retry").isShown() && tagged("daily_exercise").isEnabled()),
+                    "record retry missing after successful catalog read");
+        } finally {
+            coaching.saveGoal(originalGoal);
+        }
+        click("daily_selection_retry");
+        checkQuestions(true);
+        check(ui(() -> !tagged("daily_selection_retry").isShown()
+                && QUESTION.contentEquals(((EditText) tagged("daily_question")).getText())), "draft or retry state lost");
+        check(sends.get() == 0, "retry should only reload the record");
+        stage = "provider error and late result after question change";
         click("daily_suggest_0");
         awaitScreen(getTargetContext().getString(R.string.daily_coach_failed));
+        check(sends.get() == 1, "expected one explicit send");
+        checkQuestions(true);
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null), "failed answer accepted");
 
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1), ended = new CountDownLatch(1);
@@ -456,7 +512,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         }
         waitForIdleSync();
         String initial = actuals();
-        provide(this::respond);
+        connectAndReturn();
         String recommended = ui(() -> ((TextView) tagged("daily_suggest_0")).getText().toString());
         click("daily_suggest_0");
         awaitFeedback(CoachingStore.GROWTH);
@@ -468,7 +524,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(evidence(request, "day:weight:" + EXERCISE + ":" + today).contains("11세트"), "today truncated");
         check(request.evidence().size() == 12, "expected two aggregates and ten recent records");
         check(request.evidence().stream().noneMatch(e -> e.text().contains(OTHER)), "other exercise leaked");
-        check(ui(() -> findText(tagged("daily_citations"), prior) != null), "missing locally rendered citation");
+        check(ui(() -> findText(tagged("daily_citations"), FeedbackText.evidence(prior, zone)) != null), "missing locally rendered citation");
         check(initial.equals(actuals()), "asking changed performance");
 
         for (String goal : new String[]{CoachingStore.LOSS, CoachingStore.MAINTAIN}) {
@@ -476,7 +532,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
             provide(null);
             closeCoach();
             page = launch(DailyCoachActivity.class);
-            provide(this::respond);
+            connectAndReturn();
             edit("daily_question", QUESTION);
             click("daily_ask");
             awaitFeedback(goal);
@@ -596,6 +652,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
         stage = "unconnected provider retains evidence";
         provide(null);
         page = launch(DailyCoachActivity.class);
+        checkQuestions(false);
         click("daily_suggest_0");
         check(ui(() -> page.getWindow().getDecorView().findViewWithTag("daily_apply") == null
                 || !tagged("daily_apply").isShown() || !tagged("daily_apply").isEnabled()), "disconnected apply enabled");

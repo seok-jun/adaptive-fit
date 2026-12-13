@@ -315,20 +315,24 @@ public final class FeedbackFlowTest extends Instrumentation {
     }
 
     private void checkScreens() throws Exception {
+        String local = "이 화면의 피드백은 운동 기록을 외부로 보내지 않고 기기에서만 만들어요. API 키가 필요 없고 요금도 들지 않아요.";
         stage = "read-only old rows and date-key weights";
         launch("period", 0, "DAY", "2025-01-01");
         awaitText("이전 종목");
         awaitText("70.5");
+        awaitText(local);
         stage = "weight and cardio receipt scopes";
         launch("receipt", receipt("weight"), "DAY", "2026-01-05");
         awaitText(FIRST);
         awaitText(SECOND);
+        awaitText(local);
         check(tagged("feedback_goal").contains("근비대"), "current weight goal");
         awaitModel();
         String growthText = tagged("feedback_ai");
         check(growthText.contains("600") && growthText.contains("160"), "growth evidence lacked exercise volumes: " + growthText);
         launch("receipt", receipt("cardio"), "DAY", "2026-01-05");
         awaitText("25");
+        awaitText(local);
         check(!tagged("feedback_body").contains(FIRST), "weight leaked into cardio receipt");
         awaitModel();
 
@@ -340,10 +344,10 @@ public final class FeedbackFlowTest extends Instrumentation {
         awaitText(SECOND);
         awaitText("25");
         click("feedback_WEEK");
-        awaitText("2026-01-05");
-        awaitText("2026-01-11");
+        awaitText("2026년 1월 5일");
+        awaitText("2026년 1월 11일");
         click("feedback_MONTH");
-        awaitText("2026-01-31");
+        awaitText("2026년 1월 31일");
         awaitText(FIRST);
         awaitText(SECOND);
 
@@ -354,7 +358,7 @@ public final class FeedbackFlowTest extends Instrumentation {
             awaitText("감량");
             awaitModel();
             check(tagged("feedback_goal").contains("감량"), "goal did not change for " + kind);
-            check(tagged("feedback_ai").contains("실측 체중"), "loss evidence did not refresh for " + kind);
+            check(tagged("feedback_ai").contains("체중 · "), "loss evidence did not refresh for " + kind);
         }
 
         stage = "model exception, timeout and late completion";
@@ -365,7 +369,7 @@ public final class FeedbackFlowTest extends Instrumentation {
             FeedbackActivity.modelRunner = (context, data) -> LocalFeedbackModel.predict(
                     new java.io.ByteArrayInputStream(new byte[]{123, 0}), data);
             launch("receipt", receipt("weight"), "DAY", "2026-01-05");
-            awaitText("AI 피드백을 사용할 수 없음");
+            awaitText("피드백을 만들지 못했어요. 위에서 운동 기록을 확인해 주세요.");
             awaitText(FIRST);
             for (boolean throwLate : new boolean[]{false, true}) checkTimeout(throwLate);
             checkStalePeriod();
@@ -383,7 +387,7 @@ public final class FeedbackFlowTest extends Instrumentation {
         awaitText("다시");
         legacy.edit().remove(date).commit();
         click("feedback_retry");
-        awaitText(date);
+        awaitText("2026년 1월 7일");
 
         // Completed receipts and subsequent draft must survive a real force-stop between invocations.
         String expired = workouts.newCardio();
@@ -412,7 +416,7 @@ public final class FeedbackFlowTest extends Instrumentation {
         long deadline = SystemClock.elapsedRealtime() + 7000;
         do {
             String ai = tagged("feedback_ai");
-            if (ai.startsWith("AI 피드백") && ai.length() > 8 && !ai.contains("사용할 수 없")) return;
+            if (ai.startsWith("AI 피드백") && ai.length() > 8 && !ai.contains("만들지 못했어요")) return;
             SystemClock.sleep(50);
         } while (SystemClock.elapsedRealtime() < deadline);
         throw new AssertionError("normal inference missing: " + screen());
@@ -443,7 +447,7 @@ public final class FeedbackFlowTest extends Instrumentation {
         };
         try {
             launch("receipt", receipt("weight"), "DAY", "2026-01-05");
-            awaitText("AI 피드백을 사용할 수 없음");
+            awaitText("피드백을 만들지 못했어요. 위에서 운동 기록을 확인해 주세요.");
             String fallback = tagged("feedback_ai"), body = tagged("feedback_body");
             release.countDown();
             check(returned.await(3, TimeUnit.SECONDS), "timeout fixture did not return");
@@ -471,9 +475,9 @@ public final class FeedbackFlowTest extends Instrumentation {
             check(entered.await(2, TimeUnit.SECONDS), "missing first model request");
             click("feedback_MONTH");
             release.countDown();
-            awaitText("2026-01-31");
+            awaitText("2026년 1월 31일");
             awaitModel();
-            check(!tagged("feedback_ai").contains("사용할 수 없"), "old month result applied");
+            check(!tagged("feedback_ai").contains("만들지 못했어요"), "old month result applied");
         } finally {
             release.countDown();
         }

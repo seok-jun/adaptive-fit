@@ -44,7 +44,7 @@ public final class SetRecordView extends LinearLayout {
     }
 
     private static String day(WorkoutStore.SavedSet set) {
-        return Instant.ofEpochMilli(set.recordedAt()).atZone(ZoneId.systemDefault()).toLocalDate().toString();
+        return FeedbackText.date(Instant.ofEpochMilli(set.recordedAt()).atZone(ZoneId.systemDefault()).toLocalDate());
     }
 
     static final class History extends BaseAdapter {

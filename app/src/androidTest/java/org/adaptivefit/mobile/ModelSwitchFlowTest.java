@@ -1184,19 +1184,19 @@ public final class ModelSwitchFlowTest extends Instrumentation {
             return Objects.toString(node.getText(), "");
         });
         check(disclosure.contains("Anthropic Claude 키 #2"), "consent disclosure omitted the selected stored key number");
-        check(disclosure.contains("질문 원문, 코칭 목표, 종목, 날짜와 시간대, 어제·오늘 목표")
+        check(disclosure.contains("질문 원문, 운동 목적, 종목, 날짜와 시간대, 어제와 오늘의 목표")
                         && disclosure.contains("일별 실제 합계와 최근 실제 기록 최대 10건")
                         && disclosure.contains("시각·무게·반복 또는 분·기록 식별자")
                         && disclosure.contains("요청마다 새로 만든 요청 식별자"),
                 "consent disclosure omitted request data");
-        check(disclosure.contains("웨이트·유산소 입력 화면을 열거나 다시 돌아오면")
-                        && disclosure.contains("코칭 목표와 해당 운동 기록이 있으며 오늘 목표가 저장되지 않은 경우")
-                        && disclosure.contains("운동별로 현지 날짜마다 한 번 자동 코칭")
-                        && disclosure.contains("실패해도 그날 자동 요청은 다시 보내지 않습니다"),
+        check(disclosure.contains("웨이트·유산소 입력 화면을 열거나 다시 돌아오면 다음 조건에서 자동 코칭을 요청해요.")
+                        && disclosure.contains("운동 목적과 해당 운동 기록이 있으며 오늘의 목표가 저장되지 않은 경우")
+                        && disclosure.contains("운동별로 기기 날짜를 기준으로 하루 한 번만 요청해요")
+                        && disclosure.contains("실패해도 그날 자동 요청을 다시 보내지 않아요"),
                 "consent disclosure omitted automatic call conditions");
-        check(disclosure.contains("코칭 화면에서 보내는 질문은 매번 별도로 호출")
-                        && disclosure.contains("각각 요금이 청구될 수 있습니다")
-                        && disclosure.contains("요금은 이 키의 공급자 계정에 청구됩니다"),
+        check(disclosure.contains("코칭 화면에서 질문을 보낼 때마다 별도로 요청")
+                        && disclosure.contains("각각 요금이 청구될 수 있어요")
+                        && disclosure.contains("요금은 이 키의 공급자 계정에 청구돼요"),
                 "consent disclosure omitted manual calls or billing");
         clean(disclosure);
     }

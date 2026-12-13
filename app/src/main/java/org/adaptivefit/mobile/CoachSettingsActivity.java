@@ -421,7 +421,8 @@ public final class CoachSettingsActivity extends AppThemeActivity {
         models.clear();
         models.addAll(listed);
         showModels(previous, null);
-        if (error != null) listStatus.setText(DefaultCoachView.failure(error, R.string.coach_error_server));
+        if (error == DailyCoach.Failure.Kind.INVALID) listStatus.setText(R.string.model_switch_refresh_failed);
+        else if (error != null) listStatus.setText(DefaultCoachView.failure(error, R.string.coach_error_server));
         else listStatus.setText(listed.isEmpty() ? getString(R.string.coach_settings_empty)
                 : getString(R.string.coach_settings_listed, listed.size()));
     }

@@ -49,6 +49,22 @@ final class DefaultCoachView extends LinearLayout {
         };
     }
 
+    // An automatic attempt cannot be retried today. A new question is a separate request.
+    static int automaticFailure(DailyCoach.Failure.Kind kind) {
+        if (kind == null) return R.string.default_coach_failed;
+        return switch (kind) {
+            case AUTH, MODEL -> failure(kind, R.string.default_coach_failed);
+            case RATE_LIMIT -> R.string.default_coach_rate;
+            case OFFLINE -> R.string.default_coach_offline;
+            case TIMEOUT -> R.string.default_coach_timeout;
+            case SERVER -> R.string.default_coach_server;
+            case INVALID -> R.string.default_coach_invalid;
+            case TRUNCATED -> R.string.default_coach_truncated;
+            case REFUSED -> R.string.default_coach_refused;
+            case CHANGED -> R.string.default_coach_changed;
+        };
+    }
+
     /** Problems the user can only fix in the connection settings. */
     static boolean needsSettings(DailyCoach.Failure.Kind kind) {
         return kind == DailyCoach.Failure.Kind.AUTH || kind == DailyCoach.Failure.Kind.MODEL;
@@ -65,23 +81,26 @@ final class DefaultCoachView extends LinearLayout {
             StringBuilder text = new StringBuilder(state.feedback());
             if (!state.citations().isEmpty()) {
                 text.append("\n").append(getResources().getString(R.string.daily_coach_citations));
-                for (String citation : state.citations()) text.append("\n").append(citation);
+                for (String citation : state.citations()) {
+                    text.append("\n").append(FeedbackText.evidence(citation, java.time.ZoneId.systemDefault()));
+                }
             }
             feedback.setText(text);
         } else {
             int message = switch (state.status()) {
                 case READY -> 0;
                 case LOADING -> R.string.default_coach_requesting;
-                case NO_PROVIDER -> R.string.daily_coach_no_provider;
-                case NO_GOAL -> R.string.daily_coach_need_goal;
+                case NO_PROVIDER -> R.string.default_coach_disconnected;
+                case NO_GOAL -> CoachSettings.generation(getContext()) == null
+                        ? R.string.default_coach_optional : R.string.daily_coach_need_goal;
                 case NO_RECORDS -> cardio ? R.string.daily_coach_no_cardio : R.string.daily_coach_no_weight;
                 case ATTEMPTED -> R.string.default_coach_attempted;
-                case FAILED -> failure(state.failure(), R.string.default_coach_failed);
+                case FAILED -> automaticFailure(state.failure());
             };
             feedback.setText(message == 0 ? "" : getResources().getString(message));
         }
         feedback.setVisibility(feedback.length() == 0 ? GONE : VISIBLE);
-        settings.setVisibility(state.status() == DefaultCoach.Status.NO_PROVIDER || needsSettings(state.failure())
+        settings.setVisibility(!cardio || state.status() == DefaultCoach.Status.NO_PROVIDER || needsSettings(state.failure())
                 ? VISIBLE : GONE);
     }
 }

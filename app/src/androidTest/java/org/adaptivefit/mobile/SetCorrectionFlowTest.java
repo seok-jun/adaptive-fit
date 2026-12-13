@@ -246,7 +246,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
         View save = confirm();
         click(save);
         runOnMainSync(save::performClick);
-        dialog(text(app.getString(R.string.past_workout, today) + "\n" + app.getString(R.string.result, "90.5", 10)
+        dialog(text(app.getString(R.string.past_workout, FeedbackText.date(today)) + "\n" + app.getString(R.string.result, "90.5", 10)
                 + "\n" + app.getString(R.string.mixed, 8, 2)), "refreshed history");
         click(confirm());
         corrected(2);

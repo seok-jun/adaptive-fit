@@ -296,7 +296,7 @@ public final class GoalAchievementFlowTest extends Instrumentation {
                         new ExerciseRecordsData.GoalDay(ExerciseRecordsData.Verdict.BELOW, Set.of())))));
         try {
             child = open(ExerciseRecordsActivity.evidenceIntent(app, LIFT, today, new long[0]));
-            checkText(tagText(child, "records_week_goal", "목표 충족 세트 및 비율 미제공"));
+            checkText(tagText(child, "records_week_goal", "목표를 채운 세트 수와 비율을 확인할 수 없어요."));
             checkText(matching(child, ExerciseRecordsDates.format(today.minusWeeks(1), today) + " · 미충족", true));
         } finally {
             reportRepository = null;

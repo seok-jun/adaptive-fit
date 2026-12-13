@@ -182,7 +182,7 @@ public final class AbilityFlowTest extends Instrumentation {
             complete("estimate", "추정 1RM 80 kg");
             tap(view("cardio"));
             complete("estimate", version == 1 ? app.getString(R.string.ability_no_estimate)
-                    : "이번 주 실제 세션 평균 18분");
+                    : "이번 주 한 번에 평균 18분");
             check(before.equals(fingerprint()), "schema " + version + " changed during read");
             check(providerRequests.get() == 0, "legacy lookup sent a request");
             if (version < 5) closeAbility();
@@ -296,7 +296,7 @@ public final class AbilityFlowTest extends Instrumentation {
         complete("latest:distance", "5 km");
         tap(view("history:distance"));
         completeHistory("distance", "4.75 km", date);
-        complete("estimate", "이번 주 실제 세션 평균 18분");
+        complete("estimate", "이번 주 한 번에 평균 18분");
         check(abilityCount() == 8, "one appended row per save history entry");
     }
 
@@ -448,7 +448,7 @@ public final class AbilityFlowTest extends Instrumentation {
             openingClock = null;
         }
         tap(view("cardio"));
-        complete("estimate", "이번 주 실제 세션 평균 18분");
+        complete("estimate", "이번 주 한 번에 평균 18분");
         AbilityActivity screen = ability;
         runOnMainSync(() -> screen.startActivity(new Intent(screen, MyPageActivity.class)));
         MyPageActivity cover = await(() -> resumed instanceof MyPageActivity my && my.hasWindowFocus() ? my : null,
