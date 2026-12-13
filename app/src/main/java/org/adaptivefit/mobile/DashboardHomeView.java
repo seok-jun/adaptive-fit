@@ -211,7 +211,7 @@ final class DashboardHomeView extends ScrollView {
 
     private void detail(String value, int style) {
         TextView line = label(style, 0, false);
-        line.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+        balanceLines(line);
         line.setText(value);
         Foundation.add(workout, line, R.dimen.space_small);
     }
@@ -225,7 +225,7 @@ final class DashboardHomeView extends ScrollView {
         item.setTag(tag);
         item.setAllCaps(false);
         item.setSingleLine(false);
-        item.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+        balanceLines(item);
         item.setText(label);
         item.setOnClickListener(view -> action.run());
         boolean large = getResources().getConfiguration().fontScale > 1.5f;
@@ -234,6 +234,12 @@ final class DashboardHomeView extends ScrollView {
         if (primary && large) item.setTypeface(item.getTypeface(), android.graphics.Typeface.BOLD);
         Foundation.add(workout, item, primary ? R.dimen.space_medium : R.dimen.space_small);
         return item;
+    }
+
+    private static void balanceLines(TextView text) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
     }
 
     void showCoach(CoachCardData data, LocalDate today) {
