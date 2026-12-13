@@ -229,17 +229,22 @@ public final class FeedbackActivity extends AppThemeActivity {
             }
             label(result.range().label(), false);
         }
-        Button home = button("finish_home", getString(R.string.finish_home), () -> {
+        receiptAction("finish_home", R.string.finish_home, true, () -> {
             if (leaving) return;
             leaving = true;
             TopLevelTabs.open(this, TopLevelTabs.Tab.HOME, true);
             finish();
         });
-        Foundation.setAction(home, true, R.style.FitBody, R.dimen.rep_touch);
-        if (weight) {
-            Button cardio = button("finish_cardio", getString(R.string.feedback_new_cardio), this::continueCardio);
-            Foundation.setAction(cardio, false, R.style.FitBody, R.dimen.touch);
-        }
+        if (weight) receiptAction("finish_cardio", R.string.feedback_new_cardio, false, this::continueCardio);
+    }
+
+    private void receiptAction(String tag, int label, boolean primary, Runnable action) {
+        Button item = new Button(this);
+        item.setTag(tag);
+        item.setText(label);
+        item.setOnClickListener(view -> action.run());
+        Foundation.setAction(item, primary, R.style.FitBody, primary ? R.dimen.rep_touch : R.dimen.touch);
+        Foundation.add(column, item, R.dimen.space_small);
     }
 
     private void continueCardio() {

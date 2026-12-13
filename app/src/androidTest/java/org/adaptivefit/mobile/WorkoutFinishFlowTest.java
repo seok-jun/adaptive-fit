@@ -101,7 +101,7 @@ public final class WorkoutFinishFlowTest extends Instrumentation {
             check(screen.ui(() -> bounds(view).height() == view.getHeight() && view.getHeight() > 0),
                     "visible receipt " + value);
         }
-        capture("receipt");
+        capture("receipt", (TextView) tag(receipt, "finish_home"));
         back(main);
         completed(session, ended);
         capture("back");
@@ -167,7 +167,7 @@ public final class WorkoutFinishFlowTest extends Instrumentation {
         tap(tag(cardio, "feedback_finish_cardio"));
         label(cardio, "유산소 완료");
         label(cardio, "25분 동안 운동했어요");
-        capture("cardio");
+        capture("cardio", (TextView) tag(cardio, "finish_home"));
         Activity home = launch(DashboardActivity.class, tag(cardio, "finish_home"), false);
         check(screen.ui(() -> home.findViewById(R.id.home_dashboard) != null)
                 && store.openWeight() == 0 && end(next) == ended,
@@ -190,12 +190,19 @@ public final class WorkoutFinishFlowTest extends Instrumentation {
         return count("SELECT ended_at FROM workout_session WHERE id=" + id);
     }
 
-    private void capture(String name) throws Exception {
+    private void capture(String name, TextView... primaryActions) throws Exception {
         waitForIdleSync();
         SystemClock.sleep(500);
         Bitmap image = getUiAutomation().takeScreenshot();
         try (var out = new FileOutputStream(new File(getTargetContext().getCacheDir(), "finish-" + name + ".png"))) {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, out), name);
+            for (TextView action : primaryActions) {
+                var box = screen.ui(() -> bounds(action));
+                check(!box.isEmpty() && image.getPixel(box.left + box.width() / 6, box.centerY())
+                        == action.getContext().getColor(R.color.active)
+                        && screen.ui(action::getCurrentTextColor) == action.getContext().getColor(R.color.on_active),
+                        "home button colors in " + name);
+            }
         } finally {
             image.recycle();
         }
