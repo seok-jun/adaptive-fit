@@ -61,6 +61,41 @@ public final class DashboardHomeTest {
                 DashboardHomeData.balance(dates, snapshot, PARTS).get(0).sets());
     }
 
+    @Test public void comparisonUsesActualActivityEvenWhenVolumeIsZero() {
+        var dates = new DashboardHomeData.Dates(MONDAY.plusDays(2), ZONE);
+        var source = new DashboardAggregation.Builder(dates.range());
+        source.cardio(epoch(MONDAY.minusDays(4)), 30); // Last Thursday is outside the comparison window.
+        source.weight(MONDAY.minusWeeks(1), new BigDecimal("72.5"));
+        source.goal(MONDAY.minusWeeks(1), new DashboardAggregation.DailyGoal("cardio", "", null, 0, 0, 40));
+        set(source, MONDAY, "leg", 80, 8, 0);
+        assertFalse(DashboardHomeData.volume(dates, source.build(), PARTS).hasComparison());
+
+        set(source, MONDAY.minusWeeks(1), "leg", 0, 8, 0);
+        var comparison = DashboardHomeData.volume(dates, source.build(), PARTS);
+        assertTrue(comparison.hasComparison());
+        assertEquals(BigDecimal.ZERO, comparison.previous().volume());
+
+        var cardio = new DashboardAggregation.Builder(dates.range());
+        cardio.cardio(epoch(MONDAY.minusDays(5)), 20);
+        assertTrue(DashboardHomeData.volume(dates, cardio.build(), PARTS).hasComparison());
+    }
+
+    @Test public void sundayIsTheOnlyActiveDateAndKeepsAllThreeSets() {
+        LocalDate sunday = MONDAY.plusDays(6);
+        var dates = new DashboardHomeData.Dates(sunday, ZONE);
+        var source = new DashboardAggregation.Builder(dates.range());
+        for (int i = 0; i < 3; i++) set(source, sunday, "leg", 80, 8, 0);
+        source.cardio(epoch(sunday), 20);
+        var volume = DashboardHomeData.volume(dates, source.build(), PARTS);
+        assertEquals(3L, volume.sets());
+        assertEquals(new DashboardHomeData.Totals(1, new BigDecimal("1920"), 20), volume.current());
+        assertFalse(volume.hasComparison());
+        for (int i = 0; i < 7; i++) {
+            assertEquals(MONDAY.plusDays(i), volume.days().get(i).date());
+            assertEquals(i == 6, volume.days().get(i).active());
+        }
+    }
+
     @Test public void quartilesExcludeEmptyDaysAndKeepEqualScoresTogether() {
         DashboardHomeData.Dates dates = new DashboardHomeData.Dates(MONDAY, ZONE);
         DashboardAggregation.Builder source = new DashboardAggregation.Builder(dates.range());

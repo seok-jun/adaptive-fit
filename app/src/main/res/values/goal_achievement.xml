@@ -10,8 +10,8 @@
     <color name="goal_achievement_past">#507E69</color>
 
     <string name="goal_achievement_title">이번 주 목표 달성률</string>
-    <string name="goal_achievement_error">목표 달성률을 불러오지 못했습니다.</string>
-    <string name="goal_achievement_empty">날짜·종목별 목표(무게·횟수·세트 또는 분)가 생기면 달성률이 표시돼요. 운동 목적만으로는 달성률이 생기지 않아요.</string>
+    <string name="goal_achievement_error">달성률을 불러오지 못했어요. 다시 시도해 주세요.</string>
+    <string name="goal_achievement_empty">종목별 목표가 있으면 달성률도 보여요.</string>
     <string name="goal_achievement_percent">%1$d%%</string>
     <string name="goal_achievement_spoken">이번 주 목표 달성률 %1$s</string>
     <string name="goal_achievement_count">날짜·종목별 목표 %1$d건의 평균</string>
