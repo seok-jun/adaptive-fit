@@ -162,7 +162,8 @@ final class NutritionGoalFlowTest {
     private void compareAndReopen(MealActivity meal) throws Exception {
         addMeal(prior, MealLog.Slot.BREAKFAST, "과거 합성 식사", "900");
         MealLog.Day history = meals.day(prior);
-        long first = addMeal(day, MealLog.Slot.BREAKFAST, "오전 합성 식사", "1000");
+        String breakfast = "오전 합성 식사";
+        long first = addMeal(day, MealLog.Slot.BREAKFAST, breakfast, "1000");
         long second = addMeal(day, MealLog.Slot.LUNCH, "점심 합성 식사", "500");
         MealLog.Meal unchanged = meals.status(second).meal();
         click(meal, R.id.meal_today);
@@ -173,7 +174,13 @@ final class NutritionGoalFlowTest {
         awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 75%");
         awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 0%");
 
-        click(meal, R.id.meal_edit);
+        String breakfastEdit = meal.getString(R.string.meal_item_action,
+                meal.getString(R.string.meal_breakfast), breakfast, meal.getString(R.string.meal_edit));
+        require(runner.ui(() -> {
+            View edit = TabsMyPageFlowTest.descendant(meal.getWindow().getDecorView(), View.class,
+                    view -> view.getId() == R.id.meal_edit && breakfastEdit.equals(view.getContentDescription()));
+            return edit != null && edit.isEnabled() && edit.performClick();
+        }), "edit the 1000 kcal breakfast");
         click(meal, R.id.meal_nutrition_edit);
         AlertDialog nutrients = waitForDialog(meal);
         runner.runOnMainSync(() -> {
