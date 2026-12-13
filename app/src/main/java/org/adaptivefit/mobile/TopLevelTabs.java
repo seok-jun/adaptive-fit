@@ -21,6 +21,7 @@ final class TopLevelTabs {
     enum Tab {
         HOME(R.id.tab_home, R.string.tab_home, R.drawable.ic_tab_home, R.drawable.ic_tab_home_active),
         WORKOUT(R.id.tab_workout, R.string.tab_workout, R.drawable.ic_tab_workout, R.drawable.ic_tab_workout_active),
+        MEAL(R.id.tab_meal, R.string.tab_meal, R.drawable.ic_tab_meal, R.drawable.ic_tab_meal_active),
         MY(R.id.tab_my, R.string.tab_my, R.drawable.ic_tab_my, R.drawable.ic_tab_my_active);
 
         final int id;
@@ -39,7 +40,7 @@ final class TopLevelTabs {
             return switch (this) {
                 case HOME -> Back.BACKGROUND;
                 case WORKOUT -> exerciseOpen ? Back.EXERCISE_CHOOSER : Back.HOME;
-                case MY -> Back.HOME;
+                case MEAL, MY -> Back.HOME;
             };
         }
     }
@@ -95,7 +96,7 @@ final class TopLevelTabs {
     }
 
     private static RippleDrawable indicator(Activity activity, boolean active) {
-        // The pill stays compact while the whole third of the bar remains tappable.
+        // The pill stays compact while the whole tab remains tappable.
         int height = Foundation.size(activity, R.dimen.tab_indicator_height);
         GradientDrawable fill = new GradientDrawable();
         fill.setCornerRadius(height / 2f);
@@ -111,6 +112,7 @@ final class TopLevelTabs {
         Intent intent = switch (tab) {
             case HOME -> new Intent(from, DashboardActivity.class);
             case WORKOUT -> MainActivity.forRecording(from);
+            case MEAL -> new Intent(from, MealActivity.class);
             case MY -> new Intent(from, MyPageActivity.class);
         };
         from.startActivity(intent.putExtra(FIRST_SCREEN, firstScreen)

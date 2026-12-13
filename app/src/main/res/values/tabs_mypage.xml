@@ -1,6 +1,7 @@
 <resources>
     <string name="tab_home">홈</string>
     <string name="tab_workout">운동</string>
+    <string name="tab_meal">식단</string>
     <string name="tab_my">마이</string>
     <dimen name="tab_indicator_width">64dp</dimen>
     <dimen name="tab_indicator_height">40dp</dimen>
@@ -21,6 +22,7 @@
     <item type="id" name="top_level_tabs" />
     <item type="id" name="tab_home" />
     <item type="id" name="tab_workout" />
+    <item type="id" name="tab_meal" />
     <item type="id" name="tab_my" />
     <item type="id" name="home_dashboard" />
     <item type="id" name="my_scroll" />

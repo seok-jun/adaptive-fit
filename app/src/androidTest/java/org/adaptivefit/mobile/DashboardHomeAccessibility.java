@@ -34,6 +34,7 @@ final class DashboardHomeAccessibility {
     static List<Stop> tabs(Context context) {
         return List.of(new Stop(context.getString(R.string.tab_home), true, true),
                 new Stop(context.getString(R.string.tab_workout), true, true),
+                new Stop(context.getString(R.string.tab_meal), true, true),
                 new Stop(context.getString(R.string.tab_my), true, true));
     }
 

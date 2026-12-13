@@ -80,6 +80,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
     private float scale;
     private boolean switchTheme;
     private boolean displayOnly;
+    private String mealPhase;
     private String exercise;
 
     @Override public void onCreate(Bundle arguments) {
@@ -88,7 +89,9 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         scale = arguments == null ? 1f : Float.parseFloat(arguments.getString("scale",
                 "large".equals(arguments.getString("font")) ? "2.0" : "1.0"));
         switchTheme = arguments != null && "true".equals(arguments.getString("switchTheme"));
-        displayOnly = arguments != null && "display".equals(arguments.getString("phase"));
+        String phase = arguments == null ? "" : arguments.getString("phase", "");
+        displayOnly = "display".equals(phase);
+        mealPhase = phase.startsWith("meal") ? phase : null;
         start();
     }
 
@@ -106,14 +109,21 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             };
             exercise = app.getResources().getStringArray(R.array.exercises)[0];
             verifyConfiguration();
-            DashboardActivity home = verifyEmptyAndNavigation();
-            long session = seed();
-            if (!displayOnly) verifyStoredProfile(home);
-            verifyExerciseDraft(session);
+            String outcome;
+            if (mealPhase != null) {
+                new MealFlowTest(this, app, exercise).run(mealPhase);
+                outcome = "PASS " + mealPhase + "\n";
+            } else {
+                DashboardActivity home = verifyEmptyAndNavigation();
+                long session = seed();
+                if (!displayOnly) verifyStoredProfile(home);
+                verifyExerciseDraft(session);
+                outcome = (displayOnly ? "PASS tabs display and keyboard\n"
+                        : "PASS tabs, back, draft and session, read-only profile, accessibility and layout\n")
+                        + "Screenshots: cache/tabs-mypage/" + prefix() + "-*.png\n";
+            }
             require(providerRequests.get() == 0, "provider requests for this synthetic flow");
-            report.putString("stream", (displayOnly ? "PASS tabs display and keyboard\n"
-                    : "PASS tabs, back, draft and session, read-only profile, accessibility and layout\n")
-                    + "Screenshots: cache/tabs-mypage/" + prefix() + "-*.png\n");
+            report.putString("stream", outcome);
             result = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", "FAIL " + Log.getStackTraceString(failure));
@@ -334,7 +344,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         }
     }
 
-    private void verifyChooser(MainActivity workout) throws Exception {
+    void verifyChooser(MainActivity workout) throws Exception {
         await(() -> setInputOnMain(workout) == null && findButton(workout, exercise) != null,
                 "exercise selector opens at its first screen");
     }
@@ -351,7 +361,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         }, "restored weight editor and three partial repetitions");
     }
 
-    private List<String> actuals(long expectedSession) {
+    List<String> actuals(long expectedSession) {
         ArrayList<String> rows = new ArrayList<>();
         try (WorkoutStore store = new WorkoutStore(app);
              Cursor cursor = store.getReadableDatabase().rawQuery(
@@ -443,13 +453,13 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         }
     }
 
-    private void verifyTabs(Activity activity, TopLevelTabs.Tab selected) throws Exception {
+    void verifyTabs(Activity activity, TopLevelTabs.Tab selected) throws Exception {
         ui(() -> {
             int touch = Foundation.size(activity, R.dimen.touch);
             ViewGroup bar = activity.findViewById(R.id.top_level_tabs);
             int surface = ((ColorDrawable) bar.getBackground()).getColor();
-            require(bar.getChildCount() == 3, "three tabs");
-            String[] labels = {"홈", "운동", "마이"};
+            require(bar.getChildCount() == 4, "four tabs");
+            String[] labels = {"홈", "운동", "식단", "마이"};
             int selectedCount = 0;
             Rect previous = new Rect();
             for (TopLevelTabs.Tab tab : TopLevelTabs.Tab.values()) {
@@ -568,7 +578,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return descendant(root(activity), ScrollView.class, view -> true);
     }
 
-    private SetInputView setInput(MainActivity activity) throws Exception {
+    SetInputView setInput(MainActivity activity) throws Exception {
         await(() -> setInputOnMain(activity) != null, "set input open");
         return ui(() -> setInputOnMain(activity));
     }
@@ -577,7 +587,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return descendant(root(activity), SetInputView.class, view -> true);
     }
 
-    private Button button(Activity activity, String text) throws Exception {
+    Button button(Activity activity, String text) throws Exception {
         await(() -> findButton(activity, text) != null, "button " + text);
         return ui(() -> findButton(activity, text));
     }
@@ -586,7 +596,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return descendant(root(activity), Button.class, button -> text.contentEquals(button.getText()));
     }
 
-    private static <T extends View> T descendant(View root, Class<T> type, Predicate<T> matches) {
+    static <T extends View> T descendant(View root, Class<T> type, Predicate<T> matches) {
         if (type.isInstance(root) && matches.test(type.cast(root))) return type.cast(root);
         if (root instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -601,7 +611,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return activity.getWindow().getDecorView();
     }
 
-    private static Rect visible(View view) {
+    static Rect visible(View view) {
         Rect bounds = new Rect();
         require(view != null && view.getGlobalVisibleRect(bounds), "view must be visible on screen");
         return bounds;
@@ -613,7 +623,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         waitForIdleSync();
     }
 
-    private void tap(View view) throws Exception {
+    void tap(View view) throws Exception {
         reveal(view);
         Rect bounds = ui(() -> visible(view));
         long down = SystemClock.uptimeMillis();
@@ -632,16 +642,16 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         }
     }
 
-    private void back() {
+    void back() {
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitForIdleSync();
     }
 
-    private <T extends Activity> T screen(Class<T> type) throws Exception {
+    <T extends Activity> T screen(Class<T> type) throws Exception {
         return screen(type, view -> true);
     }
 
-    private <T extends Activity> T screen(Class<T> type, Predicate<T> match) throws Exception {
+    <T extends Activity> T screen(Class<T> type, Predicate<T> match) throws Exception {
         await(() -> {
             T current = screenNow(type);
             return current != null && current.hasWindowFocus() && match.test(current);
@@ -654,7 +664,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return type.isInstance(current) ? type.cast(current) : null;
     }
 
-    private void await(Callable<Boolean> ready, String description) throws Exception {
+    void await(Callable<Boolean> ready, String description) throws Exception {
         long until = SystemClock.uptimeMillis() + 7000;
         do {
             if (ui(ready)) return;
@@ -663,13 +673,13 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         throw new AssertionError(description);
     }
 
-    private <T> T ui(Callable<T> action) throws Exception {
+    <T> T ui(Callable<T> action) throws Exception {
         FutureTask<T> task = new FutureTask<>(action);
         runOnMainSync(task);
         return task.get(5, TimeUnit.SECONDS);
     }
 
-    private static void require(boolean condition, String message) {
+    static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
 }
