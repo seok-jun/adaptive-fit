@@ -61,11 +61,13 @@ public final class KoreanDisplayFlowTest extends Instrumentation {
             check(screen.ui(() -> header.getLayout().getEllipsisCount(header.getLineCount() - 1) == 0),
                     "long exercise name truncated");
             View one = tag(1);
+            var beforeFailure = screen.revealInScrollViewport(one);
             store.getWritableDatabase().execSQL(
                     "CREATE TRIGGER reject_display_test BEFORE INSERT ON actual BEGIN SELECT RAISE(ABORT,'test'); END");
             screen.tap(one);
             capture("save-error", label(app.getString(R.string.save_failed)));
             check(store.openWeight() == 0, "failure created a workout");
+            check(beforeFailure.equals(screen.ui(() -> CatalogScreenEvidence.bounds(one))), "retry button moved");
             store.getWritableDatabase().execSQL("DROP TRIGGER reject_display_test");
             SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout() + 50L);
             screen.tap(one);

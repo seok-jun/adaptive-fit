@@ -201,17 +201,24 @@ public final class SetInputView extends LinearLayout {
             updateEnabledCounts();
         });
 
-        // The hint still determines the minimum height when a shorter result takes its place.
+        // Reserve the taller of the hint and retry text so an error never moves the repetition buttons.
         FrameLayout message = new FrameLayout(context);
         hint = Foundation.text(context, R.style.FitLabel, false);
         hint.setText(R.string.tap_to_record);
         message.addView(hint);
+        TextView retrySize = Foundation.text(context, R.style.FitLabel, false);
+        retrySize.setText(R.string.save_failed);
+        retrySize.setVisibility(INVISIBLE);
+        retrySize.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        message.addView(retrySize);
         outcome = Foundation.text(context, R.style.FitLabel, false);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             hint.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
             outcome.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+            retrySize.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
         }
         outcome.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        hint.setGravity(android.view.Gravity.CENTER_VERTICAL);
         outcome.setGravity(android.view.Gravity.CENTER_VERTICAL);
         outcome.setVisibility(GONE);
         message.addView(outcome);
