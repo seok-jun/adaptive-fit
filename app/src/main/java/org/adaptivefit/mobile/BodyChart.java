@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 
 final class BodyChart extends ChartView {
@@ -41,7 +42,7 @@ final class BodyChart extends ChartView {
         high = max;
         TextView scale = label();
         if (low != null && !compact) {
-            scale.setText(text(R.string.body_scale, measurement(unit, low), measurement(unit, high)));
+            scale.setText(scaleLabel(title, unit));
             addBeforeCaption(scale, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
         Plot plot = new Plot(this::drawTrend, PLOT_INSET_DP);
@@ -87,6 +88,17 @@ final class BodyChart extends ChartView {
                 drawMarker(canvas, marker, x + dp(8), center);
             }
         }, start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private String scaleLabel(int title, int unit) {
+        BigDecimal start = low, end = high;
+        if (title == R.string.body_weight && low.compareTo(high) != 0) {
+            // Round outwards so the label still covers every point. Keep hundredths for narrow ranges.
+            int decimals = high.subtract(low).compareTo(BigDecimal.valueOf(0.1)) < 0 ? 2 : 1;
+            start = low.setScale(decimals, RoundingMode.FLOOR);
+            end = high.setScale(decimals, RoundingMode.CEILING);
+        }
+        return text(R.string.body_scale, measurement(unit, start), measurement(unit, end));
     }
 
     private String measurement(int unit, BigDecimal value) {

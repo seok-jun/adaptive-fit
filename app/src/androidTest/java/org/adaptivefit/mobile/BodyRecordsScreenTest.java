@@ -159,8 +159,67 @@ public final class BodyRecordsScreenTest extends Instrumentation
         await(() -> chartSummary().contains("74.8 kg"), "legacy detail weight");
         tap(detail.findViewById(R.id.body_measurements));
         verifyRow(0, today.minusDays(1), "74.8 kg");
+        verifyWeightScale();
         check(before.equals(fingerprint()) && requests.get() == 0, "legacy-only screens changed stores or called provider");
         closeScreens();
+    }
+
+    private void verifyWeightScale() throws Exception {
+        Map<LocalDate, BigDecimal> weights = new TreeMap<>();
+        for (int days = 0; days <= 90; days += 3) {
+            weights.put(today.minusDays(days), BigDecimal.valueOf(72 + days / 15));
+        }
+        ui(() -> {
+            detail.showRecords(new BodyRecords(today, weights, last ->
+                    new BodyRecords.Extras(null, kg("70"), Map.of(), Map.of())));
+            return null;
+        });
+        verifyWeightPeriod("70.0 kg – 73.7 kg", 10);
+        screenshot(detail.findViewById(R.id.body_weight_chart), "weight-range");
+        tap(detail.findViewById(R.id.body_90_days));
+        verifyWeightPeriod("70.0 kg – 77.5 kg", 30);
+        tap(detail.findViewById(R.id.body_year));
+        verifyWeightPeriod("70.0 kg – 78.0 kg", 31);
+        tap(detail.findViewById(R.id.body_30_days));
+        verifyScale(Map.of(today.minusDays(33), kg("70"), today.minusDays(30), kg("70"),
+                today.minusDays(27), kg("71")), "70.3 kg – 71.0 kg");
+        verifyScale(Map.of(today.minusDays(1), kg("72.01"), today, kg("72.04")), "72.01 kg – 72.04 kg");
+        verifyScale(Map.of(today, kg("72.04")), "72.04 kg – 72.04 kg");
+    }
+
+    private void verifyWeightPeriod(String expected, int count) throws Exception {
+        check(rowCount() == count, "weight rows " + count);
+        verifyRow(0, today, "72.0 kg");
+        verifyRow(9, today.minusDays(27), "73.0 kg");
+        BodyChart chart = detail.findViewById(R.id.body_weight_chart);
+        verifyScaleLabel(chart, expected);
+        TextView caption = (TextView) chart.getChildAt(chart.getChildCount() - 1);
+        reveal(caption);
+        ui(() -> {
+            verifyLegend(detail, "체중 측정점", "7일 평균", "목표선 70.0 kg");
+            assertNode(caption, "최근 " + date(today) + " 72.0 kg", false);
+            assertNode(caption, "목표선 70.0 kg", false);
+            check(!chartSummary().contains("73.666"), "average precision leaked into chart summary");
+            return null;
+        });
+    }
+
+    private void verifyScale(Map<LocalDate, BigDecimal> weights, String expected) throws Exception {
+        BodyChart chart = ui(() -> {
+            detail.showRecords(new BodyRecords(today, weights, last -> BodyRecords.Extras.EMPTY));
+            return detail.findViewById(R.id.body_weight_chart);
+        });
+        verifyScaleLabel(chart, expected);
+    }
+
+    private void verifyScaleLabel(BodyChart chart, String expected) throws Exception {
+        TextView scale = (TextView) chart.getChildAt(0);
+        reveal(scale);
+        ui(() -> {
+            completeText(scale, expected);
+            assertNode(scale, expected, false);
+            return null;
+        });
     }
 
     private void verifyCombined() throws Exception {
