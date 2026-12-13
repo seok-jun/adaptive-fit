@@ -95,19 +95,24 @@ final class Foundation {
     }
 
     static void repAction(Button button, boolean recommended) {
+        setAction(button, recommended, recommended ? R.style.FitMetric : R.style.FitHeading,
+                recommended ? R.dimen.recommended_touch : R.dimen.rep_touch);
+    }
+
+    static void setAction(Button button, boolean primary, int style, int height) {
         Context context = button.getContext();
         int[] disabled = {-android.R.attr.state_enabled};
         StateListDrawable surface = new StateListDrawable();
         surface.addState(disabled, fill(context, R.color.disabled_surface));
-        surface.addState(new int[]{}, fill(context, recommended ? R.color.active : R.color.action_secondary));
+        surface.addState(new int[]{}, fill(context, primary ? R.color.active : R.color.action_secondary));
         button.setBackgroundTintList(null);
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(context.getColor(
-                recommended ? R.color.action_secondary : R.color.muted)), surface, null));
-        button.setTextAppearance(R.style.FitHeading);
+                primary ? R.color.action_secondary : R.color.muted)), surface, null));
+        button.setTextAppearance(style);
         button.setTextColor(new ColorStateList(new int[][]{disabled, {}}, new int[]{
-                context.getColor(R.color.inactive), context.getColor(recommended ? R.color.on_active : R.color.ink)}));
+                context.getColor(R.color.inactive), context.getColor(primary ? R.color.on_active : R.color.ink)}));
         button.setStateListAnimator(null);
-        button.setMinHeight(size(context, R.dimen.rep_touch));
+        button.setMinHeight(size(context, height));
         pad(button, R.dimen.space_small);
     }
 }
