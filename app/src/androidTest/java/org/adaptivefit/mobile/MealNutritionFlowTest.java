@@ -104,6 +104,14 @@ final class MealNutritionFlowTest {
         pick(meal, 1, "R210-003000046-0000");
         awaitText(meal, R.id.meal_nutrition_preview, 1, "145 kcal");
         awaitText(meal, R.id.meal_nutrition_preview, 1, "108.75 kcal");
+        runner.runOnMainSync(() -> ((EditText) view(meal, R.id.meal_food_unit, 1)).setText("ml"));
+        awaitText(meal, R.id.meal_nutrition_preview, 1, "기준 단위는 g");
+        require(runner.ui(() -> !((TextView) view(meal, R.id.meal_nutrition_preview, 1))
+                .getText().toString().contains("섭취량으로 환산")), "incompatible mL never previews grams");
+        runner.runOnMainSync(() -> ((EditText) view(meal, R.id.meal_food_unit, 1)).setText(""));
+        awaitText(meal, R.id.meal_nutrition_preview, 1, "단위 g를 입력");
+        runner.runOnMainSync(() -> ((EditText) view(meal, R.id.meal_food_unit, 1)).append("g"));
+        awaitText(meal, R.id.meal_nutrition_preview, 1, "108.75 kcal");
         edit(meal, 1, EGG, "50", "g");
         awaitText(meal, R.id.meal_nutrition_preview, 1, "72.5 kcal");
         edit(meal, 1, EGG, "75", "g");
@@ -119,7 +127,15 @@ final class MealNutritionFlowTest {
                 "no product chosen automatically");
         select(choices, "20200401439349");
         awaitText(meal, R.id.meal_nutrition_preview, 2, "기준 단위는 mL");
-        edit(meal, 2, PRODUCT, "75", "ml");
+        runner.runOnMainSync(() -> {
+            EditText unit = (EditText) view(meal, R.id.meal_food_unit, 2);
+            unit.setText("");
+            unit.append("m");
+        });
+        awaitText(meal, R.id.meal_nutrition_preview, 2, "기준 단위는 mL");
+        require(runner.ui(() -> !((TextView) view(meal, R.id.meal_nutrition_preview, 2))
+                .getText().toString().contains("섭취량으로 환산")), "partial unit never previews a conversion");
+        runner.runOnMainSync(() -> ((EditText) view(meal, R.id.meal_food_unit, 2)).append("l"));
         awaitText(meal, R.id.meal_nutrition_preview, 2, "44.25 kcal");
         click(meal, R.id.meal_save, 0);
         awaitList(meal);
@@ -136,6 +152,8 @@ final class MealNutritionFlowTest {
                 && "PRODUCT".equals(saved.get(2).source().kind())
                 && "mL".equals(saved.get(2).unit()), "chosen product and mL match bundled row");
         require(saved.get(1).source().recognition().equals(MealNutrition.CONVERTED), "explicit selection is marked");
+        awaitText(meal, R.id.meal_nutrition_saved, 1, RATIO);
+        awaitText(meal, R.id.meal_nutrition_saved, 2, "75 mL / 100 mL");
     }
 
     private void staleLookups(MealActivity meal, MealNutrition bundled) throws Exception {

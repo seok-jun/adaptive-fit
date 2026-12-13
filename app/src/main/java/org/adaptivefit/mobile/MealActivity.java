@@ -104,12 +104,9 @@ public final class MealActivity extends AppThemeActivity {
             boolean changedUnit = !MealLog.clean(input.unit()).equals(MealLog.clean(next.unit()))
                     && (MealNutrition.unit(input.unit()).isEmpty()
                         || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
-            if (changedName || changedUnit) {
-                lookupRevision++;
-                if (changedName || selected != null && !selected.basisUnit().equals(MealNutrition.unit(next.unit()))) {
-                    selected = null;
-                }
-            }
+            if (changedName || changedUnit) lookupRevision++;
+            // Unit edits can pass through blank or partial text. Preview and save check compatibility.
+            if (changedName) selected = null;
             input = next;
         }
 
