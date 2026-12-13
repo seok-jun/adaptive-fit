@@ -217,7 +217,7 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
             addSet(db, range.from());
             addCardio(db, "inside", range.until() - 1, 20);
             addCardio(db, "tomorrow", range.until(), 35);
-            db.execSQL("INSERT INTO cardio_draft VALUES (1,'draft','{}',NULL)");
+            store.editCardio(store.newCardio(), "45");
         }
         verifyWorkout(AVAILABLE, 1, 20, zone);
         check(app.deleteDatabase("workouts.db"), "clear current workout fixture");
@@ -226,7 +226,7 @@ public final class EnergyExpenditureFlowTest extends Instrumentation {
         }
         verifyWorkout(CARDIO_UNAVAILABLE, 0, 0, zone);
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(workout.getPath(), null, SQLiteDatabase.OPEN_READWRITE)) {
-            db.execSQL("INSERT INTO exercise VALUES ('스쿼트','20',10)");
+            db.execSQL("INSERT INTO exercise(name, weight, goal) VALUES ('스쿼트','20',10)");
             addSet(db, range.from());
         }
         byte[] legacy = Files.readAllBytes(workout.toPath());
