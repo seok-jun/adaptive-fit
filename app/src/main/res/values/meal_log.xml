@@ -1,0 +1,71 @@
+<resources>
+    <string name="meal_title">식사 기록</string>
+    <string name="meal_add">식사 추가</string>
+    <string name="meal_empty">이 날짜에 기록된 식사가 없어요.</string>
+    <string name="meal_previous">이전 날짜</string>
+    <string name="meal_next">다음 날짜</string>
+    <string name="meal_today">오늘</string>
+    <string name="meal_date">날짜 선택, %1$s</string>
+    <string name="meal_date_label">식사 날짜</string>
+    <string name="meal_slot_label">끼니</string>
+    <string name="meal_breakfast">아침</string>
+    <string name="meal_lunch">점심</string>
+    <string name="meal_dinner">저녁</string>
+    <string name="meal_snack">간식</string>
+    <string name="meal_edit_title">식사 수정</string>
+    <string name="meal_food_number">음식 %1$d</string>
+    <string name="meal_food_name">음식 이름</string>
+    <string name="meal_food_amount">섭취량</string>
+    <string name="meal_food_unit">단위</string>
+    <string name="meal_food_accessibility">음식 %1$d, %2$s</string>
+    <string name="meal_food_add">음식 추가</string>
+    <string name="meal_food_remove">음식 %1$d 삭제</string>
+    <string name="meal_food_name_error">음식 이름을 입력해 주세요.</string>
+    <string name="meal_food_amount_error">0보다 큰 숫자로 섭취량을 입력해 주세요.</string>
+    <string name="meal_food_unit_error">단위를 입력해 주세요.</string>
+    <string name="meal_form_error">음식 %1$d의 입력을 확인해 주세요.</string>
+    <string name="meal_food_snapshot_change">이 음식의 기존 영양정보와 출처가 지워져요.</string>
+    <string name="meal_food_unknown">일부 영양정보 미확인</string>
+    <string name="meal_food_display">%1$s · %2$s %3$s</string>
+    <string name="meal_edit">수정</string>
+    <string name="meal_delete">삭제</string>
+    <string name="meal_item_action">%1$s, %2$s %3$s</string>
+    <string name="meal_delete_title">이 식사를 삭제할까요?</string>
+    <string name="meal_delete_message">%1$s · %2$s\n%3$s\n\n음식과 영양 근거도 함께 지워지며 복구할 수 없어요.</string>
+    <string name="meal_save">저장</string>
+    <string name="meal_cancel">취소</string>
+    <string name="meal_resume">이어서 입력</string>
+    <string name="meal_draft">작성 중 · %1$s · %2$s</string>
+    <string name="meal_loading">식사를 불러오는 중…</string>
+    <string name="meal_load_failed">식사를 불러오지 못했어요.</string>
+    <string name="meal_retry">다시 불러오기</string>
+    <string name="meal_writing">식사를 반영하는 중…</string>
+    <string name="meal_write_failed">변경을 반영하지 못했어요. 다시 시도해 주세요.</string>
+    <string name="meal_write_check">반영 여부를 확인하지 못했어요. 상태를 다시 확인해 주세요.</string>
+    <string name="meal_conflict">식사 기록이 변경됐어요. 최신 기록을 확인하고 다시 편집해 주세요.</string>
+    <string name="meal_moved">이 식사는 %1$s(으)로 이동했어요. 최신 기록을 확인해 주세요.</string>
+    <string name="meal_deleted">이 식사는 이미 삭제됐어요.</string>
+    <item type="id" name="meal_screen" />
+    <item type="id" name="meal_list" />
+    <item type="id" name="meal_list_date" />
+    <item type="id" name="meal_previous" />
+    <item type="id" name="meal_next" />
+    <item type="id" name="meal_today" />
+    <item type="id" name="meal_add" />
+    <item type="id" name="meal_item" />
+    <item type="id" name="meal_edit" />
+    <item type="id" name="meal_delete" />
+    <item type="id" name="meal_editor" />
+    <item type="id" name="meal_edit_date" />
+    <item type="id" name="meal_slot" />
+    <item type="id" name="meal_food_name" />
+    <item type="id" name="meal_food_amount" />
+    <item type="id" name="meal_food_unit" />
+    <item type="id" name="meal_food_add" />
+    <item type="id" name="meal_food_remove" />
+    <item type="id" name="meal_save" />
+    <item type="id" name="meal_cancel" />
+    <item type="id" name="meal_resume" />
+    <item type="id" name="meal_notice" />
+    <item type="id" name="meal_retry" />
+</resources>

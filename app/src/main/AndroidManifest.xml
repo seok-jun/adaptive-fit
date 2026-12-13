@@ -37,6 +37,8 @@
         <activity android:name=".ThemeSettingsActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="false"
             android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
+        <activity android:name=".MealActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
+            android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
         <activity android:name=".MyPageActivity" android:exported="false"
             android:enableOnBackInvokedCallback="true" tools:targetApi="33" />
         <activity android:name=".DashboardActivity" android:exported="true"
