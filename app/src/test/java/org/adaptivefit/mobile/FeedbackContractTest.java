@@ -32,6 +32,41 @@ public class FeedbackContractTest {
     private static FeedbackText text;
     private static final FeedbackRepository.Measurements NONE = new FeedbackRepository.Measurements(null, null, null, null);
 
+    @Test public void cardioProtectsPartialAndInvalidInputWithoutNormalizingIt() {
+        assertTrue(WorkoutStore.CardioDraft.mayReplace(null, null, false));
+        assertFalse(WorkoutStore.CardioDraft.mayReplace(null, null, true));
+        WorkoutStore.CardioDraft empty = new WorkoutStore.CardioDraft("a", "", null, null);
+        assertFalse(empty.protectedInput());
+        assertFalse(WorkoutStore.CardioDraft.mayReplace(empty, empty, false));
+        assertFalse(WorkoutStore.CardioDraft.mayReplace(empty, null, false));
+        assertTrue(new WorkoutStore.CardioDraft("a", "", 1L, null).protectedInput());
+        for (String raw : Arrays.asList("25", "0", "013", " ", "2147483648")) {
+            WorkoutStore.CardioDraft draft = new WorkoutStore.CardioDraft("a", raw, null, null);
+            assertTrue(draft.protectedInput());
+            assertFalse(WorkoutStore.CardioDraft.mayReplace(draft, draft, false));
+            assertTrue(WorkoutStore.CardioDraft.mayReplace(draft, draft, true));
+        }
+    }
+
+    @Test public void cardioConsentIsBoundToTheExactUnfinishedRow() {
+        WorkoutStore.CardioDraft confirmed = new WorkoutStore.CardioDraft("a", "013", 1L, null);
+        WorkoutStore.CardioDraft completed = new WorkoutStore.CardioDraft("a", "013", 1L, 7L);
+        assertTrue(confirmed.protectedInput());
+        assertFalse(completed.protectedInput());
+        assertTrue(WorkoutStore.CardioDraft.mayReplace(completed, completed, false));
+        assertFalse(WorkoutStore.CardioDraft.mayReplace(completed, completed, true));
+        assertFalse(WorkoutStore.CardioDraft.mayReplace(completed,
+                new WorkoutStore.CardioDraft("a", "013", 1L, 8L), false));
+        assertTrue(WorkoutStore.CardioDraft.mayReplace(
+                new WorkoutStore.CardioDraft("a", "013", 1L, null), confirmed, true));
+        for (WorkoutStore.CardioDraft changed : Arrays.asList(completed,
+                new WorkoutStore.CardioDraft("b", "013", 1L, null),
+                new WorkoutStore.CardioDraft("a", "13", 1L, null),
+                new WorkoutStore.CardioDraft("a", "013", 2L, null))) {
+            assertFalse(WorkoutStore.CardioDraft.mayReplace(changed, confirmed, true));
+        }
+    }
+
     @BeforeClass public static void installProductFixtures() throws Exception {
         // android.org.json is a stub in host tests. Load the shipped rows for the same pure classifier.
         String json = new String(Files.readAllBytes(Paths.get("src/main/assets/feedback/examples.json")),

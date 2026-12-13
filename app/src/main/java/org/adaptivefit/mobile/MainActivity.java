@@ -28,6 +28,8 @@ public final class MainActivity extends AppThemeActivity {
     private LinearLayout page;
     private String exercise;
     private LinearLayout feedbackActions;
+    private AlertDialog discardDialog;
+    private boolean openingCardio;
     private boolean awaitingCameraSelection;
     private boolean cameraExercise;
     private String draftExercise;
@@ -367,12 +369,14 @@ public final class MainActivity extends AppThemeActivity {
         filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
         registerReceiver(dateChanged, filter);
         resumed = true;
+        openingCardio = false;
         bindDefault();
         refreshFeedbackActions();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        dismissDiscard();
         defaultCoach.unbind();
         unregisterReceiver(dateChanged);
         super.onPause();
@@ -426,36 +430,150 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void refreshFeedbackActions() {
+        refreshFeedbackActions(null, false);
+    }
+
+    private void refreshFeedbackActions(WorkoutStore.CardioDraft expected, boolean writeFailed) {
         if (feedbackActions == null) return;
+        dismissDiscard();
         feedbackActions.removeAllViews();
         action("daily_entry", exercise == null ? R.string.daily_coach_title : R.string.default_coach_change, () -> startActivity(
                 new Intent(this, DailyCoachActivity.class).putExtra("exercise", exercise)));
         action("feedback_period", R.string.feedback_period, () -> startActivity(feedback("period")));
-        action("feedback_new_cardio", R.string.feedback_new_cardio, () -> {
-            try {
-                String key = store.newCardio();
-                openCardio(key);
-            } catch (RuntimeException failure) {
-                Toast.makeText(this, R.string.coaching_save_failed, Toast.LENGTH_LONG).show();
+        WorkoutTabStatus status;
+        try {
+            status = WorkoutTabStatus.read(this);
+        } catch (RuntimeException failure) {
+            cardioReadError();
+            return;
+        }
+        if (status.cardioError()) {
+            cardioReadError();
+        } else {
+            if (writeFailed) {
+                if (!Objects.equals(expected, status.draft())) cardioMessage(R.string.cardio_draft_changed);
+                else if (expected != null && expected.protectedInput()) cardioMessage(R.string.cardio_discard_failed);
+                else cardioMessage(R.string.cardio_create_failed);
+            }
+            cardioActions(status);
+        }
+        long open = status.openWeight();
+        if (open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
+                () -> startActivity(feedback("weight").putExtra("id", open)));
+        latestReceipt("weight", R.string.feedback_latest_weight, status.weightReceipt());
+        latestReceipt("cardio", R.string.feedback_latest_cardio, status.cardioReceipt());
+    }
+
+    private void cardioReadError() {
+        cardioMessage(R.string.cardio_read_failed);
+        action("feedback_retry", R.string.feedback_retry, this::refreshFeedbackActions);
+    }
+
+    private void cardioMessage(int message) {
+        TextView status = Foundation.text(this, R.style.FitBody, false);
+        status.setTag("cardio_message");
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setText(message);
+        feedbackActions.addView(status);
+    }
+
+    private void cardioActions(WorkoutTabStatus status) {
+        WorkoutStore.CardioDraft draft = status.draft();
+        if (draft == null || draft.completed()) {
+            cardioButton("feedback_new_cardio", getString(R.string.feedback_new_cardio),
+                    () -> createCardio(draft, false));
+        } else if (!draft.protectedInput()) {
+            cardioButton(exercise == null ? "feedback_new_cardio" : "feedback_resume_cardio",
+                    getString(R.string.feedback_new_cardio), () -> openCardio(draft.key()));
+        } else {
+            String summary = cardioSummary(status);
+            cardioButton("feedback_resume_cardio", getString(R.string.feedback_resume_cardio, summary),
+                    () -> openCardio(draft.key()));
+            cardioButton("feedback_new_cardio", getString(R.string.cardio_start_over),
+                    () -> confirmDiscard(draft, summary));
+        }
+    }
+
+    private String cardioSummary(WorkoutTabStatus status) {
+        WorkoutStore.CardioDraft draft = status.draft();
+        String duration = getString(R.string.cardio_duration, draft.minutes());
+        if (draft.type() == null) return duration;
+        int index = 0;
+        while (status.types().get(index).id() != draft.type()) index++;
+        String name = FeedbackActivity.cardioTypeLabels(this, status.types()).get(index + 1);
+        return draft.minutes().isEmpty() ? name : getString(R.string.cardio_summary, name, duration);
+    }
+
+    private void cardioButton(String tag, String label, Runnable handler) {
+        Button button = new Button(this);
+        button.setTag(tag);
+        button.setAllCaps(false);
+        button.setSingleLine(false);
+        button.setEllipsize(null);
+        button.setText(label);
+        button.setOnClickListener(view -> {
+            if (resumed && !openingCardio && discardDialog == null && view.getParent() == feedbackActions) {
+                handler.run();
             }
         });
-        try {
-            WorkoutTabStatus status = WorkoutTabStatus.read(this);
-            long open = status.openWeight();
-            if (open != 0) action("feedback_finish_weight", R.string.feedback_finish_weight,
-                    () -> startActivity(feedback("weight").putExtra("id", open)));
-            if (status.cardioDraft() != null) {
-                action("feedback_resume_cardio", R.string.feedback_resume_cardio,
-                        () -> openCardio(status.cardioDraft()));
-            }
-            latestReceipt("weight", R.string.feedback_latest_weight, status.weightReceipt());
-            latestReceipt("cardio", R.string.feedback_latest_cardio, status.cardioReceipt());
-        } catch (RuntimeException failure) {
-            TextView status = Foundation.text(this, R.style.FitBody, false);
-            status.setText(R.string.coaching_read_failed);
-            feedbackActions.addView(status);
-            action("feedback_retry", R.string.feedback_retry, this::refreshFeedbackActions);
+        Foundation.add(feedbackActions, button, R.dimen.space_small);
+    }
+
+    private void dismissDiscard() {
+        if (discardDialog == null) return;
+        discardDialog.dismiss();
+        discardDialog = null;
+    }
+
+    private void confirmDiscard(WorkoutStore.CardioDraft draft, String summary) {
+        // Stack actions vertically so even large text and long registered names remain readable.
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        Foundation.pad(content, R.dimen.page_margin);
+        scroll.addView(content);
+        TextView question = Foundation.text(this, R.style.FitBody, true);
+        question.setText(getString(R.string.cardio_discard_question, summary));
+        content.addView(question);
+        if (draft.type() == null || draft.minutes().isEmpty()) {
+            TextView missing = Foundation.text(this, R.style.FitBody, false);
+            missing.setText(draft.type() == null ? R.string.cardio_missing_type : R.string.cardio_missing_time);
+            Foundation.add(content, missing, R.dimen.space_small);
         }
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
+        Button cancel = new Button(this);
+        cancel.setText(R.string.cardio_cancel);
+        cancel.setOnClickListener(view -> dialog.cancel());
+        Foundation.add(content, cancel, R.dimen.space_small);
+        Button discard = new Button(this);
+        discard.setText(R.string.cardio_discard);
+        discard.setSingleLine(false);
+        discard.setOnClickListener(view -> {
+            if (discardDialog != dialog || !resumed || !dialog.isShowing()) return;
+            dismissDiscard();
+            createCardio(draft, true);
+        });
+        Foundation.add(content, discard, R.dimen.space_small);
+        dialog.setOnDismissListener(closed -> {
+            if (discardDialog == dialog) {
+                discardDialog = null;
+                refreshFeedbackActions();
+            }
+        });
+        discardDialog = dialog;
+        dialog.show();
+    }
+
+    private void createCardio(WorkoutStore.CardioDraft expected, boolean discard) {
+        String key;
+        try {
+            key = discard ? store.discardCardio(expected) : store.newCardio(expected);
+        } catch (RuntimeException failure) {
+            refreshFeedbackActions(expected, true);
+            return;
+        }
+        openCardio(key);
     }
 
     private void latestReceipt(String kind, int title, long id) {
@@ -464,10 +582,17 @@ public final class MainActivity extends AppThemeActivity {
     }
 
     private void openCardio(String key) {
-        boolean returnToHome = exercise == null && inWorkoutTab();
-        if (returnToHome) TopLevelTabs.open(this, TopLevelTabs.Tab.HOME, false);
-        startActivity(feedback("cardio").putExtra("key", key));
-        if (returnToHome && tabDraft == null) finish();
+        openingCardio = true;
+        try {
+            boolean returnToHome = exercise == null && inWorkoutTab();
+            if (returnToHome) TopLevelTabs.open(this, TopLevelTabs.Tab.HOME, false);
+            startActivity(feedback("cardio").putExtra("key", key));
+            if (returnToHome && tabDraft == null) finish();
+        } catch (RuntimeException failure) {
+            openingCardio = false;
+            refreshFeedbackActions();
+            Toast.makeText(this, R.string.cardio_open_failed, Toast.LENGTH_LONG).show();
+        }
     }
 
     private static int[] choices(int goal) {

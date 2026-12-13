@@ -319,6 +319,28 @@ final class WorkoutStore extends SQLiteOpenHelper {
                 + " FROM cardio_draft WHERE slot=1";
     }
 
+    record CardioDraft(String key, String minutes, Long type, Long receipt) {
+        boolean completed() { return receipt != null; }
+
+        boolean protectedInput() {
+            return !completed() && (type != null || !minutes.isEmpty());
+        }
+
+        static boolean mayReplace(CardioDraft current, CardioDraft expected, boolean discard) {
+            if (!Objects.equals(current, expected)) return false;
+            return discard ? current != null && current.protectedInput()
+                    : current == null || current.completed();
+        }
+    }
+
+    static CardioDraft readDraft(SQLiteDatabase db, int version) {
+        try (Cursor row = db.rawQuery(cardioDraftQuery(version), null)) {
+            if (!row.moveToFirst()) return null;
+            return new CardioDraft(row.getString(0), row.getString(1),
+                    row.isNull(3) ? null : row.getLong(3), row.isNull(2) ? null : row.getLong(2));
+        }
+    }
+
     private static long id(SQLiteDatabase db, String sql, String... args) {
         try (Cursor row = db.rawQuery(sql, args)) {
             return row.moveToFirst() ? row.getLong(0) : 0;
@@ -362,10 +384,51 @@ final class WorkoutStore extends SQLiteOpenHelper {
     }
 
     String newCardio() {
-        String key = java.util.UUID.randomUUID().toString();
-        getWritableDatabase().execSQL("INSERT OR REPLACE INTO cardio_draft(slot,request_key,input) VALUES(1,?,'')",
-                new Object[]{key});
-        return key;
+        return replaceCardio(null, CardioRequest.DIRECT);
+    }
+
+    String newCardio(CardioDraft expected) {
+        return replaceCardio(expected, CardioRequest.CREATE);
+    }
+
+    String discardCardio(CardioDraft confirmed) {
+        return replaceCardio(confirmed, CardioRequest.DISCARD);
+    }
+
+    private enum CardioRequest { DIRECT, CREATE, DISCARD }
+
+    private String replaceCardio(CardioDraft expected, CardioRequest request) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            CardioDraft current = readDraft(db, VERSION);
+            boolean allowed = request == CardioRequest.DIRECT
+                    ? current == null || !current.protectedInput()
+                    : CardioDraft.mayReplace(current, expected, request == CardioRequest.DISCARD);
+            if (!allowed) throw new IllegalStateException("Cardio draft needs a new confirmation");
+
+            String key = java.util.UUID.randomUUID().toString();
+            ContentValues blank = new ContentValues();
+            blank.put("request_key", key);
+            blank.put("input", "");
+            blank.putNull("receipt_id");
+            blank.putNull("cardio_type_id");
+            if (current == null) {
+                blank.put("slot", 1);
+                if (db.insertOrThrow("cardio_draft", null, blank) != 1) {
+                    throw new SQLiteException("Missing cardio slot");
+                }
+            } else if (db.update("cardio_draft", blank, "slot=1", null) != 1) {
+                throw new SQLiteException("Cardio slot was not updated");
+            }
+            if (!new CardioDraft(key, "", null, null).equals(readDraft(db, VERSION))) {
+                throw new SQLiteException("Unexpected cardio draft");
+            }
+            db.setTransactionSuccessful();
+            return key;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     Cursor cardioDraft() {
@@ -384,21 +447,25 @@ final class WorkoutStore extends SQLiteOpenHelper {
             if (version < 2) throw new IllegalStateException("Expired cardio draft");
             long previous = key == null ? 0 : id(db, CARDIO_RECEIPT, key);
             if (previous != 0) return new CardioInput(key, null, previous, null, Collections.emptyList());
-            try (Cursor draft = db.rawQuery(cardioDraftQuery(version), null)) {
-                if (!draft.moveToFirst() || (key != null && !key.equals(draft.getString(0)))) {
-                    throw new IllegalStateException("Expired cardio draft");
-                }
-                if (!draft.isNull(2)) {
-                    return new CardioInput(draft.getString(0), null, draft.getLong(2), null, Collections.emptyList());
-                }
-                Long type = draft.isNull(3) ? null : draft.getLong(3);
-                List<CardioTypes.Type> types = CardioTypes.read(db, version);
-                if (type != null && types.stream().noneMatch(choice -> choice.id() == type)) {
-                    throw new SQLiteException("Missing cardio type");
-                }
-                return new CardioInput(draft.getString(0), draft.getString(1), 0, type, types);
+            CardioDraft draft = readDraft(db, version);
+            if (draft == null || (key != null && !key.equals(draft.key()))) {
+                throw new IllegalStateException("Expired cardio draft");
             }
+            if (draft.completed()) {
+                return new CardioInput(draft.key(), null, draft.receipt(), null, Collections.emptyList());
+            }
+            return new CardioInput(draft.key(), draft.minutes(), 0, draft.type(),
+                    checkedTypes(db, version, draft));
         });
+    }
+
+    static List<CardioTypes.Type> checkedTypes(SQLiteDatabase db, int version, CardioDraft draft) {
+        List<CardioTypes.Type> types = CardioTypes.read(db, version);
+        if (draft != null && !draft.completed() && draft.type() != null
+                && types.stream().noneMatch(choice -> choice.id() == draft.type())) {
+            throw new SQLiteException("Missing cardio type");
+        }
+        return types;
     }
 
     List<CardioTypes.Type> cardioTypesForScreen() {
