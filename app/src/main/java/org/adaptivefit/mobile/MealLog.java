@@ -70,7 +70,7 @@ final class MealLog {
 
         Field invalidField() {
             if (clean(name).isEmpty()) return Field.NAME;
-            if (!DECIMAL.matcher(clean(amount)).matches()
+            if (!isDecimal(clean(amount))
                     || new BigDecimal(clean(amount)).signum() <= 0) return Field.AMOUNT;
             return clean(unit).isEmpty() ? Field.UNIT : null;
         }
@@ -78,7 +78,7 @@ final class MealLog {
         boolean changesOriginal() {
             if (original == null) return false;
             return !original.name().equals(clean(name)) || !original.unit().equals(clean(unit))
-                    || !DECIMAL.matcher(clean(amount)).matches()
+                    || !isDecimal(clean(amount))
                     || original.amount().compareTo(new BigDecimal(clean(amount))) != 0;
         }
 
@@ -117,7 +117,11 @@ final class MealLog {
         return time.atZone(zone).toLocalDate();
     }
 
-    private static String clean(String input) {
+    static boolean isDecimal(String text) {
+        return DECIMAL.matcher(text).matches();
+    }
+
+    static String clean(String input) {
         int start = 0;
         int end = input.length();
         while (start < end && isSpace(input.charAt(start))) start++;

@@ -111,7 +111,11 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             verifyConfiguration();
             String outcome;
             if (mealPhase != null) {
-                new MealFlowTest(this, app, exercise).run(mealPhase);
+                switch (mealPhase) {
+                    case "mealNutrition" -> new MealNutritionFlowTest(this, app).beforeRestart();
+                    case "mealNutritionAfterRestart" -> new MealNutritionFlowTest(this, app).afterRestart();
+                    default -> new MealFlowTest(this, app, exercise).run(mealPhase);
+                }
                 outcome = "PASS " + mealPhase + "\n";
             } else {
                 DashboardActivity home = verifyEmptyAndNavigation();
