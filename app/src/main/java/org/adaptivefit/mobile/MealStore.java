@@ -36,6 +36,12 @@ final class MealStore extends SQLiteOpenHelper {
 
     record Status(long revision, Meal meal) {}
 
+    record Recent(long revision, List<Meal> meals) {
+        Recent {
+            meals = List.copyOf(meals);
+        }
+    }
+
     private final File file;
     private boolean mayCreate;
 
@@ -87,6 +93,19 @@ final class MealStore extends SQLiteOpenHelper {
                 List<Meal> meals = new ArrayList<>();
                 while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row));
                 return MealLog.Day.of(day, revision, meals);
+            }
+        }
+    }
+
+    Recent recent() {
+        synchronized (ACCESS) {
+            if (!file.exists()) return new Recent(0, List.of());
+            try (SQLiteDatabase db = openReadOnly();
+                 Cursor row = query(db, "m.id IN (SELECT id FROM meal ORDER BY id DESC LIMIT ?)", "10")) {
+                long revision = revision(row);
+                List<Meal> meals = new ArrayList<>();
+                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row));
+                return new Recent(revision, meals);
             }
         }
     }

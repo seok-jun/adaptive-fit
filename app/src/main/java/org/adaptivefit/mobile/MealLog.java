@@ -60,19 +60,21 @@ final class MealLog {
 
     // A draft row carries the exact food it came from even if it changes position.
     record FoodInput(String name, String amount, String unit, Food original) {
-        static FoodInput blank() {
-            return new FoodInput("", "", "", null);
-        }
-
         static FoodInput from(Food food) {
             return new FoodInput(food.name(), food.amount().toPlainString(), food.unit(), food);
         }
 
         Field invalidField() {
             if (clean(name).isEmpty()) return Field.NAME;
-            if (!isDecimal(clean(amount))
-                    || new BigDecimal(clean(amount)).signum() <= 0) return Field.AMOUNT;
+            if (positiveAmount() == null) return Field.AMOUNT;
             return clean(unit).isEmpty() ? Field.UNIT : null;
+        }
+
+        BigDecimal positiveAmount() {
+            String value = clean(amount);
+            if (!isDecimal(value)) return null;
+            BigDecimal parsed = new BigDecimal(value);
+            return parsed.signum() > 0 ? parsed : null;
         }
 
         boolean changesOriginal() {
@@ -83,9 +85,13 @@ final class MealLog {
         }
 
         Food confirmedFood() {
-            if (invalidField() != null) throw new IllegalArgumentException("food input");
             if (original != null && !changesOriginal()) return original;
-            return new Food(name, new BigDecimal(clean(amount)), unit, "MANUAL", Nutrients.UNKNOWN, Source.UNKNOWN);
+            return withManualNutrition(Nutrients.UNKNOWN);
+        }
+
+        Food withManualNutrition(Nutrients nutrients) {
+            if (invalidField() != null) throw new IllegalArgumentException("food input");
+            return new Food(name, positiveAmount(), unit, "MANUAL", nutrients, Source.UNKNOWN);
         }
     }
 

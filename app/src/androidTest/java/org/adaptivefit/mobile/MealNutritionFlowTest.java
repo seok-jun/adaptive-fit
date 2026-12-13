@@ -89,11 +89,112 @@ final class MealNutritionFlowTest {
         verifySnapshots(meal);
     }
 
+    void offlineEntryAndCopy() throws Exception {
+        MealActivity meal = openMeal();
+        click(meal, R.id.meal_add, 0);
+        runner.runOnMainSync(() -> {
+            ((EditText) view(meal, R.id.meal_food_name, 0)).setText(MANUAL);
+            ((EditText) view(meal, R.id.meal_food_amount, 0)).setText("1");
+            ((Spinner) view(meal, R.id.meal_slot, 0)).setSelection(Slot.LUNCH.ordinal());
+        });
+        click(meal, R.id.meal_nutrition_lookup, 0);
+        awaitText(meal, R.id.meal_nutrition_status, 0, "검색 결과가 없어요");
+        awaitText(meal, R.id.meal_food_name, 0, MANUAL);
+        awaitText(meal, R.id.meal_food_unit, 0, "인분");
+
+        click(meal, R.id.meal_food_add, 0);
+        edit(meal, 1, "달걀 삶은", "75", "g");
+        pick(meal, 1, "R210-003000046-0000");
+        awaitText(meal, R.id.meal_food_name, 1, EGG);
+        awaitText(meal, R.id.meal_nutrition_preview, 1, "108.75 kcal");
+        click(meal, R.id.meal_save, 0);
+        awaitList(meal);
+        var initial = store.day(today).meals().get(0);
+        require(initial.entry().slot() == Slot.LUNCH, "source slot is saved");
+        require(initial.entry().foods().get(0).nutrients().equals(Nutrients.UNKNOWN),
+                "name and amount save with unknown nutrition");
+
+        click(meal, R.id.meal_edit, 0);
+        click(meal, R.id.meal_nutrition_edit, 0);
+        AlertDialog manual = waitForDialog(meal);
+        runner.runOnMainSync(() -> {
+            ((EditText) manual.findViewById(R.id.meal_manual_calories)).setText("120");
+            ((EditText) manual.findViewById(R.id.meal_manual_carbohydrate)).setText("0");
+            manual.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        awaitText(meal, R.id.meal_nutrition_preview, 0, "열량 120 kcal");
+        click(meal, R.id.meal_save, 0);
+        awaitList(meal);
+        var source = store.status(initial.id()).meal();
+        require(decimalEquals(source.entry().foods().get(0).nutrients().carbohydrate(), "0")
+                && source.entry().foods().get(0).nutrients().protein() == null
+                && source.entry().foods().get(0).source().equals(Source.UNKNOWN),
+                "manual zero, omitted protein and absent provider are distinct");
+
+        pickDay(meal, R.id.meal_list_date, yesterday);
+        click(meal, R.id.meal_recent, 0);
+        select(waitForDialog(meal), EGG);
+        awaitText(meal, R.id.meal_edit_date, 0, yesterday.toString());
+        require(runner.ui(() -> ((Spinner) view(meal, R.id.meal_slot, 0)).getSelectedItemPosition())
+                == Slot.LUNCH.ordinal(), "copy inherits the source slot");
+        click(meal, R.id.meal_cancel, 0);
+        awaitList(meal);
+        require(store.day(yesterday).meals().isEmpty(), "cancel never writes a copy");
+
+        click(meal, R.id.meal_recent, 0);
+        select(waitForDialog(meal), EGG);
+        editDate(meal, today);
+        editDate(meal, yesterday);
+        click(meal, R.id.meal_food_half, 0);
+        click(meal, R.id.meal_food_half, 1);
+        awaitText(meal, R.id.meal_food_amount, 0, "0.5");
+        awaitText(meal, R.id.meal_food_amount, 1, "37.5");
+        click(meal, R.id.meal_nutrition_lookup, 1);
+        AlertDialog reconfirm = waitForDialog(meal);
+        require(runner.ui(() -> candidateIndex(reconfirm.getListView(), "전에 저장한 기준 자료") == 0),
+                "same catalog source is available to reconfirm");
+        select(reconfirm, "R210-003000046-0000");
+        awaitText(meal, R.id.meal_nutrition_preview, 1, "54.375 kcal");
+        runner.runOnMainSync(() -> ((Spinner) view(meal, R.id.meal_slot, 0)).setSelection(Slot.SNACK.ordinal()));
+        runner.waitForIdleSync();
+        click(meal, R.id.meal_save, 0);
+        awaitList(meal);
+        require(store.status(source.id()).meal().equals(source), "copy leaves the complete source row intact");
+        verifyOfflineCopy();
+    }
+
+    void offlineCopyAfterRestart() throws Exception {
+        MealActivity meal = openMeal();
+        verifyOfflineCopy();
+        pickDay(meal, R.id.meal_list_date, yesterday);
+        awaitText(meal, R.id.meal_nutrition_saved, 1, "37.5 g / 100 g");
+    }
+
+    private void verifyOfflineCopy() {
+        var originalDay = store.day(today).meals();
+        var copiedDay = store.day(yesterday).meals();
+        require(originalDay.size() == 1 && copiedDay.size() == 1, "one meal per date");
+        var source = originalDay.get(0);
+        var copy = copiedDay.get(0);
+        require(source.id() != copy.id() && source.entry().slot() == Slot.LUNCH
+                && copy.entry().slot() == Slot.SNACK, "copy has new identity and editable slot");
+        var sourceFoods = source.entry().foods();
+        var copyFoods = copy.entry().foods();
+        require(sourceFoods.size() == 2 && copyFoods.size() == 2, "copy keeps food order and all rows");
+        require(decimalEquals(sourceFoods.get(0).amount(), "1") && decimalEquals(copyFoods.get(0).amount(), "0.5")
+                && decimalEquals(sourceFoods.get(0).nutrients().calories(), "120")
+                && copyFoods.get(0).nutrients().equals(Nutrients.UNKNOWN), "changed portion has no stale manual values");
+        require(decimalEquals(sourceFoods.get(1).amount(), "75") && decimalEquals(copyFoods.get(1).amount(), "37.5")
+                && decimalEquals(sourceFoods.get(1).nutrients().calories(), "108.75")
+                && decimalEquals(copyFoods.get(1).nutrients().calories(), "54.375")
+                && copyFoods.get(1).source().equals(sourceFoods.get(1).source()), "reconfirmed catalog proof is accurate");
+    }
+
     private void mixedMeal(MealActivity meal, MealNutrition bundled) throws Exception {
         click(meal, R.id.meal_add, 0);
         edit(meal, 0, MANUAL, "1", "개");
         click(meal, R.id.meal_nutrition_lookup, 0);
-        awaitText(meal, R.id.meal_nutrition_status, 0, "같은 이름의 자료가 없어요");
+        awaitText(meal, R.id.meal_nutrition_status, 0, "검색 결과가 없어요");
         replaceCatalog(meal, () -> { throw new IOException("fixture"); });
         click(meal, R.id.meal_nutrition_lookup, 0);
         awaitText(meal, R.id.meal_nutrition_status, 0, "영양자료를 열지 못했어요");

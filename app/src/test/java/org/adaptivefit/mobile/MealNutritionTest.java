@@ -40,11 +40,13 @@ public class MealNutritionTest {
                 "이전 버전", new BigDecimal("100"), "g", null, null, null)));
     }
 
-    @Test public void matchesExactNamesAndRequiresCompatibleUnits() throws IOException {
+    @Test public void searchesNamesAndRequiresCompatibleUnits() throws IOException {
         var nutrition = catalog("STANDARD\tR-test\t합성 음식\t\t\t2025-12-23\t100g\t200\t\t\t\t\t\t\t\t",
                 "PRODUCT\tP-test\t합성 음료\t제조사\t123\t2026-11-24\t100ml\t200\t\t\t\t\t\t\t\t",
                 "PRODUCT\tP-second\t합성 음료\t다른 제조사\t456\t2026-11-24\t100mL\t205\t\t\t\t\t\t\t\t");
-        assertTrue(nutrition.lookup("합성").isEmpty());
+        assertEquals(3, nutrition.lookup("합성").size());
+        assertEquals("R-test", nutrition.lookup("음식").get(0).id());
+        assertTrue(nutrition.lookup(" \t").isEmpty());
         assertTrue(nutrition.lookup("합성  음식").isEmpty());
         var grams = nutrition.lookup("합성 음식").get(0);
         assertNull(grams.forInput(new FoodInput("합성 음식", "75", "mL", null)));
@@ -61,6 +63,18 @@ public class MealNutritionTest {
         Food drink = drinks.get(0).confirm(new FoodInput("합성 음료", "75.125", " ML ", null));
         assertDecimal("150.25", drink.nutrients().calories());
         assertEquals("mL", drink.unit());
+    }
+
+    @Test public void ranksExactThenPrefixThenOtherMatches() throws IOException {
+        var nutrition = catalog("STANDARD\tR-contains\t구운_두부\t\t\t2025-12-23\t100g"
+                        + "\t200\t\t\t\t\t\t\t\t",
+                "STANDARD\tR-prefix\t두부 조림\t\t\t2025-12-23\t100g"
+                        + "\t200\t\t\t\t\t\t\t\t",
+                "STANDARD\tR-exact\t두부\t\t\t2025-12-23\t100g"
+                        + "\t200\t\t\t\t\t\t\t\t");
+        assertEquals(java.util.List.of("R-exact", "R-prefix", "R-contains"),
+                nutrition.lookup("두부").stream().map(MealNutrition.Candidate::id).toList());
+        assertEquals("R-contains", nutrition.lookup("구운 두부").get(0).id());
     }
 
     @Test public void rejectsBadAssetRowsAndSurfacesLoadFailures() throws IOException {

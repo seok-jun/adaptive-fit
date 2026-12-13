@@ -68,11 +68,36 @@
     <item type="id" name="meal_resume" />
     <item type="id" name="meal_notice" />
     <item type="id" name="meal_retry" />
-    <string name="meal_nutrition_lookup">영양정보 대조</string>
+    <string name="meal_recent">최근 식사 복사</string>
+    <string name="meal_recent_title">복사한 식사</string>
+    <string name="meal_recent_item">%1$s · %2$s\n%3$s</string>
+    <string name="meal_recent_loading">최근 식사를 불러오는 중…</string>
+    <string name="meal_recent_empty">저장한 식사가 아직 없어요.</string>
+    <string name="meal_recent_failed">최근 식사를 불러오지 못했어요. 다시 시도해 주세요.</string>
+    <string name="meal_food_servings">인분</string>
+    <string name="meal_food_half">양을 절반으로</string>
+    <item type="id" name="meal_recent" />
+    <item type="id" name="meal_food_half" />
+
+    <string name="meal_nutrition_lookup">음식 검색 · 영양정보 대조</string>
+    <string name="meal_nutrition_edit">영양값 직접 입력</string>
+    <string name="meal_nutrition_apply">적용</string>
+    <string name="meal_nutrition_manual_portion">%1$s %2$s %3$s에 해당하는 값을 적어 주세요. 비워 둔 값은 미확인으로 남아요.</string>
+    <string name="meal_nutrition_manual_preview">직접 입력한 영양값 · %1$s</string>
+    <string name="meal_manual_calories">열량 (kcal)</string>
+    <string name="meal_manual_carbohydrate">탄수화물 (g)</string>
+    <string name="meal_manual_protein">단백질 (g)</string>
+    <string name="meal_manual_fat">지방 (g)</string>
+    <string name="meal_manual_value_error">0 이상의 수를 입력해 주세요.</string>
+    <item type="id" name="meal_nutrition_edit" />
+    <item type="id" name="meal_manual_calories" />
+    <item type="id" name="meal_manual_carbohydrate" />
+    <item type="id" name="meal_manual_protein" />
+    <item type="id" name="meal_manual_fat" />
     <string name="meal_nutrition_clear">대조 선택 해제</string>
     <string name="meal_nutrition_loading">기기에서 영양정보를 찾는 중…</string>
     <string name="meal_nutrition_failed">영양자료를 열지 못했어요. 직접 입력한 내용으로 저장할 수 있어요.</string>
-    <string name="meal_nutrition_no_match">같은 이름의 자료가 없어요. 직접 입력한 내용으로 저장할 수 있어요.</string>
+    <string name="meal_nutrition_no_match">검색 결과가 없어요. 입력한 이름으로 저장할 수 있어요.</string>
     <string name="meal_nutrition_choose">확인할 식품 자료 선택</string>
     <string name="meal_nutrition_candidate">%1$s\n%2$s · %3$s · 100 %4$s 기준</string>
     <string name="meal_nutrition_previous">전에 저장한 기준 자료</string>
