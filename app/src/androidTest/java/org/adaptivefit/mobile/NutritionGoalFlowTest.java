@@ -321,6 +321,25 @@ final class NutritionGoalFlowTest {
         }
         failWithoutMutation(damagedSchema, day, Files.readAllBytes(schemaPath.toPath()));
 
+        Context extraConstraint = isolated("purpose-uniqueness");
+        File constraintPath = NutritionGoalStore.path(extraConstraint);
+        require(NutritionGoalStore.write(extraConstraint, prior, TODAY, () -> prior) == SaveResult.SAVED,
+                "uniqueness fixture starts with a valid previous row of the same purpose");
+        try (SQLiteDatabase db = open(constraintPath, SQLiteDatabase.OPEN_READWRITE)) {
+            db.execSQL("CREATE UNIQUE INDEX unique_goal_purpose ON NUTRITION_GOALS(purpose)");
+        }
+        byte[] constrained = Files.readAllBytes(constraintPath.toPath());
+        require(NutritionGoalStore.readNextAfter(extraConstraint, prior.minusDays(1)).unreadable(),
+                "scheduled lookup rejects unsupported uniqueness");
+        failWithoutMutation(extraConstraint, future, constrained);
+        try (SQLiteDatabase db = open(constraintPath, SQLiteDatabase.OPEN_READONLY);
+             Cursor rows = db.rawQuery("SELECT effective_day, purpose, calories_kcal FROM nutrition_goals", null)) {
+            require(rows.moveToFirst() && rows.getLong(0) == prior.toEpochDay()
+                            && TODAY.purpose().name().equals(rows.getString(1))
+                            && TODAY.calories().toPlainString().equals(rows.getString(2)) && !rows.moveToNext(),
+                    "write and clear rejection preserve the previous date and its goal");
+        }
+
         Context badRows = isolated("rows");
         File rowPath = NutritionGoalStore.path(badRows);
         require(NutritionGoalStore.write(badRows, prior, EARLIER, () -> prior) == SaveResult.SAVED,

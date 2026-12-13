@@ -20,6 +20,8 @@ final class NutritionGoalStore {
     static final String DATABASE = "nutrition_goals.db";
     static final String TABLE = "nutrition_goals";
     private static final int VERSION = 1;
+    private static final String CREATE_TABLE = "CREATE TABLE " + TABLE + " (effective_day INTEGER PRIMARY KEY,"
+            + " purpose TEXT, calories_kcal TEXT, carbohydrate_g TEXT, protein_g TEXT, fat_g TEXT)";
     private static final String[] COLUMNS = {"effective_day", "purpose", "calories_kcal",
             "carbohydrate_g", "protein_g", "fat_g"};
     private static final String SELECT = "SELECT " + String.join(", ", COLUMNS) + " FROM " + TABLE;
@@ -89,7 +91,7 @@ final class NutritionGoalStore {
             File path = path(context);
             if (!path.exists()) return saveFirst(path, day, goal, today);
 
-            // Reject a malformed effective row before opening an existing database for writes.
+            // Reject an unsupported schema or malformed effective row before opening for writes.
             try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
                 requireSchema(db);
                 find(db, day, false);
@@ -149,23 +151,18 @@ final class NutritionGoalStore {
     }
 
     private static void create(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE " + TABLE + " (effective_day INTEGER PRIMARY KEY, purpose TEXT,"
-                + " calories_kcal TEXT, carbohydrate_g TEXT, protein_g TEXT, fat_g TEXT)");
+        db.execSQL(CREATE_TABLE);
         db.setVersion(VERSION);
     }
 
     private static void requireSchema(SQLiteDatabase db) {
         if (db.getVersion() != VERSION) throw malformed();
-        try (Cursor row = db.rawQuery("PRAGMA table_info(" + TABLE + ")", null)) {
-            int name = row.getColumnIndexOrThrow("name");
-            int type = row.getColumnIndexOrThrow("type");
-            int primary = row.getColumnIndexOrThrow("pk");
-            for (int i = 0; i < COLUMNS.length; i++) {
-                if (!row.moveToNext() || !COLUMNS[i].equals(row.getString(name))
-                        || !(i == 0 ? "INTEGER" : "TEXT").equals(row.getString(type))
-                        || row.getInt(primary) != (i == 0 ? 1 : 0)) throw malformed();
-            }
-            if (row.moveToNext()) throw malformed();
+        // The v1 table has no additional constraints, indexes or triggers that could affect other dates.
+        try (Cursor row = db.rawQuery(
+                "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE",
+                new String[]{TABLE})) {
+            if (!row.moveToFirst() || !"table".equals(row.getString(0)) || !TABLE.equals(row.getString(1))
+                    || !CREATE_TABLE.equals(row.getString(2)) || row.moveToNext()) throw malformed();
         }
     }
 
