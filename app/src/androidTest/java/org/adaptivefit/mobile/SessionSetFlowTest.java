@@ -333,6 +333,9 @@ public final class SessionSetFlowTest extends Instrumentation {
         String total = app.getString(R.string.result, kg, reps);
         View row = screen.ui(() -> find(root(), SetRecordView.class::isInstance));
         screen.revealInScrollViewport(row);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            check(screen.ui(row::isScreenReaderFocusable), "set card must be a screen reader stop");
+        }
         TextView status = label(title);
         if (name.equals("current")) {
             for (String word : new String[]{"종목", title.substring(title.indexOf('1'), title.indexOf('트') + 1)}) {

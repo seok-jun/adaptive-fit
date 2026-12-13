@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import android.content.Context;
+import android.os.Build;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.math.BigDecimal;
@@ -10,6 +11,8 @@ public final class SetRecordView extends LinearLayout {
     public SetRecordView(Context context, String label, BigDecimal kg, int count, int partial) {
         super(context);
         Foundation.card(this);
+        if (Build.VERSION.SDK_INT >= 28) setScreenReaderFocusable(true);
+        else setFocusable(true);
         TextView status = Foundation.text(context, R.style.FitBody, false);
         status.setTextColor(context.getColor(R.color.active));
         status.setText(label);
