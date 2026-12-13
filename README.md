@@ -7,7 +7,10 @@
 ## 종목·유산소 종류
 
 - **마이 → 종목·유산소 종류**에서 이름, 부위, 시작 무게와 목표 횟수(기본 10회)를 정해 웨이트 종목을 만듭니다. 종목을 숨기거나 같은 이름을 다시 표시할 수 있으며, 기존 기록과 부위 분류는 유지됩니다. 편집 중인 종목을 숨겼으면 운동 탭에서 **편집 중인 세트 이어서 입력**을 누릅니다.
-- 같은 화면에서 유산소 종류를 추가합니다. **새 유산소** 또는 미완료 유산소를 열고 종류와 실제 운동 시간(분)을 입력한 뒤 마칩니다. 이전 완료 기록에서 종류가 없으면 영수증에 **종류 없음**으로 표시됩니다.
+- 같은 화면에서 유산소 종류를 추가합니다. 운동 선택이나 종목 화면에서 **유산소 기록**을 누르고 종류와 실제 운동 시간(분)을 입력한 뒤 **기록 저장**을 누릅니다.
+- 종류나 시간 중 하나라도 입력했다면 **러닝 25분 이어서**처럼 입력한 값이 먼저 보입니다. **새로 입력**을 눌러도 취소하거나 뒤로 가면 기존 입력을 이어갈 수 있습니다. **버리고 새로 입력**을 누르면 이전 입력을 지우고 빈칸을 엽니다.
+- 교체에 실패하면 기존 입력을 이어서 열거나 화면 안내에 따라 다시 읽습니다. 시간을 저장하지 못했다는 안내가 나오면 화면을 떠나기 전에 다시 입력하거나 기록을 저장하세요. 앱을 강제 종료하면 마지막으로 저장된 값만 남습니다.
+- 이전 완료 기록에서 종류가 없으면 영수증에 **종류 없음**으로 표시됩니다.
 - **운동별 기록**에서 **유산소 전체**는 완료한 모든 종류에 걸친 기록, 일일 목표와 코칭 근거를 보여 줍니다. 종류 탭에서는 해당 종류의 실적을 보고, 예전의 미지정 실적은 **종류 없음**에서 확인합니다.
 
 ## 첫 사용자 요구
@@ -172,6 +175,22 @@ $adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
 대시보드 계측은 합성 데이터만 사용하는 API 36에서 실행한다. 각 실행 전 테스트 앱 데이터를 초기화하고 기기 테마를 맞춘다. `-e theme light` 또는 `-e theme dark`로 `org.adaptivefit.mobile.test/org.adaptivefit.mobile.DashboardHomeFlowTest`를 실행하면 앱 캐시의 `dashboard-home/`에 화면 이미지가 저장된다. 글꼴 크기를 200%로 설정한 실행에는 `-e font large`를 추가한다.
 
 내 정보·신체 계측은 합성 데이터 전용 기기에서 `adb shell am instrument -w -e phase fresh org.adaptivefit.mobile.test/org.adaptivefit.mobile.BodyProfileFlowTest`로 시작한다. `display`는 기기에 적용한 초기 테마·글꼴에 맞춰 `-e theme light|dark`와 200% 글꼴에서 `-e font large`를 지정한다. `-e recreate real`을 추가하면 러너가 직접 회전·테마를 전환하고 재생성을 확인한다. `beforeRestart`와 `afterRestart` 사이에는 합성 데이터를 유지하고 앱을 강제 종료한다. 화면 이미지는 앱 캐시의 `body-profile/`에 저장된다.
+
+### 미완료 유산소 입력 검증
+
+API 36 합성 데이터 전용 기기에 앱과 계측 APK를 설치합니다. 각 사례를 시작할 때만 앱 데이터를 초기화합니다. 아래 예시는 운동 선택에서 새 입력을 취소한 직후와 강제 종료 뒤의 러닝 25분 입력, 기존 러닝 20분 완료 기록과 합계를 대조합니다.
+
+```powershell
+$adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
+$runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.CardioDraftFlowTest"
+$scenario = "choiceCancel"
+& $adb shell am instrument -w -e phase beforeRestart -e scenario $scenario $runner
+& $adb shell am force-stop org.adaptivefit.mobile
+& $adb shell am instrument -w -e phase afterRestart -e scenario $scenario $runner
+```
+
+- 두 단계 모두 실행하는 사례는 운동 선택의 `choiceCancel`, `choiceBack`, `choiceFailure`, 종목 화면의 `exerciseCancel`, `exerciseBack`, `exerciseFailure`, 저장소 교체 실패 `directFailure`, 시간 저장 실패 `unsaved`입니다.
+- `beforeRestart`만 실행하는 사례는 저장소 경합 `direct`, 이전 저장 형식 `legacy2`부터 `legacy5`, 두 진입점의 `choice`와 `exercise`, 긴 이름과 접근성 노드를 확인하는 `matrix`입니다. `matrix`는 기기 크기와 테마, 글자 크기를 바꿔 각각 실행합니다. 화면 이미지는 앱 캐시의 `cardio-draft/`에 저장합니다.
 
 ### 실제 API 확인 (선택 · 해당 키 계정에 과금)
 

@@ -190,7 +190,7 @@ public final class FeedbackActivity extends AppThemeActivity {
                 pending.start();
             }
         } catch (RuntimeException failure) {
-            error(R.string.coaching_read_failed);
+            error("cardio".equals(mode) ? R.string.cardio_reopen : R.string.coaching_read_failed);
         }
     }
 
@@ -222,7 +222,7 @@ public final class FeedbackActivity extends AppThemeActivity {
         }
         String input = draft.minutes();
         layout();
-        label(getString(R.string.feedback_finish_cardio), true);
+        label(getString(R.string.feedback_new_cardio), true);
         DefaultCoachView daily = new DefaultCoachView(this, true);
         column.addView(daily);
         defaultCoach.bind(null, daily::show);
@@ -237,7 +237,7 @@ public final class FeedbackActivity extends AppThemeActivity {
         type.setMinimumHeight(Foundation.size(this, R.dimen.touch));
         int initial = 0;
         List<CardioTypes.Type> types = draft.types();
-        List<String> labels = cardioTypeLabels(types);
+        List<String> labels = cardioTypeLabels(this, types);
         for (int index = 0; index < types.size(); index++) {
             if (Objects.equals(draft.type(), types.get(index).id())) initial = index + 1;
         }
@@ -290,6 +290,7 @@ public final class FeedbackActivity extends AppThemeActivity {
         minutes.setRawInputType(InputType.TYPE_CLASS_NUMBER);
         minutes.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         minutes.setText(unsaved == null ? input : unsaved);
+        if (unsaved != null) minutes.setError(getString(R.string.cardio_minutes_unsaved));
         column.addView(minutes);
         minutes.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -297,10 +298,11 @@ public final class FeedbackActivity extends AppThemeActivity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 unsaved = s.toString();
                 try {
-                    workouts.editCardio(key, unsaved);
+                    workouts.editCardio(draft.key(), unsaved);
+                    minutes.setError(null);
                     unsaved = null;
                 } catch (RuntimeException failure) {
-                    minutes.setError(getString(R.string.coaching_save_failed));
+                    minutes.setError(getString(R.string.cardio_minutes_unsaved));
                 }
             }
         });
@@ -308,7 +310,7 @@ public final class FeedbackActivity extends AppThemeActivity {
             try {
                 int selected = type.getSelectedItemPosition();
                 Long selectedId = selected < 1 ? null : types.get(selected - 1).id();
-                id = workouts.finishCardio(key, unsaved, selectedId);
+                id = workouts.finishCardio(draft.key(), unsaved, selectedId);
                 unsaved = null;
                 mode = "receipt";
             } catch (WorkoutStore.CardioSelectionRequired missing) {
@@ -336,8 +338,8 @@ public final class FeedbackActivity extends AppThemeActivity {
         return true;
     }
 
-    private List<String> cardioTypeLabels(List<CardioTypes.Type> types) {
-        String prompt = getString(R.string.catalog_choose_cardio);
+    static List<String> cardioTypeLabels(Context context, List<CardioTypes.Type> types) {
+        String prompt = context.getString(R.string.catalog_choose_cardio);
         String promptKey = ExerciseCatalog.comparisonName(prompt);
         Set<String> names = new HashSet<>();
         for (CardioTypes.Type choice : types) names.add(ExerciseCatalog.comparisonName(choice.name()));
@@ -348,7 +350,7 @@ public final class FeedbackActivity extends AppThemeActivity {
             if (promptKey.equals(ExerciseCatalog.comparisonName(label))) {
                 int suffix = 2;
                 do {
-                    label = getString(R.string.catalog_cardio_distinct_name, choice.name(), suffix++);
+                    label = context.getString(R.string.catalog_cardio_distinct_name, choice.name(), suffix++);
                 } while (!names.add(ExerciseCatalog.comparisonName(label)));
             }
             labels.add(label);
