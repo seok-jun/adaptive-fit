@@ -373,8 +373,8 @@ public final class GoalAchievementFlowTest extends Instrumentation {
         }), "attached TalkBack summary");
         List<DashboardHomeAccessibility.Stop> stops = new ArrayList<>(List.of(
                 new DashboardHomeAccessibility.Stop(home.getString(R.string.home_record), true),
-                new DashboardHomeAccessibility.Stop(expected, false),
-                new DashboardHomeAccessibility.Stop(home.getString(R.string.home_volume), false)));
+                new DashboardHomeAccessibility.Stop(home.getString(R.string.home_volume), false),
+                new DashboardHomeAccessibility.Stop(expected, false)));
         stops.addAll(DashboardHomeAccessibility.tabs(app));
         DashboardHomeAccessibility.verify(getUiAutomation(), app, stops,
                 "goal-achievement-order-" + theme + (large ? "-200" : "") + ".txt");

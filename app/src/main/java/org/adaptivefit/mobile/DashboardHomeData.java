@@ -64,7 +64,11 @@ final class DashboardHomeData {
 
     record Totals(int activeDays, BigDecimal volume, long cardio) {}
 
-    record Volume(List<Day> days, Totals current, Totals previous, Map<String, ExerciseBodyPart> catalog) {}
+    record Volume(List<Day> days, Totals current, Totals previous, Map<String, ExerciseBodyPart> catalog) {
+        boolean hasComparison() { return previous.activeDays() > 0; }
+
+        long sets() { return days.stream().mapToLong(Day::sets).sum(); }
+    }
 
     record Consistency(Map<LocalDate, Day> days, Map<LocalDate, Integer> levels) {}
 

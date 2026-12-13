@@ -130,23 +130,21 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         ui(() -> {
             check(hasText(dashboard.findViewById(R.id.home_volume), target.getString(R.string.home_volume_empty)),
                     "empty state copy");
-            ViewGroup bars = dashboard.findViewById(R.id.home_volume_chart);
-            check(bars.getChildCount() == 7, "seven weekday labels");
-            for (int i = 0; i < 7; i++) {
-                ViewGroup cell = (ViewGroup) bars.getChildAt(i);
-                check(cell.getChildCount() == 2, "empty chart has no cardio value label");
-                check(samples(cell.getChildAt(0), R.color.chart_cell_edge) > 0, "empty plot baseline");
-                for (ExerciseBodyPart part : DashboardHomeData.PARTS) {
-                    check(samples(cell.getChildAt(0), part.colorResource) == 0, "empty plot has a category fill");
-                }
-            }
-            ViewGroup heat = heatWeeks();
-            check(heat.getChildCount() == 12, "twelve weeks");
-            View week = heat.getChildAt(0);
-            check(samples(week, R.color.chart_cell_edge) > 0, "empty cell outline");
-            for (int i = 1; i <= 4; i++) check(samples(week, DashboardHomeCharts.HEAT[i]) == 0, "empty heat fill");
+            check(dashboard.findViewById(R.id.home_volume_chart) == null
+                    && dashboard.findViewById(R.id.home_heatmap) == null
+                    && dashboard.findViewById(R.id.home_delta) == null
+                    && !dashboard.findViewById(R.id.home_balance).isShown()
+                    && !dashboard.findViewById(R.id.home_consistency).isShown()
+                    && currentDates().getChildCount() == 0, "fresh home skips empty charts, deltas and rows");
             check(text(R.id.home_goal).equals(target.getString(R.string.home_goal_unset)), "unset goal");
-            verifyA11y();
+            check(dashboard.findViewById(R.id.home_record).getHeight() >= Foundation.size(dashboard, R.dimen.touch),
+                    "first record button 48dp");
+            click(dashboard.findViewById(R.id.home_toggle_dates));
+            check(currentDates().getChildCount() == 7 && dashboard.findViewById(R.id.home_previous_week).isShown(),
+                    "all dates preserves empty history navigation");
+            click(dashboard.findViewById(R.id.home_previous_week));
+            check(rows().getChildCount() == 7 && rows().getChildAt(0).getTag().equals(MONDAY.minusWeeks(1)),
+                    "older dates are still available");
             return null;
         });
         check(before.equals(storage()) && requests.get() == 0, "empty launch changed storage or sent a request");
@@ -250,13 +248,13 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         try {
             awaitLoaded();
             ui(() -> {
-                check(text(R.id.home_days_metric).equals("2/7"), "malformed source hid workout days");
+                check(text(R.id.home_days_metric).equals("2일"), "malformed source hid workout days");
                 check(text(R.id.home_volume_metric).contains(number(1300)), "malformed source hid volume");
                 check(text(R.id.home_cardio_metric).contains("30"), "malformed source hid cardio");
                 check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0,
                         "malformed source hid heatmap activity");
-                TextView monday = (TextView) rows().findViewWithTag(MONDAY);
-                check(monday.getText().toString().contains("2세트 · 0분"), "malformed source hid date totals");
+                TextView monday = (TextView) currentDates().findViewWithTag(MONDAY);
+                check(monday.getText().toString().contains("2세트") && !monday.getText().toString().contains("0분"), "malformed source hid date totals");
                 String shares = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
                 check(findDescription(dashboard.findViewById(R.id.home_balance), shares),
                         "malformed source hid balance shares");
@@ -283,25 +281,33 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         ui(() -> {
             check(text(R.id.home_goal).equals(target.getString(R.string.home_goal_value,
                     target.getString(R.string.goal_growth))), "goal badge");
-            check(text(R.id.home_days_metric).equals("2/7"), "two workout days");
+            check(text(R.id.home_days_metric).equals("2일"), "two workout days");
             check(text(R.id.home_volume_metric).contains(number(1300)), "weekly volume");
             check(text(R.id.home_cardio_metric).contains("30"), "weekly cardio minutes");
             View volume = dashboard.findViewById(R.id.home_volume);
-            check(hasText(volume, target.getString(R.string.home_comparison, "0", "일")), "active day delta");
-            check(hasText(volume, target.getString(R.string.home_comparison, "+700", "kg×회")), "same-day volume delta");
-            check(hasText(volume, target.getString(R.string.home_comparison, "+10", "분")), "same-day cardio delta");
+            check(hasText(volume, target.getString(R.string.home_comparison, "0", "+700", "+10")),
+                    "same-day deltas in days, kg x reps, minutes");
+            View wednesday = dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY.plusDays(2));
+            View blank = ((ViewGroup) wednesday.getParent()).getChildAt(0);
+            check(samples(blank, R.color.chart_cell_edge) > 0, "empty plot baseline");
+            for (ExerciseBodyPart part : DashboardHomeData.PARTS) {
+                check(samples(blank, part.colorResource) == 0, "empty plot has a category fill");
+            }
+            check(heatWeeks().getChildCount() == 12
+                    && samples(heatWeeks().getChildAt(0), R.color.chart_cell_edge) > 0, "12 weeks and cell outlines");
             View monday = dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY);
             View plot = ((ViewGroup) monday.getParent()).getChildAt(0);
             check(samples(plot, R.color.chart_lower) > 0 && samples(plot, R.color.chart_chest) > 0,
                     "stacked Monday colors");
             check(plot.performClick(), "weekday bar click");
             String details = text(R.id.home_selected_volume);
-            check(details.contains("하체 800") && details.contains("가슴 500") && details.contains("유산소 0분"),
+            check(details.contains("하체 800") && details.contains("가슴 500") && !details.contains("유산소 0분"),
                     "selected Monday parts");
             click(dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY.plusDays(1)));
             check(text(R.id.home_selected_volume).contains("유산소 30분"), "selected Tuesday cardio");
             check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0, "high heatmap activity");
-            check(rows().getChildAt(2).getTag().equals(MONDAY.plusDays(2)), "default current week");
+            check(currentDates().getChildCount() == 2 && currentDates().getChildAt(0).getTag().equals(MONDAY)
+                    && currentDates().getChildAt(1).getTag().equals(MONDAY.plusDays(1)), "active dates first");
             check(!dashboard.findViewById(R.id.home_next_week).isEnabled(), "next week at upper bound");
             String balance = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
             check(findDescription(dashboard.findViewById(R.id.home_balance), balance), "current shares");
@@ -520,9 +526,9 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         AccessibilityNodeInfo node = week.createAccessibilityNodeInfo();
         check(node.getContentDescription() != null && node.isClickable() && week.getWidth() >= touch,
                 "attached heat week node is named, clickable and 48dp");
-        View row = rows().getChildAt(0);
+        View row = currentDates().getChildAt(0);
         node = row.createAccessibilityNodeInfo();
-        check(node.getContentDescription() != null && node.isClickable() && row.getHeight() >= touch,
+        check(node.getText() != null && node.isClickable() && row.getHeight() >= touch,
                 "attached date row is named, clickable and 48dp");
         View volume = dashboard.findViewById(R.id.home_volume);
         View consistency = dashboard.findViewById(R.id.home_consistency);
@@ -546,24 +552,28 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 new Stop(target.getString(R.string.home_resume, leg), true),
                 new Stop(target.getString(R.string.choose_exercise), true),
                 new Stop(target.getString(R.string.home_goal_value, target.getString(R.string.goal_growth)), false),
-                new Stop(target.getString(R.string.goal_achievement_title), false),
                 new Stop(target.getString(R.string.home_volume), false),
-                new Stop("2/7", false), new Stop(number(1300) + " kg×회", false), new Stop("30 분", false)));
+                new Stop("2일", false), new Stop("2세트", false), new Stop("30분", false),
+                new Stop(target.getString(large ? R.string.home_volume_value_large : R.string.home_volume_value, number(1300)), false),
+                new Stop(target.getString(R.string.home_all_dates), true),
+                new Stop(target.getString(R.string.records_open), true),
+                new Stop(date.format(MONDAY) + (large ? "\n" : " · ") + "2세트", true),
+                new Stop(date.format(MONDAY.plusDays(1)) + (large ? "\n" : " · ") + "30분", true)));
         visualOrder.add(new Stop(date.format(MONDAY) + " · 가슴", true));
-        for (int i = 1; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 유산소", true));
+        visualOrder.add(new Stop(date.format(MONDAY.plusDays(1)) + " · 유산소", true));
+        for (int i = 2; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 기록 없음", true));
+        visualOrder.add(new Stop(target.getString(R.string.goal_achievement_empty), false));
         visualOrder.add(new Stop(target.getString(R.string.home_consistency), false));
         visualOrder.add(new Stop(target.getString(R.string.home_heat_legend), false));
         for (int i = 11; i >= 0; i--) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " 시작 주 · ", true));
         visualOrder.add(new Stop(target.getString(R.string.home_previous_week), true));
         visualOrder.add(new Stop(target.getString(R.string.home_next_week), true));
-        for (int i = 0; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + "\n", true));
         visualOrder.add(new Stop(target.getString(R.string.home_balance), false));
         visualOrder.add(new Stop(target.getString(R.string.home_balance_summary, 2, 2), false));
         visualOrder.add(new Stop(target.getString(R.string.home_this_week) + " · ", false));
         visualOrder.add(new Stop("가슴 50%", true));
         visualOrder.add(new Stop("하체 50%", true));
         for (int i = 1; i < 4; i++) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " · ", false));
-        visualOrder.add(new Stop(target.getString(R.string.records_open), true));
         visualOrder.add(new Stop(target.getString(R.string.body_title), true));
         visualOrder.add(new Stop("AI 코치 OpenAI 저장된 모델, 추론 수준 기본값, 연결됨, 아직 코칭 기록이 없어요", false));
         visualOrder.add(new Stop(target.getString(R.string.coach_card_settings), true));
@@ -623,8 +633,10 @@ public final class DashboardHomeFlowTest extends Instrumentation {
 
     private void awaitLoaded() throws Exception {
         await(() -> dashboard.findViewById(R.id.home_exercise_reports_slot) != null
-                && rows() != null && rows().getChildCount() == 7 && rows().getHeight() > 0
-                && dashboard.findViewById(R.id.home_volume_chart).getHeight() > 0,
+                && rows() != null && currentDates() != null && dashboard.findViewById(R.id.home_record).getHeight() > 0
+                && (dashboard.findViewById(R.id.home_volume_chart) == null
+                        || dashboard.findViewById(R.id.home_volume_chart).getHeight() > 0)
+                && !hasText(dashboard.findViewById(R.id.home_balance), target.getString(R.string.home_loading)),
                 "all cards loaded");
     }
 
@@ -647,6 +659,8 @@ public final class DashboardHomeFlowTest extends Instrumentation {
     private ViewGroup heatWeeks() {
         return (ViewGroup) ((ViewGroup) dashboard.findViewById(R.id.home_heatmap)).getChildAt(0);
     }
+
+    private ViewGroup currentDates() { return dashboard.findViewById(R.id.home_current_dates); }
 
     private ViewGroup rows() { return dashboard.findViewById(R.id.home_date_rows); }
 

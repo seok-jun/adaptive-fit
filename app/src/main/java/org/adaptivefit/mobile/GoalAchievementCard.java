@@ -57,9 +57,10 @@ final class GoalAchievementCard extends LinearLayout {
         int last = weeks.size() - 1;
         GoalAchievement.Week current = weeks.get(last);
         GoalAchievement.Week previous = weeks.get(last - 1);
+        setVisibility(VISIBLE);
         if (current.average() == null) {
             title(this);
-            addText(R.style.FitBody, text(R.string.goal_achievement_empty), "goal_achievement_empty");
+            addText(R.style.FitLabel, text(R.string.goal_achievement_empty), "goal_achievement_gap");
         } else {
             showOverview(current);
             if (previous.average() != null) {
@@ -68,7 +69,7 @@ final class GoalAchievementCard extends LinearLayout {
             }
             showExercises(current.exercises());
         }
-        if (weeks.stream().anyMatch(week -> week.average() != null)) showTrend(weeks, previous, current, today);
+        showTrend(weeks, previous, current, today);
     }
 
     private void showOverview(GoalAchievement.Week current) {
@@ -147,6 +148,7 @@ final class GoalAchievementCard extends LinearLayout {
     }
 
     private void clearWithTitle() {
+        setVisibility(VISIBLE);
         removeAllViews();
         title(this);
     }
