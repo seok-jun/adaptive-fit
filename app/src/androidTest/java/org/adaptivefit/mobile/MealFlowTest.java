@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Context;
+import android.provider.Settings;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Rect;
@@ -22,10 +23,13 @@ import android.widget.TextView;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.TreeMap;
 
 import static org.adaptivefit.mobile.TabsMyPageFlowTest.require;
@@ -54,6 +58,9 @@ final class MealFlowTest {
             case "mealBeforeRestart" -> beforeRestart();
             case "mealAfterRestart" -> afterRestart();
             case "mealAfterDelete" -> afterDelete();
+            case "mealDailyStore" -> MealStoreFixture.verifyDaily(app);
+            case "mealDailyBeforeRestart" -> dailyBeforeRestart();
+            case "mealDailyAfterRestart" -> dailyAfterRestart();
             case "mealStore" -> {
                 MealStoreFixture.verify(app);
                 screenFailures();
@@ -241,7 +248,7 @@ final class MealFlowTest {
         pickDate(meal, R.id.meal_list_date, MOVED);
         awaitList(meal);
         require(runner.ui(() -> meal.findViewById(R.id.meal_item) == null
-                && textVisible(meal, app.getString(R.string.meal_empty))), "deleted meal absent after force stop");
+                && textVisible(meal, app.getString(R.string.meal_day_unrecorded))), "deleted meal absent after force stop");
         emptyStore();
     }
 
@@ -288,19 +295,196 @@ final class MealFlowTest {
                 && meal.findViewById(R.id.meal_editor) == null && meal.findViewById(R.id.meal_item) == null,
                 "external deletion closes stale editor and removes list item");
         awaitList(meal);
-        MealStoreFixture.exec(file, "PRAGMA user_version=2");
+        MealStoreFixture.exec(file, "PRAGMA user_version=" + (MealStore.VERSION + 1));
         try {
             click(meal, R.id.meal_today);
             runner.await(() -> textVisible(meal, app.getString(R.string.meal_load_failed))
                     && !meal.findViewById(R.id.meal_add).isEnabled() && meal.findViewById(R.id.meal_retry) != null,
                     "read errors have retry and disable writes");
-            require(runner.ui(() -> !textVisible(meal, app.getString(R.string.meal_empty))), "read error differs from empty");
+            require(runner.ui(() -> !textVisible(meal, app.getString(R.string.meal_day_unrecorded))), "read error differs from empty");
         } finally {
-            MealStoreFixture.exec(file, "PRAGMA user_version=1");
+            MealStoreFixture.exec(file, "PRAGMA user_version=" + MealStore.VERSION);
         }
         click(meal, R.id.meal_retry);
         awaitList(meal);
         emptyStore();
+    }
+
+    private void dailyBeforeRestart() throws Exception {
+        requireAirplaneMode();
+        MealActivity meal = openMeal();
+        awaitDayStatus(meal, R.string.meal_day_unrecorded);
+        File file = app.getDatabasePath(MealStore.DATABASE_NAME);
+        require(!file.exists() && runner.ui(() -> meal.findViewById(R.id.meal_day_totals) == null
+                && meal.findViewById(R.id.meal_mark_complete) == null), "empty day has no totals or completion write");
+        var product = new MealLog.Food("합성 제품", BigDecimal.ONE, "인분", "CATALOG",
+                new MealLog.Nutrients(new BigDecimal("0.005"), new BigDecimal("2.5"), BigDecimal.ZERO, null,
+                        new BigDecimal("2"), new BigDecimal("1.25"), new BigDecimal("0.6"),
+                        new BigDecimal("17.2"), new BigDecimal("3")),
+                new MealLog.Source("PRODUCT", "fixture", "product-1", "fixture-v1", BigDecimal.ONE,
+                        "인분", "https://example.test/product", null, null));
+        var manual = new MealLog.FoodInput("합성 직접 입력", "1", "인분", null).withManualNutrition(
+                new MealLog.Nutrients(new BigDecimal("0.005"), null, BigDecimal.ZERO, null,
+                        null, null, null, null, null));
+        store.create(0, new MealLog.Entry(MOVED, MealLog.Slot.LUNCH, List.of(product)),
+                ZoneId.of("Asia/Seoul"), Instant.parse("2025-03-07T03:00:00Z"));
+        store.create(1, new MealLog.Entry(MOVED, MealLog.Slot.DINNER, List.of(manual)),
+                ZoneId.of("UTC"), Instant.parse("2025-03-07T09:00:00Z"));
+        pickDate(meal, R.id.meal_list_date, MOVED);
+        awaitDayStatus(meal, R.string.meal_day_in_progress);
+        requireDate(meal, R.id.meal_list_date, MOVED);
+        assertDailyTotals(meal, false);
+
+        var beforeDraft = store.day(MOVED);
+        startEditor(meal);
+        editFood(meal, 0, "저장 전 입력", "9", "개");
+        runner.back();
+        runner.await(() -> meal.findViewById(R.id.meal_resume) != null
+                && meal.findViewById(R.id.meal_mark_complete) != null
+                && !meal.findViewById(R.id.meal_mark_complete).isEnabled(),
+                "hidden draft prevents completion");
+        assertDailyTotals(meal, false);
+        require(store.day(MOVED).equals(beforeDraft), "draft is absent from the persisted day");
+        click(meal, R.id.meal_cancel);
+        awaitList(meal);
+        require(store.day(MOVED).equals(beforeDraft), "cancelling a draft leaves the day unchanged");
+
+        saveAcrossLocalDateChange(meal);
+        var beforeCompletion = store.day(MOVED);
+        require(beforeCompletion.revision() == 3 && beforeCompletion.meals().size() == 3
+                && beforeCompletion.meals().get(0).entry().day().equals(MOVED)
+                && beforeCompletion.meals().get(0).zone().equals(ZoneId.of("Pacific/Kiritimati")),
+                "draft keeps the selected past date when the local date changes before save");
+        assertDailyTotals(meal, true);
+        showDailyDetails(meal);
+
+        completionFailures(meal, file, beforeCompletion);
+        require(store.markComplete(beforeCompletion.revision(), MOVED) == 4, "competing writer completes the day");
+        click(meal, R.id.meal_mark_complete);
+        awaitDayStatus(meal, R.string.meal_day_complete);
+        require(runner.ui(() -> textVisible(meal, app.getString(R.string.meal_day_changed)))
+                && store.day(MOVED).revision() == 4, "stale request displays the actual completed marker without rewriting it");
+
+        click(meal, R.id.meal_edit);
+        click(meal, R.id.meal_cancel);
+        awaitDayStatus(meal, R.string.meal_day_complete);
+        require(store.day(MOVED).revision() == 4, "cancelling an edit preserves explicit completion");
+        click(meal, R.id.meal_edit);
+        click(meal, R.id.meal_save);
+        awaitDayStatus(meal, R.string.meal_day_in_progress);
+        require(store.day(MOVED).revision() == 5, "same-date saved edit clears explicit completion");
+
+        runner.runOnMainSync(() -> {
+            View complete = meal.findViewById(R.id.meal_mark_complete);
+            require(complete.isEnabled(), "completion is available for a settled nonempty day");
+            complete.performClick();
+            complete.performClick();
+        });
+        awaitDayStatus(meal, R.string.meal_day_complete);
+        var completed = store.day(MOVED);
+        require(completed.revision() == 6 && completed.meals().equals(beforeCompletion.meals())
+                && completed.completion() == MealLog.DayCompletion.COMPLETE
+                && runner.ui(() -> meal.findViewById(R.id.meal_mark_complete) == null),
+                "touching completion twice commits once and preserves every meal");
+        assertDailyTotals(meal, true);
+    }
+
+    private void dailyAfterRestart() throws Exception {
+        requireAirplaneMode();
+        MealActivity meal = openMeal();
+        pickDate(meal, R.id.meal_list_date, MOVED);
+        awaitDayStatus(meal, R.string.meal_day_complete);
+        var snapshot = store.day(MOVED);
+        require(snapshot.revision() == 6 && snapshot.meals().size() == 3
+                && snapshot.completion() == MealLog.DayCompletion.COMPLETE
+                && snapshot.meals().get(2).entry().foods().get(0).source().dataId().equals("product-1"),
+                "restart reads the persisted completion, unchanged meals and source");
+        assertDailyTotals(meal, true);
+        showDailyDetails(meal);
+    }
+
+    private void saveAcrossLocalDateChange(MealActivity meal) throws Exception {
+        TimeZone original = TimeZone.getDefault();
+        Instant boundary = Instant.now();
+        ZoneId west = ZoneId.of("Etc/GMT+12");
+        ZoneId east = ZoneId.of("Pacific/Kiritimati");
+        require(MealLog.localDay(boundary, west).isBefore(MealLog.localDay(boundary, east)),
+                "synthetic zone change crosses a local date boundary");
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(west));
+            startEditor(meal);
+            editFood(meal, 0, "날짜 변경 뒤 저장", "1", "개");
+            requireDate(meal, R.id.meal_edit_date, MOVED);
+            TimeZone.setDefault(TimeZone.getTimeZone(east));
+            click(meal, R.id.meal_save);
+            awaitList(meal);
+            requireDate(meal, R.id.meal_list_date, MOVED);
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    private void completionFailures(MealActivity meal, File file, MealLog.Day before) throws Exception {
+        MealStoreFixture.exec(file, "CREATE TRIGGER fail_daily_completion BEFORE INSERT ON meal_day_completion "
+                + "BEGIN SELECT RAISE(ABORT,'fixture'); END");
+        try {
+            click(meal, R.id.meal_mark_complete);
+            runner.await(() -> textVisible(meal, app.getString(R.string.meal_write_failed)), "failed completion is reported");
+            awaitDayStatus(meal, R.string.meal_day_in_progress);
+            require(store.day(MOVED).equals(before), "failed INSERT preserves revision, marker and foods");
+        } finally {
+            MealStoreFixture.exec(file, "DROP TRIGGER fail_daily_completion");
+        }
+
+        MealStoreFixture.exec(file, "PRAGMA user_version=" + (MealStore.VERSION + 1));
+        try {
+            click(meal, R.id.meal_mark_complete);
+            runner.await(() -> textVisible(meal, app.getString(R.string.meal_write_check))
+                    && meal.findViewById(R.id.meal_retry) != null
+                    && meal.findViewById(R.id.meal_mark_complete) == null
+                    && meal.findViewById(R.id.meal_day_status) == null, "unreadable completion is unchecked");
+        } finally {
+            MealStoreFixture.exec(file, "PRAGMA user_version=" + MealStore.VERSION);
+        }
+        click(meal, R.id.meal_retry);
+        awaitDayStatus(meal, R.string.meal_day_in_progress);
+        require(store.day(MOVED).equals(before) && runner.ui(() -> meal.findViewById(R.id.meal_retry) == null
+                && meal.findViewById(R.id.meal_mark_complete).isEnabled()),
+                "retry reads the actual unmarked day at the unchanged revision without replaying the write");
+    }
+
+    private void assertDailyTotals(MealActivity meal, boolean unknownFood) throws Exception {
+        String coverage = unknownFood ? " · 부분 합계" : "";
+        String expected = String.join("\n", "열량 0.01 kcal" + coverage, "탄수화물 2.5 g · 부분 합계",
+                "단백질 0 g" + coverage, "지방 미확인");
+        require(runner.ui(() -> {
+            var values = (TextView) meal.findViewById(R.id.meal_day_totals);
+            return values != null && expected.contentEquals(values.getText());
+        }), "daily totals round once and distinguish zero, unknown and partial values");
+    }
+
+    private void showDailyDetails(MealActivity meal) throws Exception {
+        click(meal, R.id.meal_day_details);
+        AlertDialog details = activeDialog(meal);
+        require(runner.ui(() -> {
+            String message = ((TextView) details.findViewById(android.R.id.message)).getText().toString();
+            return List.of("당류 2 g · 부분 합계", "나트륨 17.2 mg · 부분 합계", "식이섬유 1.25 g · 부분 합계",
+                    "포화지방 0.6 g · 부분 합계", "콜레스테롤 3 mg · 부분 합계").stream().allMatch(message::contains);
+        }), "all five detail nutrients use their own coverage and unit");
+        runner.runOnMainSync(() -> details.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+        runner.waitForIdleSync();
+    }
+
+    private void awaitDayStatus(MealActivity meal, int status) throws Exception {
+        runner.await(() -> {
+            var label = (TextView) meal.findViewById(R.id.meal_day_status);
+            return label != null && app.getString(status).contentEquals(label.getText());
+        }, "daily status " + app.getString(status));
+    }
+
+    private void requireAirplaneMode() {
+        require(Settings.Global.getInt(app.getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1,
+                "daily flow requires its synthetic device to be offline");
     }
 
     private void verifyPrivateEditor(MealActivity meal) throws Exception {

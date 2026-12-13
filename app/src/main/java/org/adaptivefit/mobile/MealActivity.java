@@ -25,6 +25,7 @@ import android.widget.TextView;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -34,6 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
+import org.adaptivefit.mobile.MealIntake.Nutrient;
+import org.adaptivefit.mobile.MealLog.DayCompletion;
 import org.adaptivefit.mobile.MealLog.Entry;
 import org.adaptivefit.mobile.MealLog.Food;
 import org.adaptivefit.mobile.MealLog.FoodInput;
@@ -58,8 +61,8 @@ public final class MealActivity extends AppThemeActivity {
         boolean readFailed;
         long readGeneration;
         Notice notice;
-        Write pending;
-        Write unchecked;
+        Mutation pending;
+        Readback unchecked;
         MealActivity owner;
 
         void redraw() {
@@ -141,9 +144,13 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private record Notice(int message, LocalDate day) {}
-    private record Write(long id, long revision, Entry entry, ZoneId zone, Instant created, LocalDate origin) {
+    private sealed interface Mutation permits Write, Complete {}
+    private record Write(long id, long revision, Entry entry, ZoneId zone, Instant created, LocalDate origin)
+            implements Mutation {
         boolean deleting() { return entry == null; }
     }
+    private record Complete(LocalDate day, long revision) implements Mutation {}
+    private record Readback(Mutation request, Long savedRevision, boolean conflict) {}
 
     private Screen screen;
     private MealStore store;
@@ -393,14 +400,80 @@ public final class MealActivity extends AppThemeActivity {
         });
     }
 
+    private void completeDay(MealLog.Day snapshot) {
+        if (busy() || screen.unchecked != null || screen.draft != null || screen.listing != snapshot
+                || !screen.day.equals(snapshot.day()) || snapshot.meals().isEmpty()
+                || snapshot.completion() == DayCompletion.COMPLETE) return;
+        Screen target = screen;
+        MealStore database = store;
+        Complete request = new Complete(snapshot.day(), snapshot.revision());
+        target.pending = request;
+        target.notice = null;
+        long generation = ++target.readGeneration;
+        render();
+        DATABASE.execute(() -> {
+            Readback check;
+            try {
+                long savedRevision = database.markComplete(request.revision(), request.day());
+                check = new Readback(request, savedRevision, false);
+            } catch (RuntimeException failure) {
+                check = new Readback(request, null, failure instanceof MealStore.Conflict);
+            }
+            inspectCompletion(target, database, request, check, generation);
+        });
+    }
+
     private void checkWrite() {
         Screen target = screen;
         MealStore database = store;
-        Write request = target.unchecked;
+        Readback check = target.unchecked;
         target.unchecked = null;
-        target.pending = request;
+        target.pending = check.request();
+        long generation = ++target.readGeneration;
         render();
-        DATABASE.execute(() -> inspect(target, database, request, false));
+        DATABASE.execute(() -> {
+            if (check.request() instanceof Complete request) {
+                inspectCompletion(target, database, request, check, generation);
+            } else {
+                inspect(target, database, (Write) check.request(), false);
+            }
+        });
+    }
+
+    private static void inspectCompletion(Screen target, MealStore database, Complete request, Readback check,
+                                          long generation) {
+        MealLog.Day snapshot;
+        try {
+            snapshot = database.day(request.day());
+        } catch (RuntimeException failure) {
+            snapshot = null;
+        }
+        MealLog.Day result = snapshot;
+        MAIN.post(() -> {
+            if (target.pending != request || target.readGeneration != generation || !target.day.equals(request.day())) {
+                return;
+            }
+            target.pending = null;
+            target.listing = result;
+            if (result == null) {
+                target.unchecked = check;
+                target.notice = new Notice(R.string.meal_write_check, null);
+            } else {
+                target.notice = completionNotice(request, check, result);
+            }
+            target.redraw();
+        });
+    }
+
+    private static Notice completionNotice(Complete request, Readback check, MealLog.Day result) {
+        if (check.savedRevision() != null) {
+            if (check.savedRevision() == result.revision() && result.completion() == DayCompletion.COMPLETE) {
+                return null;
+            }
+        } else if (!check.conflict() && request.revision() == result.revision()) {
+            return new Notice(R.string.meal_write_failed, null);
+        }
+        return new Notice(R.string.meal_day_changed, null);
     }
 
     private static void inspect(Screen target, MealStore database, Write request, boolean conflict) {
@@ -415,7 +488,7 @@ public final class MealActivity extends AppThemeActivity {
             if (target.pending != request) return;
             target.pending = null;
             if (result == null) {
-                target.unchecked = request;
+                target.unchecked = new Readback(request, null, false);
                 target.notice = new Notice(R.string.meal_write_check, null);
                 target.redraw();
                 return;
@@ -506,9 +579,10 @@ public final class MealActivity extends AppThemeActivity {
             action(page, R.id.meal_recent, R.string.meal_recent, false, ready,
                     () -> chooseRecentMeal(recentStatus, generation));
         }
-        if (screen.listing == null) return;
-        if (screen.listing.meals().isEmpty()) label(page, getString(R.string.meal_empty));
-        for (Meal meal : screen.listing.meals()) {
+        MealLog.Day snapshot = screen.listing;
+        if (snapshot == null || !screen.day.equals(snapshot.day())) return;
+        dailySummary(page, snapshot);
+        for (Meal meal : snapshot.meals()) {
             LinearLayout card = card(page);
             card.setId(R.id.meal_item);
             TextView slot = Foundation.text(this, R.style.FitHeading, true);
@@ -525,6 +599,56 @@ public final class MealActivity extends AppThemeActivity {
             edit.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, edit.getText()));
             delete.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, delete.getText()));
         }
+    }
+
+    private void dailySummary(LinearLayout page, MealLog.Day snapshot) {
+        LinearLayout summary = card(page);
+        TextView heading = Foundation.text(this, R.style.FitHeading, true);
+        heading.setText(R.string.meal_day_summary);
+        add(summary, heading);
+        boolean empty = snapshot.meals().isEmpty();
+        boolean complete = snapshot.completion() == DayCompletion.COMPLETE;
+        int status = empty ? R.string.meal_day_unrecorded
+                : complete ? R.string.meal_day_complete : R.string.meal_day_in_progress;
+        label(summary, getString(status)).setId(R.id.meal_day_status);
+        if (empty) return;
+
+        MealIntake intake = MealIntake.from(snapshot);
+        String totals = TextUtils.join("\n", List.of(
+                intakeValue(intake, Nutrient.CALORIES, R.string.meal_nutrition_calories, "kcal"),
+                intakeValue(intake, Nutrient.CARBOHYDRATE, R.string.meal_nutrition_carbohydrate, "g"),
+                intakeValue(intake, Nutrient.PROTEIN, R.string.meal_nutrition_protein, "g"),
+                intakeValue(intake, Nutrient.FAT, R.string.meal_nutrition_fat, "g")));
+        label(summary, totals).setId(R.id.meal_day_totals);
+        action(summary, R.id.meal_day_details, R.string.meal_day_details, false, !busy(),
+                () -> showIntakeDetails(intake));
+        if (!complete) {
+            boolean enabled = screen.draft == null && !busy() && screen.unchecked == null && !screen.readFailed;
+            action(summary, R.id.meal_mark_complete, R.string.meal_mark_complete, false, enabled,
+                    () -> completeDay(snapshot));
+        }
+    }
+
+    private void showIntakeDetails(MealIntake intake) {
+        String values = TextUtils.join("\n", List.of(
+                intakeValue(intake, Nutrient.SUGAR, R.string.meal_nutrition_sugar, "g"),
+                intakeValue(intake, Nutrient.SODIUM, R.string.meal_nutrition_sodium, "mg"),
+                intakeValue(intake, Nutrient.FIBER, R.string.meal_nutrition_fiber, "g"),
+                intakeValue(intake, Nutrient.SATURATED_FAT, R.string.meal_nutrition_saturated_fat, "g"),
+                intakeValue(intake, Nutrient.CHOLESTEROL, R.string.meal_nutrition_cholesterol, "mg")));
+        present(new AlertDialog.Builder(this)
+                .setTitle(R.string.meal_day_details)
+                .setMessage(values)
+                .setPositiveButton(android.R.string.ok, null)
+                .create());
+    }
+
+    private String intakeValue(MealIntake intake, Nutrient nutrient, int label, String unit) {
+        MealIntake.Total total = intake.total(nutrient);
+        if (total.sum() == null) return getString(R.string.meal_day_unknown, getString(label));
+        String value = getString(R.string.meal_nutrition_value, getString(label),
+                decimal(total.sum().setScale(2, RoundingMode.HALF_UP)), unit);
+        return total.partial() ? getString(R.string.meal_day_partial, value) : value;
     }
 
     private void editor(LinearLayout page, Draft draft, ScrollView scroll) {
@@ -861,7 +985,8 @@ public final class MealActivity extends AppThemeActivity {
     private void status(LinearLayout page) {
         Notice notice = screen.notice;
         if (busy()) {
-            label(page, getString(R.string.meal_writing)).setId(R.id.meal_notice);
+            int writing = screen.pending instanceof Complete ? R.string.meal_day_writing : R.string.meal_writing;
+            label(page, getString(writing)).setId(R.id.meal_notice);
         } else {
             if (notice != null) {
                 String message = notice.day() == null ? getString(notice.message()) : getString(notice.message(), notice.day());
