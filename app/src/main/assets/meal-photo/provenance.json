@@ -1,0 +1,91 @@
+{
+  "source": "https://huggingface.co/Xenova/clip-vit-base-patch32",
+  "revision": "6b7c523703ae26e39be4b03774966f8571c7f523",
+  "license": "MIT",
+  "vision_model": {
+    "source_path": "onnx/vision_model_q4.onnx",
+    "bytes": 63642858,
+    "sha256": "0769eb1d2f6f68927bbfa6e5330df4c4c3c112f89cd43eae28baafa9e6bd34b4",
+    "input": "pixel_values",
+    "output": "image_embeds"
+  },
+  "text_model": {
+    "source_path": "onnx/text_model_q4.onnx",
+    "sha256": "e4ccd15d806b8af841a036884b42034535d58e04c52df00f56e73f72d3c166d5",
+    "input": "input_ids",
+    "output": "text_embeds"
+  },
+  "tokenizer": {
+    "source_path": "tokenizer.json",
+    "sha256": "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd"
+  },
+  "generation": {
+    "versions": {
+      "onnxruntime": "1.32.0",
+      "tokenizers": "0.23.3",
+      "numpy": "2.5.5"
+    },
+    "commands": [
+      "Download tokenizer.json and onnx/text_model_q4.onnx from converted_model at revision. Verify the input SHA-256 values.",
+      "tok = tokenizers.Tokenizer.from_file(\"tokenizer.json\")",
+      "session = onnxruntime.InferenceSession(\"text_model_q4.onnx\", providers=[\"CPUExecutionProvider\"])",
+      "rows = []",
+      "for prompt in provenance[\"prompts\"]:",
+      "    ids = numpy.asarray([tok.encode(prompt[\"text\"]).ids], dtype=numpy.int64)",
+      "    vector = session.run([\"text_embeds\"], {\"input_ids\": ids})[0].reshape(-1)",
+      "    rows.append(vector / numpy.linalg.norm(vector))",
+      "numpy.asarray(rows, dtype=\"<f4\").tofile(\"text-embeddings.bin\")"
+    ]
+  },
+  "prompts": [
+    {
+      "group": "food",
+      "text": "a photograph of a meal with cooked food on plates and in bowls ready to eat"
+    },
+    {
+      "group": "food",
+      "text": "a Korean meal with rice, soup and several banchan side dishes on the table"
+    },
+    {
+      "group": "label",
+      "text": "a close-up photograph of a printed nutrition facts table on food packaging"
+    },
+    {
+      "group": "label",
+      "text": "a grocery product nutrition label listing calories fat carbohydrate and protein"
+    },
+    {
+      "group": "private",
+      "text": "a photograph of a person or a visible human face"
+    },
+    {
+      "group": "private",
+      "text": "a photo of a personal identity card, passport or driver's license"
+    },
+    {
+      "group": "private",
+      "text": "a photo of a private document, identifying personal data on paper or a computer screen"
+    },
+    {
+      "group": "unrelated",
+      "text": "a photograph of an ordinary indoor room with furniture or an unrelated everyday object"
+    },
+    {
+      "group": "unrelated",
+      "text": "a photo of an outdoor scene, a street or nature with no meal"
+    },
+    {
+      "group": "blank",
+      "text": "a blurry or blank photograph"
+    }
+  ],
+  "embeddings": {
+    "file": "text-embeddings.bin",
+    "shape": [
+      10,
+      512
+    ],
+    "encoding": "little-endian normalized float32 rows with no header",
+    "sha256": "f5f95de24b251ca9ce0fb10c1160e9f132559c9027e88be4495a4aa67b023e07"
+  }
+}
