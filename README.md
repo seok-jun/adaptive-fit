@@ -56,6 +56,12 @@
 
 저장한 식사에는 음식별 영양값, 출처와 기준량, 확인된 환산 근거가 표시됩니다. 기기 내 조회에는 인터넷이나 API 키가 필요하지 않습니다. 공개된 [농촌진흥청 원재료 자료](https://www.data.go.kr/en/data/15100065/standard.do)와 [식품의약품안전처 가공식품 자료](https://www.data.go.kr/en/data/15100066/standard.do)의 일부를 앱에 포함합니다.
 
+음식 행의 **포장식품 입력**에서 바코드를 스캔하거나 영양성분표를 촬영합니다. 기기에 등록한 바코드는 저장한 제품을 보여 줍니다. 처음 보는 바코드나 읽기 어려운 라벨은 다시 촬영하거나 **포장값 직접 입력**으로 이어갈 수 있습니다. 카메라 권한을 거부한 뒤에도 직접 입력할 수 있습니다.
+
+제품명, 영양값의 기준량과 단위, 실제 먹은 양을 확인하세요. 기준이 1회 150 kcal이고 2회를 먹으면 300 kcal가 됩니다. 100 g당 값이라면 실제 먹은 g을 입력합니다. 흐리거나 어떤 열의 값인지 알 수 없는 숫자는 빈칸으로 둘 수 있습니다. 기존 제품 자료와 새 라벨을 비교할 때는 사용할 자료 하나를 고릅니다.
+
+**이번 식사에만 사용**은 현재 음식 행에만 적용됩니다. **이 제품을 바코드에 연결하고 사용**을 선택한 경우에만 기기에 바코드와 확인한 제품을 저장합니다. 바코드와 라벨은 기기에서 처리하며 사진과 판독 원문을 보관하거나 전송하지 않습니다. 제품 연결을 나중에 바꿔도 이전 식사의 영양값은 저장 당시 값으로 남습니다.
+
 **최근 식사 복사**에서 이전 식사를 고르면 현재 목록 날짜에 원래 끼니와 음식이 들어간 새 초안이 열립니다. 날짜, 끼니, 음식을 바꿀 수 있고 음식별 **양을 절반으로**를 누를 수 있습니다. 양을 바꾼 음식은 기준 자료를 다시 확인하거나 실제 양에 맞춰 값을 직접 적습니다. 저장하면 복사본이 추가되며 원래 식사는 그대로 남습니다.
 
 편집 중 탭을 옮기거나 뒤로 가면 식단 목록의 **이어서 입력**에서 초안을 열 수 있습니다. **취소**하면 편집을 시작한 날짜로 돌아갑니다. 앱 프로세스가 끝나면 저장 전 입력이 사라집니다. 확정한 식사는 기기에 보관되며 시간대가 바뀌어도 선택한 날짜에 표시됩니다.
@@ -319,6 +325,15 @@ API 36 합성 기기에 두 APK를 설치하고 화면 숫자판을 켭니다. �
 식단의 업데이트 검증은 합성 기기에 이전 APK로 만든 운동·신체 기록을 남긴 상태에서 앱과 계측 APK를 `install -r`로 교체해 진행합니다. 같은 기기와 앱 데이터에서 `-e phase mealUpgrade`, `-e phase mealBeforeRestart`, `-e phase mealAfterRestart`, `-e phase mealAfterDelete`, `-e phase mealStore` 순서로 같은 러너를 실행합니다. `mealBeforeRestart`와 `mealAfterRestart` 직후에는 `adb shell am force-stop org.adaptivefit.mobile`으로 앱을 종료합니다.
 
 식단 목표는 합성 기기의 비행기 모드에서 앱 데이터를 비우고 같은 러너의 `-e phase nutritionGoalBeforeRestart`로 시작합니다. 앱을 강제 종료한 뒤 데이터를 유지한 채 `-e phase nutritionGoalAfterRestart`를 실행합니다. 첫 저장 실패와 재시도, 목표 적용일과 해제, 식사 완료 후 비율, 기존 운동 목표 보존을 확인합니다.
+
+포장식품은 비행기 모드인 별도 API 36 합성 기기에 앱과 계측 APK를 설치한 뒤 검사합니다. 카메라 권한을 부여하지 않은 빈 앱 데이터로 `beforeRestart`를 실행합니다. 앱을 강제 종료한 뒤 같은 데이터를 유지하고 `afterRestart`를 실행합니다. 합성 바코드 해독 성공·실패, 유효 해독의 미등록 수, 한글 OCR의 필드별 정확·오답·미확인 수와 흐린 라벨의 보류 수가 계측 결과에 표시됩니다. 병합된 manifest의 외부 전송 경계는 `LocalOnlyManifestTest`에서도 확인합니다.
+
+```powershell
+$runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.PackagedFoodFlowTest"
+& $adb -s $serial shell am instrument -w -e phase beforeRestart $runner
+& $adb -s $serial shell am force-stop org.adaptivefit.mobile
+& $adb -s $serial shell am instrument -w -e phase afterRestart $runner
+```
 
 
 ### 운동 선택과 직접 추가 검증
