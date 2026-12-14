@@ -11,6 +11,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,6 +23,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.InputStream;
 import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -80,6 +83,8 @@ public final class MealPhotoFlowTest extends Instrumentation {
             } else {
                 stage = "local document permission and pixels";
                 images();
+                stage = "queued, held and racing local document cancellation";
+                cancelDocumentReads();
                 stage = "durable HMAC quota";
                 quota();
                 stage = "fake provider wire and settings races";
@@ -112,11 +117,11 @@ public final class MealPhotoFlowTest extends Instrumentation {
         String pkg = "com.google.android.providers.media.module";
         var local = new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "image:7");
         AtomicInteger opened = new AtomicInteger(), inspected = new AtomicInteger();
-        MealPhotoGate.Inspect inspect = () -> {
+        MealPhotoGate.Inspect inspect = signal -> {
             inspected.incrementAndGet();
             return new MealPhotoGate.Metadata("image/jpeg", false, jpeg.length);
         };
-        MealPhotoGate.Stream stream = () -> {
+        MealPhotoGate.Stream stream = signal -> {
             opened.incrementAndGet();
             return new ByteArrayInputStream(jpeg);
         };
@@ -126,18 +131,18 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 new MealPhotoGate.DocumentOrigin(media, pkg, false, true, "image:7"),
                 new MealPhotoGate.DocumentOrigin(media, pkg, true, false, "image:7"),
                 new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "cloud:7"))) {
-            ioFailure(() -> MealPhotoGate.readLocal(remote, inspect, stream));
+            ioFailure(() -> MealPhotoGate.readLocal(remote, new MealPhotoGate.Read(), inspect, stream));
         }
-        ioFailure(() -> MealPhotoGate.readLocal(local, () -> new MealPhotoGate.Metadata("image/jpeg", true, jpeg.length), stream));
-        ioFailure(() -> MealPhotoGate.readLocal(local,
-                () -> new MealPhotoGate.Metadata("image/jpeg", false, MealPhotoImage.MAX_SOURCE + 1L), stream));
+        ioFailure(() -> MealPhotoGate.readLocal(local, new MealPhotoGate.Read(), signal -> new MealPhotoGate.Metadata("image/jpeg", true, jpeg.length), stream));
+        ioFailure(() -> MealPhotoGate.readLocal(local, new MealPhotoGate.Read(),
+                signal -> new MealPhotoGate.Metadata("image/jpeg", false, MealPhotoImage.MAX_SOURCE + 1L), stream));
         check(opened.get() == 0 && inspected.get() == 0 && http.opened.isEmpty(), "untrusted sources do not open");
-        try (MealPhotoImage image = MealPhotoGate.readLocal(local, inspect, stream)) {
+        try (MealPhotoImage image = MealPhotoGate.readLocal(local, new MealPhotoGate.Read(), inspect, stream)) {
             check(opened.get() == 1 && inspected.get() == 1, "registered local document opens once");
             // A second URI/ID and an added GPS EXIF IFD on the exact same source JPEG.
             var samePixels = new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "image:8");
-            try (MealPhotoImage withExif = MealPhotoGate.readLocal(samePixels, inspect,
-                    () -> new ByteArrayInputStream(gps(jpeg)))) {
+            try (MealPhotoImage withExif = MealPhotoGate.readLocal(samePixels, new MealPhotoGate.Read(), inspect,
+                    signal -> new ByteArrayInputStream(gps(jpeg)))) {
                 check(Arrays.equals(image.fingerprint, withExif.fingerprint), "same pixels share the same identity");
                 check(Arrays.equals(image.jpeg, withExif.jpeg) && !hasExif(withExif.jpeg), "only fresh JPEG is sent");
             }
@@ -149,6 +154,97 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     "bundled ONNX model and derived vectors run on device");
         }
         check(http.opened.isEmpty(), "no external request for gallery, classifier, or unconfirmed photo");
+    }
+
+    private void cancelDocumentReads() throws Exception {
+        var source = new MealPhotoGate.DocumentOrigin("com.android.providers.media.documents",
+                "com.google.android.providers.media.module", true, true, "image:9");
+        var metadata = new MealPhotoGate.Metadata("image/jpeg", false, -1);
+        MealPhotoGate.Stream neverOpen = signal -> { throw new AssertionError("opened cancelled document"); };
+        int sends = http.opened.size();
+
+        var queued = new MealPhotoGate.Read();
+        CountDownLatch schedule = new CountDownLatch(1);
+        FutureTask<MealPhotoImage> queuedWorker = work(() -> {
+            await(schedule);
+            return MealPhotoGate.readLocal(source, queued,
+                    signal -> { throw new AssertionError("queried cancelled queued document"); }, neverOpen);
+        });
+        queued.cancel();
+        schedule.countDown();
+        denied(queuedWorker);
+
+        var querying = new MealPhotoGate.Read();
+        CountDownLatch queried = new CountDownLatch(1), queryCancelled = new CountDownLatch(1);
+        FutureTask<MealPhotoImage> queryWorker = work(() -> MealPhotoGate.readLocal(source, querying, signal -> {
+            signal.setOnCancelListener(queryCancelled::countDown);
+            queried.countDown();
+            await(queryCancelled);
+            check(signal.isCanceled(), "query receives the selection cancellation");
+            return metadata;
+        }, neverOpen));
+        await(queried);
+        querying.cancel();
+        denied(queryWorker);
+
+        var opening = new MealPhotoGate.Read();
+        CountDownLatch enteredOpen = new CountDownLatch(1), releaseOpen = new CountDownLatch(1);
+        AtomicInteger unopenedClose = new AtomicInteger();
+        FutureTask<MealPhotoImage> openingWorker = work(() -> MealPhotoGate.readLocal(source, opening,
+                signal -> metadata, signal -> {
+                    enteredOpen.countDown();
+                    await(releaseOpen);
+                    check(signal.isCanceled(), "descriptor open receives the same selection cancellation");
+                    return new InputStream() {
+                        @Override public int read() {
+                            throw new AssertionError("read descriptor returned after cancellation");
+                        }
+                        @Override public void close() { unopenedClose.incrementAndGet(); }
+                    };
+                }));
+        try {
+            await(enteredOpen);
+            opening.cancel();
+        } finally {
+            releaseOpen.countDown();
+        }
+        denied(openingWorker);
+        check(unopenedClose.get() == 1, "descriptor acquired after cancellation closes before read");
+
+        var streaming = new MealPhotoGate.Read();
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        CountDownLatch blocked = new CountDownLatch(1);
+        AtomicInteger streamCloses = new AtomicInteger();
+        // The write end stays open after the partial payload, so only closing the read end frees the worker.
+        try (var writer = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+            writer.write(new byte[]{1, 2, 3});
+            FutureTask<MealPhotoImage> readingWorker = work(() -> MealPhotoGate.readLocal(source, streaming,
+                    signal -> metadata, signal -> new FilterInputStream(new ParcelFileDescriptor.AutoCloseInputStream(pipe[0])) {
+                        private boolean started;
+                        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                            if (started) blocked.countDown();
+                            started = true;
+                            return super.read(bytes, offset, length);
+                        }
+                        @Override public void close() throws IOException {
+                            streamCloses.incrementAndGet();
+                            super.close();
+                        }
+                    }));
+            await(blocked);
+            streaming.cancel();
+            denied(readingWorker);
+            check(streamCloses.get() == 1, "held Android pipe read aborted and exact stream closed once");
+        } finally {
+            streaming.cancel();
+        }
+
+        // A new selection uses an independent signal and stream.
+        try (MealPhotoImage next = MealPhotoGate.readLocal(source, new MealPhotoGate.Read(),
+                signal -> metadata, signal -> new ByteArrayInputStream(generatedJpeg()))) {
+            check(next.jpeg.length > 0 && http.opened.size() == sends,
+                    "replacement local read succeeds without an external request");
+        }
     }
 
     private static byte[] generatedJpeg() {
@@ -478,7 +574,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
         for (MealPhotoClassifier.Decision decision : MealPhotoClassifier.Decision.values()) {
             MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity.launch(app, 1)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(jpeg));
+            MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(jpeg), () -> true);
             try {
                 acceptFixture(photo, selection, accept,
                         build.newInstance(image, decision, chosen, MealPhotoQuota.Status.AVAILABLE));
@@ -491,7 +587,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     AtomicReference<View> stale = new AtomicReference<>();
                     runOnMainSync(() -> stale.set(photo.findViewById(previousAction)));
                     click(photo, R.id.meal_photo_choose_again);
-                    MealPhotoImage replacement = MealPhotoImage.document(new ByteArrayInputStream(jpeg));
+                    MealPhotoImage replacement = MealPhotoImage.document(new ByteArrayInputStream(jpeg), () -> true);
                     acceptFixture(photo, selection, accept, build.newInstance(replacement,
                             MealPhotoClassifier.Decision.CONFIRM_FOOD, chosen, MealPhotoQuota.Status.AVAILABLE));
                     runOnMainSync(() -> stale.get().performClick());

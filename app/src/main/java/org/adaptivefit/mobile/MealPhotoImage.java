@@ -16,10 +16,12 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 final class MealPhotoImage implements AutoCloseable {
     static final int MAX_JPEG = 1_572_864;
@@ -38,15 +40,18 @@ final class MealPhotoImage implements AutoCloseable {
         this.fingerprint = fingerprint;
     }
 
-    static MealPhotoImage document(InputStream stream) throws IOException {
+    static MealPhotoImage document(InputStream stream, BooleanSupplier current) throws IOException {
         try (Buffer raw = new Buffer()) {
             byte[] chunk = new byte[16_384];
             try {
-                for (int count; (count = stream.read(chunk)) != -1;) {
+                while (current.getAsBoolean()) {
+                    int count = stream.read(chunk);
+                    if (!current.getAsBoolean()) break;
+                    if (count == -1) return decode(raw, null);
                     if (count > MAX_SOURCE - raw.size()) throw new IOException();
                     raw.write(chunk, 0, count);
                 }
-                return decode(raw, null);
+                throw new InterruptedIOException();
             } finally {
                 Arrays.fill(chunk, (byte) 0);
             }

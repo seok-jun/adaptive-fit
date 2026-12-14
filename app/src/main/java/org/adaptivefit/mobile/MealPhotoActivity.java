@@ -32,6 +32,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 @SuppressWarnings("deprecation") // Same in-memory preview API as PackagedFoodActivity.
 public final class MealPhotoActivity extends AppThemeActivity {
@@ -44,7 +45,25 @@ public final class MealPhotoActivity extends AppThemeActivity {
 
     private record Prepared(MealPhotoImage image, MealPhotoClassifier.Decision decision,
                             MealPhotoProvider.Connection connection, MealPhotoQuota.Status quota) {}
-    private interface Source { MealPhotoImage read() throws IOException; }
+    private interface Reader { MealPhotoImage read() throws IOException; }
+    private record Source(Reader reader, Runnable cancel) {}
+
+    private record CameraFrame(AtomicReference<byte[]> bytes, int width, int height, int rotation) {
+        MealPhotoImage read() throws IOException {
+            byte[] pixels = bytes.getAndSet(null);
+            if (pixels == null) throw new IOException();
+            try {
+                return MealPhotoImage.camera(pixels, width, height, rotation);
+            } finally {
+                Arrays.fill(pixels, (byte) 0);
+            }
+        }
+
+        void cancel() {
+            byte[] pixels = bytes.getAndSet(null);
+            if (pixels != null) Arrays.fill(pixels, (byte) 0);
+        }
+    }
 
     LinearLayout page;
     private ImageView previewImage;
@@ -58,6 +77,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
     private volatile long selection;
     private long request, previewDeadline;
     private Prepared prepared;
+    private Source reading;
     private MealPhotoProvider.Attempt sending;
     private Runnable deadline;
     private MealPhotoReview review;
@@ -164,7 +184,8 @@ public final class MealPhotoActivity extends AppThemeActivity {
             return;
         }
         Context app = getApplicationContext();
-        analyze(() -> MealPhotoGate.readLocal(app, uri));
+        var read = new MealPhotoGate.Read();
+        analyze(new Source(() -> MealPhotoGate.readLocal(app, uri, read), read::cancel));
     }
 
     private void cameraPage() {
@@ -264,13 +285,8 @@ public final class MealPhotoActivity extends AppThemeActivity {
                     if (pixels != null) Arrays.fill(pixels, (byte) 0);
                     return;
                 }
-                analyze(() -> {
-                    try {
-                        return MealPhotoImage.camera(pixels, width, height, orientation);
-                    } finally {
-                        Arrays.fill(pixels, (byte) 0);
-                    }
-                });
+                var frame = new CameraFrame(new AtomicReference<>(pixels), width, height, orientation);
+                analyze(new Source(frame::read, frame::cancel));
             });
         } catch (RuntimeException failed) {
             options(R.string.meal_photo_camera_failed);
@@ -287,6 +303,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
 
     private void analyze(Source source) {
         stop();
+        reading = source;
         show(R.string.meal_photo_checking, true);
         manual();
         long token = selection;
@@ -296,7 +313,8 @@ public final class MealPhotoActivity extends AppThemeActivity {
             MealPhotoImage image = null;
             boolean handedOff = false;
             try {
-                image = source.read();
+                if (selection != token) return;
+                image = source.reader().read();
                 if (selection != token) return;
                 MealPhotoClassifier.Decision decision = MealPhotoClassifier.classify(app.getAssets(), image.bitmap,
                         () -> selection == token);
@@ -328,6 +346,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
             return;
         }
         clearTimeout();
+        reading = null;
         prepared = result;
         if (result.decision() == MealPhotoClassifier.Decision.LABEL) {
             stop();
@@ -459,6 +478,9 @@ public final class MealPhotoActivity extends AppThemeActivity {
 
     private void stop() {
         selection++;
+        Source source = reading;
+        reading = null;
+        if (source != null) source.cancel().run();
         clearTimeout();
         releaseCamera();
         surface = null;
