@@ -91,10 +91,10 @@ public final class MealPhotoHistoryTest {
     }
 
     @Test public void photoCorrectionRanksEligibleMealsAndDoesNotQualifyUnrelatedMeals() {
-        Food marker = MealActivity.photoSource(gram("두부부침"), true);
+        Food marker = corrected(gram("두부부침"));
         var ordinary = meal(3, DAY, gram("두부부침"), gram("현미밥"));
         var olderCorrected = meal(2, DAY.minusDays(1), marker, gram("귀리"));
-        var unrelatedCorrected = meal(4, DAY, MealActivity.photoSource(gram("달걀"), true), gram("귀리"));
+        var unrelatedCorrected = meal(4, DAY, corrected(gram("달걀")), gram("귀리"));
         List<Candidate> photo = List.of(photo("두부부침"), photo("현미밥"));
         assertEquals(olderCorrected, new MealPhotoHistory(List.of(unrelatedCorrected, ordinary, olderCorrected), photo)
                 .suggestion().meal());
@@ -107,7 +107,7 @@ public final class MealPhotoHistoryTest {
 
     @Test public void wholeSelectionDeduplicatesProtectsAndKeepsActualUnitsWithoutLineage() {
         Food protectedFood = food("합성 수프", "200", "mL", Basis.UNSPECIFIED);
-        Food confirmed = MealActivity.photoSource(food("두부부침", "1.5", "인분", Basis.UNSPECIFIED), true);
+        Food confirmed = corrected(food("두부부침", "1.5", "인분", Basis.UNSPECIFIED));
         var result = MealPhotoHistory.wholeMeal(meal(1, DAY, protectedFood,
                 confirmed, gram("두부·부침"), food("귀리", "40", "g", Basis.DRY)),
                 Set.of(MealPhotoHistory.key("합성-수프")), 1);
@@ -158,6 +158,12 @@ public final class MealPhotoHistoryTest {
     private static Meal meal(long id, LocalDate day, Food... foods) {
         return new Meal(id, new MealLog.Entry(day, MealLog.Slot.BREAKFAST, List.of(foods)),
                 ZoneOffset.UTC, Instant.EPOCH);
+    }
+
+    private static Food corrected(Food food) {
+        var source = new MealLog.Source(null, null, null, null, null, null, null,
+                MealPhotoResult.CONFIRMED, MealPhotoResult.CORRECTED);
+        return new Food(food.name(), food.amount(), food.unit(), food.method(), food.nutrients(), source, food.basis());
     }
 
     private static Food gram(String name) {

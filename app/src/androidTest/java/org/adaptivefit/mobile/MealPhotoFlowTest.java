@@ -54,6 +54,15 @@ public final class MealPhotoFlowTest extends Instrumentation {
             {"name":"조리유","kind":"oil","grams":8,"unsureName":false,"unsureAmount":true,"highImpact":true}]}
             """;
 
+    private static final String HISTORY_ROWS = """
+            {"rows":[
+              {"name":"두부부침","kind":"food","grams":75,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"현미밥","kind":"food","grams":80,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"고추장","kind":"sauce","grams":8,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"두부 부침","kind":"food","grams":12,"unsureName":false,"unsureAmount":false,"highImpact":false}
+            ]}
+            """;
+
     private Context app;
     private String phase, stage;
     private FakeHttp http;
@@ -86,6 +95,8 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 historyReview();
                 stage = "existing edit and copy request use the intended history target";
                 historyRequestContext();
+                stage = "standalone review refresh after history revision changes";
+                historyStaleRevision();
                 stage = "history read failure and manual exit";
                 historyFallback();
             } else if ("historyAfterRestart".equals(phase)) {
@@ -268,7 +279,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
         Canvas canvas = new Canvas(bitmap);
         canvas.drawColor(Color.WHITE);
         Paint paint = new Paint();
-        paint.setColor(variant == 0 ? Color.RED : Color.rgb(100 * variant, 23, 81));
+        paint.setColor(variant == 0 ? Color.RED : Color.rgb(50 * variant, 23, 81));
         canvas.drawRect(0, 0, 75, 120, paint);
         paint.setColor(Color.GREEN);
         canvas.drawCircle(240, 70, 56, paint);
@@ -650,15 +661,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
 
     private void historyReview() throws Exception {
         CoachSettings.save(app, CoachModels.Vendor.OPENAI, OPEN, null, List.of(), false, SYNTHETIC);
-        String reply = """
-                {"rows":[
-                  {"name":"두부부침","kind":"food","grams":75,"unsureName":false,"unsureAmount":false,"highImpact":false},
-                  {"name":"현미밥","kind":"food","grams":80,"unsureName":false,"unsureAmount":false,"highImpact":false},
-                  {"name":"고추장","kind":"sauce","grams":8,"unsureName":false,"unsureAmount":false,"highImpact":false},
-                  {"name":"두부 부침","kind":"food","grams":12,"unsureName":false,"unsureAmount":false,"highImpact":false}
-                ]}
-                """;
-        http.script(exchange -> FakeHttp.Answer.ok(openAiReply(reply)));
+        http.script(exchange -> FakeHttp.Answer.ok(openAiReply(HISTORY_ROWS)));
         try (MealStore store = new MealStore(app)) {
             long before = store.day(HISTORY_DAY).revision();
             var sauce = new MealLog.Food("스리라차", new BigDecimal("22"), "mL", "MANUAL", MealLog.Nutrients.UNKNOWN,
@@ -746,18 +749,6 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     waitFor(() -> "40".equals(fieldText(photo, R.id.meal_photo_review_amount, 1)),
                             "explicit dry history keeps actual grams");
 
-                    click(photo, R.id.meal_photo_history_meal);
-                    CountDownLatch stale = holdHistory();
-                    try {
-                        pressPhotoDialog(photo, AlertDialog.BUTTON_POSITIVE);
-                        store.markComplete(baseline.revision(), HISTORY_DAY.minusDays(1));
-                    } finally {
-                        stale.countDown();
-                    }
-                    long latest = store.day(HISTORY_DAY).revision();
-                    waitFor(() -> reviewRevision(photo) == latest, "latest database revision triggers refreshed suggestion");
-                    check("직접 소스".equals(fieldText(photo, R.id.meal_photo_review_name, 2)), "stale whole choice kept review");
-
                     clickText(photo, app.getString(R.string.meal_food_add));
                     choosePhotoItem(photo, 0);
                     setField(photo, R.id.meal_photo_review_name, 4, "직접추가오이");
@@ -780,7 +771,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
                             && "인분".equals(fieldText(editor, R.id.meal_food_unit, 1))
                             && "mL".equals(fieldText(editor, R.id.meal_food_unit, 3)), "actual mixed units and protected row");
                     check(store.day(HISTORY_DAY).meals().equals(baseline.meals())
-                            && store.day(HISTORY_DAY).revision() == latest, "meal data and intake are unchanged before save");
+                            && store.day(HISTORY_DAY).revision() == baseline.revision(), "meal data and intake are unchanged before save");
                     click(editor, R.id.meal_save);
                     waitFor(() -> store.day(HISTORY_DAY).meals().size() == baseline.meals().size() + 1,
                             "explicit save publishes the meal");
@@ -868,6 +859,36 @@ public final class MealPhotoFlowTest extends Instrumentation {
             waitFor(() -> visible(editor, R.id.meal_cancel), "manual photo exit returns to same editor");
         } finally {
             runOnMainSync(photo::finish);
+        }
+    }
+
+    private void historyStaleRevision() throws Exception {
+        http.script(exchange -> FakeHttp.Answer.ok(openAiReply(HISTORY_ROWS)));
+        MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity
+                .launch(app, 1, HISTORY_DAY, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try (MealStore store = new MealStore(app)) {
+            sendFixture(photo, 3);
+            waitFor(() -> visible(photo, R.id.meal_photo_history_meal), "history before revision changes");
+            setField(photo, R.id.meal_photo_review_name, 2, "검토 중 이름 편집");
+            click(photo, R.id.meal_photo_history_meal);
+            int approvals = approvalCount(), requests = http.opened.size();
+            CountDownLatch stale = holdHistory();
+            try {
+                pressPhotoDialog(photo, AlertDialog.BUTTON_POSITIVE);
+                store.markComplete(store.day(HISTORY_DAY).revision(), HISTORY_DAY.minusDays(1));
+            } finally {
+                stale.countDown();
+            }
+            long latest = store.day(HISTORY_DAY).revision();
+            waitFor(() -> reviewRevision(photo) == latest, "latest database revision triggers refreshed suggestion");
+            check("검토 중 이름 편집".equals(fieldText(photo, R.id.meal_photo_review_name, 2)),
+                    "stale whole choice kept the current review");
+            check(approvalCount() == approvals && http.opened.size() == requests,
+                    "revision change and refresh use no additional approval or request");
+            click(photo, R.id.meal_photo_manual);
+        } finally {
+            runOnMainSync(photo::finish);
+            http.script(this::reply);
         }
     }
 
