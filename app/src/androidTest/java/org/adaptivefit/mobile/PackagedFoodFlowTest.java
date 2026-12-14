@@ -158,6 +158,7 @@ public final class PackagedFoodFlowTest extends Instrumentation {
 
         stage = "known barcode compare, conflict, failed writes, and separate mapping replacement";
         checkRegisteredReplacement(editor, barcode, labelFood);
+        rescanFallback(editor, barcode);
 
         stage = "stored fractional label and exact decimal provenance";
         click(editor, R.id.meal_add);
@@ -351,6 +352,25 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         check(meals.day(TODAY).meals().size() == 2, "none of the capture races writes a meal");
     }
 
+    private void rescanFallback(MealActivity editor, String code) throws Exception {
+        click(editor, R.id.meal_add);
+        PackagedFoodActivity capture = openPackage(editor);
+        scanned(capture, code);
+        awaitVisible(capture, R.id.packaged_use_known);
+        click(capture, R.id.packaged_scan_barcode);
+        denyCameraPermission(capture);
+        click(capture, R.id.packaged_manual);
+        fillManual(capture, "합성 재촬영 대체값", "1", Unit.PACKAGES, "1", "80");
+        check(ui(() -> !visible(capture, R.id.packaged_register) && !visible(capture, R.id.packaged_code)),
+                "rescan fallback cannot attach a different package to the previous barcode");
+        click(capture, R.id.packaged_use_once);
+        awaitText(editor, R.id.meal_nutrition_preview, "80 kcal");
+        click(editor, R.id.meal_cancel);
+        awaitVisible(editor, R.id.meal_add);
+        check(amount(registry.read(code).product().nutrients().calories(), "125"),
+                "rescan and fallback leave the prior confirmed link intact");
+    }
+
     private void checkRegistryLivesThroughDelete(MealActivity editor) throws Exception {
         var listing = meals.day(TODAY);
         long id = listing.meals().stream()
@@ -403,6 +423,19 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         click(editor, R.id.meal_save);
         await(() -> visible(editor, R.id.meal_add), "saved packaged manual food");
         check(PackagedFood.MANUAL.equals(saved(manual.name()).source().kind()), "manual packaged source is distinct");
+        click(editor, R.id.meal_edit);
+        click(editor, R.id.meal_nutrition_clear);
+        click(editor, R.id.meal_save);
+        awaitVisible(editor, R.id.meal_add);
+        check(saved(manual.name()).source().equals(MealLog.Source.UNKNOWN)
+                && saved(manual.name()).nutrients().equals(Nutrients.UNKNOWN), "clear also discards PACKAGED_MANUAL");
+
+        click(editor, R.id.meal_edit);
+        capture = openPackage(editor);
+        returnSynthetic(capture, manual, "50");
+        awaitText(editor, R.id.meal_nutrition_preview, "50 kcal");
+        click(editor, R.id.meal_save);
+        awaitVisible(editor, R.id.meal_add);
         click(editor, R.id.meal_edit);
         click(editor, R.id.meal_nutrition_edit);
         AlertDialog dialog = waitForDialog(editor);

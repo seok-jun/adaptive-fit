@@ -186,6 +186,11 @@ public final class PackagedFoodActivity extends AppThemeActivity {
     }
 
     private void cameraPage(Mode mode) {
+        if (mode == Mode.BARCODE) {
+            code = null;
+            mapping = null;
+            registryRead = false;
+        }
         showPage(mode == Mode.BARCODE ? R.string.packaged_scan_barcode : R.string.packaged_scan_label, false);
         previewMode = mode;
         int guide = mode == Mode.BARCODE ? R.string.packaged_barcode_guide : R.string.packaged_label_guide;
@@ -530,6 +535,7 @@ public final class PackagedFoodActivity extends AppThemeActivity {
                 nutrientSummary(this, product.forQuantity(amount, unit)))).setId(R.id.packaged_consumed);
         button(R.id.packaged_use_once, R.string.packaged_use_once, true, () -> finishWith(product, amount));
         if (mayRegister && code != null) {
+            text(getString(R.string.packaged_code_display, code)).setId(R.id.packaged_code);
             if (registryRead) {
                 Mapping expected = mapping;
                 button(R.id.packaged_register, expected == null ? R.string.packaged_register : R.string.packaged_replace,
