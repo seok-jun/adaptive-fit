@@ -353,12 +353,14 @@ public final class PackagedFoodFlowTest extends Instrumentation {
     }
 
     private void rescanFallback(MealActivity editor, String code) throws Exception {
+        getUiAutomation().grantRuntimePermission(app.getPackageName(), android.Manifest.permission.CAMERA);
         click(editor, R.id.meal_add);
         PackagedFoodActivity capture = openPackage(editor);
         scanned(capture, code);
         awaitVisible(capture, R.id.packaged_use_known);
         click(capture, R.id.packaged_scan_barcode);
-        denyCameraPermission(capture);
+        scanned(capture, null);
+        awaitVisible(capture, R.id.packaged_manual);
         click(capture, R.id.packaged_manual);
         fillManual(capture, "합성 재촬영 대체값", "1", Unit.PACKAGES, "1", "80");
         check(ui(() -> !visible(capture, R.id.packaged_register) && !visible(capture, R.id.packaged_code)),
