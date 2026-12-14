@@ -328,7 +328,17 @@ API 36 합성 기기에 두 APK를 설치하고 화면 숫자판을 켭니다. �
 
 포장식품은 비행기 모드인 별도 API 36 합성 기기에 앱과 계측 APK를 설치한 뒤 검사합니다. 카메라 권한을 부여하지 않은 빈 앱 데이터로 `beforeRestart`를 실행합니다. 앱을 강제 종료한 뒤 같은 데이터를 유지하고 `afterRestart`를 실행합니다. 합성 바코드 해독 성공·실패, 유효 해독의 미등록 수, 한글 OCR의 필드별 정확·오답·미확인 수와 흐린 라벨의 보류 수가 계측 결과에 표시됩니다. 병합된 manifest의 외부 전송 경계는 `LocalOnlyManifestTest`에서도 확인합니다.
 
+아래에서 `$serial`을 전용 합성 에뮬레이터의 시리얼로 바꿉니다. `adb devices -l`에서 `emulator-`로 시작하는 값을 확인합니다.
+
 ```powershell
+$adb = "$env:ANDROID_HOME/platform-tools/adb.exe"
+& $adb devices -l
+$serial = "emulator-5554"
+if ($serial -notmatch '^emulator-\d+$' -or
+    (& $adb -s $serial shell getprop ro.build.version.sdk) -ne '36' -or
+    (& $adb -s $serial shell settings get global airplane_mode_on) -ne '1') {
+    throw "비행기 모드의 API 36 합성 에뮬레이터를 지정하세요."
+}
 $runner = "org.adaptivefit.mobile.test/org.adaptivefit.mobile.PackagedFoodFlowTest"
 & $adb -s $serial shell am instrument -w -e phase beforeRestart $runner
 & $adb -s $serial shell am force-stop org.adaptivefit.mobile

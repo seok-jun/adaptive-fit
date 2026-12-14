@@ -112,7 +112,6 @@ public final class MealActivity extends AppThemeActivity {
         int lookupRevision;
         long editRevision;
         boolean savedPackageNeedsConfirmation;
-        boolean originalProductOverridden;
 
         DraftFood(FoodInput input) {
             this.input = input;
@@ -144,9 +143,17 @@ public final class MealActivity extends AppThemeActivity {
         void clearPackageSource() {
             packaged = null;
             savedPackageNeedsConfirmation = false;
-            if (PackagedFood.hasSource(input.original())) {
-                input = new FoodInput(input.name(), input.amount(), input.unit(), null);
-            }
+            if (PackagedFood.hasSource(input.original())) discardOriginal();
+        }
+
+        Food originalProduct() {
+            Food original = input.original();
+            return original != null && "CATALOG".equals(original.method()) && "PRODUCT".equals(original.source().kind())
+                    ? original : null;
+        }
+
+        void discardOriginal() {
+            input = new FoodInput(input.name(), input.amount(), input.unit(), null);
         }
 
         Nutrients manualValues() {
@@ -975,9 +982,8 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private static Food historicalProduct(DraftFood row) {
-        Food original = row.input.original();
-        if (row.selected != null || row.originalProductOverridden || original == null
-                || !"CATALOG".equals(original.method()) || !"PRODUCT".equals(original.source().kind())
+        Food original = row.originalProduct();
+        if (row.selected != null || original == null
                 || !original.name().equals(MealLog.clean(row.input.name()))) return null;
         return original;
     }
@@ -990,7 +996,6 @@ public final class MealActivity extends AppThemeActivity {
                 null);
         row.packaged = product;
         row.savedPackageNeedsConfirmation = false;
-        row.originalProductOverridden = true;
         row.selected = null;
         row.manualNutrition = null;
         ++row.editRevision;
@@ -1126,7 +1131,6 @@ public final class MealActivity extends AppThemeActivity {
                     FoodInput input = food.input;
                     food.update(new FoodInput(candidate.name(), input.amount(), input.unit(), input.original()));
                     food.editRevision++;
-                    food.originalProductOverridden = true;
                     food.clearPackageSource();
                     food.manualNutrition = null;
                     food.selected = candidate;
@@ -1194,8 +1198,8 @@ public final class MealActivity extends AppThemeActivity {
             }
             food.selected = null;
             food.editRevision++;
-            food.originalProductOverridden = true;
             food.clearPackageSource();
+            if (food.originalProduct() != null) food.discardOriginal();
             food.manualNutrition = new Nutrients(entered[0], entered[1], entered[2], entered[3],
                     replacesPackage ? null : values.sugar(),
                     replacesPackage ? null : values.fiber(), replacesPackage ? null : values.saturatedFat(),

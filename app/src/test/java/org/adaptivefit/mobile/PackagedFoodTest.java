@@ -94,6 +94,38 @@ public final class PackagedFoodTest {
         assertEquals(Nutrients.UNKNOWN, multiple.nutrients());
     }
 
+    @Test public void signedRangedAndNonPositiveMassBasesDoNotGiveAttachedCalories() {
+        for (String line : List.of(
+                "50~100 g당 150 kcal", "50 - 100 g당 열량 150 kcal", "50–100 g당 150 kcal",
+                "50 ～ 100 mL당 150 kcal", "50 g〜100 g 기준 150 kcal", "50 mL에서 100 mL당 150 kcal",
+                "-100 g당 150 kcal", "− 100 mL당 열량 150 kcal", "+100 g당 150 kcal",
+                "±100 mL당 150 kcal", "100±5 g당 150 kcal", "≈100 g당 150 kcal", "0 g당 150 kcal")) {
+            var label = PackagedFoodRecognition.label(List.of(line));
+            assertNull(line, label.basis());
+            assertNull(line, label.nutrients().calories());
+            assertTrue(line, label.hasSuggestion());
+        }
+        var label = PackagedFoodRecognition.label(List.of("총 내용량 200 mL", "100 mL당 열량 150 kcal"));
+        assertEquals(Unit.MILLILITRES, label.basis().unit());
+        assertAmount("100", label.basis().quantity());
+        assertAmount("150", label.nutrients().calories());
+    }
+
+    @Test public void rangedAndSignedServingAndPackageBasesAlsoStayBlank() {
+        for (String line : List.of("0.5~1회당 150 kcal", "-1회당 150 kcal", "0.5포장부터 1포장당 150 kcal",
+                "− 1포장 기준 150 kcal", "0.1포장당 150 kcal")) {
+            var label = PackagedFoodRecognition.label(List.of(line));
+            assertNull(line, label.basis());
+            assertNull(line, label.nutrients().calories());
+        }
+        var serving = PackagedFoodRecognition.label(List.of("1회당 150 kcal"));
+        assertEquals(new Basis(BigDecimal.ONE, Unit.SERVINGS), serving.basis());
+        assertAmount("150", serving.nutrients().calories());
+        var each = PackagedFoodRecognition.label(List.of("1포장당 150 kcal"));
+        assertEquals(new Basis(BigDecimal.ONE, Unit.PACKAGES), each.basis());
+        assertAmount("150", each.nutrients().calories());
+    }
+
     @Test public void decimal128PersistsPrecisionAndDisplayRoundsSeparately() {
         var label = PackagedFoodRecognition.label(List.of("1회당", "열량 1 kcal"));
         var product = new Product("합성", new Basis(new BigDecimal("3"), Unit.SERVINGS), label.nutrients(),

@@ -37,21 +37,24 @@ final class PackagedFoodRecognition {
             DecodeHintType.TRY_HARDER, Boolean.TRUE, DecodeHintType.ALSO_INVERTED, Boolean.TRUE);
 
     private static final String DECIMAL = "(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?";
-    private static final String MASS_BASIS = "(?<![0-9.,])(" + DECIMAL + ")\\s*(g|ml)\\s*(?:당|기준)";
-    private static final String SERVING_BASIS = "(?<![0-9.,])1\\s*회\\s*(?:제공량\\s*(?:\\([^)]*\\)\\s*)?)?"
+    private static final String NUMBER_START = "(?<![a-z0-9.,])";
+    private static final String MASS_BASIS = NUMBER_START + "(" + DECIMAL + ")\\s*(g|ml)\\s*(?:당|기준)";
+    private static final String SERVING_BASIS = NUMBER_START + "1\\s*회\\s*(?:제공량\\s*(?:\\([^)]*\\)\\s*)?)?"
             + "(?:당|기준)";
     private static final String PACKAGE_BASIS = "(?:포장\\s*전체\\s*(?:당|기준)?|총\\s*내용량\\s*(?:당|기준)"
-            + "|1\\s*포장\\s*(?:당|기준))";
+            + "|" + NUMBER_START + "1\\s*포장\\s*(?:당|기준))";
     private static final Pattern BASIS = Pattern.compile(MASS_BASIS + "|" + SERVING_BASIS + "|" + PACKAGE_BASIS);
+    private static final Pattern BASIS_MODIFIER = Pattern.compile(
+            "(?:[+±∓\\p{Pd}−~∼〜/<>≤≥≈]|[0-9]\\s*(?:g|ml|회|포장)?\\s*(?:부터|에서|또는|to|or))\\s*$");
     private static final Pattern NAME = Pattern.compile("^제품\\s*명\\s*[:：]\\s*([^\\d].+)$");
     private static final Pattern FIELD = Pattern.compile("^(열량|에너지|칼로리|탄수화물|단백질|포화\\s*지방|지방|"
             + "당류|식이\\s*섬유|나트륨|콜레스테롤)\\s*[:=]?\\s*(.*)$");
     private static final Pattern VALUE = Pattern.compile("^(" + DECIMAL + ")\\s*(kcal|mg|g)"
             + "(?:\\s*(?:[0-9]+(?:\\.[0-9]+)?\\s*%|\\([0-9]+(?:\\.[0-9]+)?\\s*%\\)))?$");
 
-    record Label(String name, Basis basis, Nutrients nutrients) {
+    record Label(String name, Basis basis, Nutrients nutrients, boolean ambiguousBasis) {
         boolean hasSuggestion() {
-            return !name.isEmpty() || basis != null || !nutrients.equals(Nutrients.UNKNOWN);
+            return !name.isEmpty() || basis != null || ambiguousBasis || !nutrients.equals(Nutrients.UNKNOWN);
         }
     }
 
@@ -152,6 +155,7 @@ final class PackagedFoodRecognition {
         boolean[] encountered = new boolean[values.length];
         String name = "";
         boolean conflictingName = false;
+        boolean ambiguousBasis = false;
         for (String line : lines) {
             String normalized = Normalizer.normalize(line, Normalizer.Form.NFKC).trim();
             Matcher productName = NAME.matcher(normalized);
@@ -165,13 +169,21 @@ final class PackagedFoodRecognition {
             Matcher basis = BASIS.matcher(text);
             int end = -1;
             int matches = 0;
+            boolean ambiguousRow = false;
             while (basis.find()) {
                 Basis parsed = basis(basis);
-                if (parsed != null) bases.add(parsed);
+                boolean modifiedQuantity = Character.isDigit(text.charAt(basis.start()))
+                        && BASIS_MODIFIER.matcher(text).region(0, basis.start()).find();
+                if (parsed == null || modifiedQuantity) ambiguousRow = true;
+                else bases.add(parsed);
                 end = basis.end();
                 matches++;
             }
-            if (matches == 1 && end >= 0) {
+            if (ambiguousRow) {
+                ambiguousBasis = true;
+                continue;
+            }
+            if (matches == 1) {
                 String suffix = text.substring(end).trim();
                 Matcher direct = VALUE.matcher(suffix);
                 if (direct.matches() && "kcal".equals(direct.group(2))) suffix = "열량 " + suffix;
@@ -186,8 +198,9 @@ final class PackagedFoodRecognition {
             encountered[index] = true;
         }
         if (bases.size() > 1) Arrays.fill(values, null);
-        return new Label(conflictingName ? "" : name, bases.size() == 1 ? bases.iterator().next() : null,
-                PackagedFood.nutrients(values));
+        ambiguousBasis |= bases.size() > 1;
+        Basis detectedBasis = !ambiguousBasis && bases.size() == 1 ? bases.iterator().next() : null;
+        return new Label(conflictingName ? "" : name, detectedBasis, PackagedFood.nutrients(values), ambiguousBasis);
     }
 
     private static Basis basis(Matcher match) {

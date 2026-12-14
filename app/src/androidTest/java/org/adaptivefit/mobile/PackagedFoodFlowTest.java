@@ -133,6 +133,9 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         click(editor, R.id.meal_cancel);
         await(() -> visible(editor, R.id.meal_add), "cancel returns to list");
 
+        stage = "a ranged OCR basis and attached energy require explicit correction";
+        correctRangedLabel(editor);
+
         stage = "actual OCR data, explicit registry registration and meal provenance";
         click(editor, R.id.meal_add);
         capture = openPackage(editor);
@@ -223,6 +226,25 @@ public final class PackagedFoodFlowTest extends Instrumentation {
 
     private void verifyPreview(PackagedFoodActivity capture) throws Exception {
         check(ui(() -> capture.findViewById(R.id.packaged_preview) instanceof SurfaceView), "protected preview view");
+    }
+
+    private void correctRangedLabel(MealActivity editor) throws Exception {
+        click(editor, R.id.meal_add);
+        PackagedFoodActivity capture = openPackage(editor);
+        Label ambiguous = PackagedFoodRecognition.label(List.of("50~100 g당 150 kcal"));
+        check(ambiguous.hasSuggestion(), "recognized basis structure opens an editable label review");
+        call(capture, "form", new Class<?>[]{Label.class, boolean.class}, ambiguous, true);
+        check(ui(() -> text(view(capture, R.id.packaged_basis)).isEmpty()
+                && text(view(capture, R.id.packaged_calories)).isEmpty()
+                && ((Spinner) view(capture, R.id.packaged_unit)).getSelectedItemPosition() == 0),
+                "the basis, unit and attached calories remain unfilled");
+        fillManual(capture, "합성 범위 확인 식품", "100", Unit.GRAMS, "150", "150");
+        click(capture, R.id.packaged_use_once);
+        awaitText(editor, R.id.meal_nutrition_preview, "225 kcal");
+        awaitText(editor, R.id.meal_nutrition_preview, "이번에 읽은 라벨");
+        check(meals.day(TODAY).meals().isEmpty(), "explicit corrections remain in the unsaved meal");
+        click(editor, R.id.meal_cancel);
+        awaitVisible(editor, R.id.meal_add);
     }
 
     private void denyCameraPermission(PackagedFoodActivity capture) throws Exception {
@@ -480,6 +502,20 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         Food original = saved(CATALOG_NAME);
 
         click(editor, R.id.meal_edit);
+        reselectAndClearProduct(editor);
+        capture = openPackage(editor);
+        returnSynthetic(capture, label, "40");
+        compare = waitForDialog(editor);
+        check(compareText(compare).contains("75 mL") && compareText(compare).contains("44.25 kcal")
+                && compareText(compare).contains(original.source().dataId()),
+                "clearing the reselected product makes the saved source available for comparison");
+        press(compare, AlertDialog.BUTTON_NEGATIVE);
+        awaitText(editor, R.id.meal_food_amount, "75");
+        click(editor, R.id.meal_save);
+        awaitVisible(editor, R.id.meal_add);
+        check(saved(CATALOG_NAME).equals(original), "keeping the restored product preserves the original snapshot");
+
+        click(editor, R.id.meal_edit);
         set(editor, R.id.meal_food_amount, "55");
         capture = openPackage(editor);
         returnSynthetic(capture, label, "40");
@@ -495,6 +531,15 @@ public final class PackagedFoodFlowTest extends Instrumentation {
 
         click(editor, R.id.meal_recent);
         select(editor, CATALOG_NAME);
+        reselectAndClearProduct(editor);
+        capture = openPackage(editor);
+        returnSynthetic(capture, label, "40");
+        compare = waitForDialog(editor);
+        check(compareText(compare).contains("75 mL") && compareText(compare).contains("44.25 kcal"),
+                "a copied row still offers its original product after reselection and clearing");
+        press(compare, AlertDialog.BUTTON_NEUTRAL);
+        awaitText(editor, R.id.meal_food_amount, "75");
+        check(saved(CATALOG_NAME).equals(original), "canceling restored-source comparison preserves the source meal");
         click(editor, R.id.meal_food_half);
         capture = openPackage(editor);
         returnSynthetic(capture, label, "40");
@@ -518,6 +563,35 @@ public final class PackagedFoodFlowTest extends Instrumentation {
 
         // Manual override breaks historical comparison even if further edits clear that manual draft value.
         clickNth(editor, R.id.meal_edit, 1);
+        overrideCatalogManually(editor);
+        capture = openPackage(editor);
+        returnSynthetic(capture, label, "40");
+        awaitText(editor, R.id.meal_nutrition_preview, "104 kcal");
+        check(ui(() -> field(editor, "dialog") == null), "explicit manual override excludes historical comparison");
+        click(editor, R.id.meal_cancel);
+        awaitVisible(editor, R.id.meal_add);
+
+        long originalId = meals.day(TODAY).meals().stream()
+                .filter(meal -> meal.entry().foods().contains(original)).findFirst().orElseThrow().id();
+        clickNth(editor, R.id.meal_edit, 1);
+        overrideCatalogManually(editor);
+        click(editor, R.id.meal_save);
+        awaitVisible(editor, R.id.meal_add);
+        Food overridden = meals.status(originalId).meal().entry().foods().get(0);
+        check(amount(overridden.amount(), "75") && overridden.source().equals(MealLog.Source.UNKNOWN)
+                && overridden.nutrients().equals(Nutrients.UNKNOWN),
+                "returning to the old portion after manual override cannot restore the old product");
+    }
+
+    private void reselectAndClearProduct(MealActivity editor) throws Exception {
+        click(editor, R.id.meal_nutrition_lookup);
+        select(editor, "20200401439349");
+        awaitText(editor, R.id.meal_nutrition_preview, "44.25 kcal");
+        click(editor, R.id.meal_nutrition_clear);
+        check(ui(() -> !visible(editor, R.id.meal_nutrition_clear)), "explicit catalog candidate was cleared");
+    }
+
+    private void overrideCatalogManually(MealActivity editor) throws Exception {
         click(editor, R.id.meal_nutrition_edit);
         AlertDialog ordinary = waitForDialog(editor);
         ui(() -> {
@@ -526,11 +600,7 @@ public final class PackagedFoodFlowTest extends Instrumentation {
             return null;
         });
         set(editor, R.id.meal_food_amount, "76");
-        capture = openPackage(editor);
-        returnSynthetic(capture, label, "40");
-        awaitText(editor, R.id.meal_nutrition_preview, "104 kcal");
-        check(ui(() -> field(editor, "dialog") == null), "explicit manual override excludes historical comparison");
-        click(editor, R.id.meal_cancel);
+        set(editor, R.id.meal_food_amount, "75");
     }
 
     private String barcodeSamples() throws Exception {
