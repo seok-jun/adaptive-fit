@@ -26,6 +26,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,15 +34,20 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @SuppressWarnings("deprecation") // Same in-memory preview API as PackagedFoodActivity.
 public final class MealPhotoActivity extends AppThemeActivity {
     private static final int PICK = 1, PERMISSION = 2;
     private static final long READ_MS = 25_000;
     private static final String REQUEST = "meal_photo_request", LABEL = "meal_photo_label";
+    private static final String TARGET_DAY = "meal_photo_target_day", EDIT_ID = "meal_photo_edit_id";
+    private static final String UNITS = "meal_photo_units", BASES = "meal_photo_bases";
+    private static final String ORIGIN_NAMES = "meal_photo_origin_names", ORIGIN_AMOUNTS = "meal_photo_origin_amounts";
     private static final String NAMES = "meal_photo_names", AMOUNTS = "meal_photo_amounts", FLAGS = "meal_photo_flags";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService WORK = Executors.newFixedThreadPool(2);
+    static final ExecutorService HISTORY = Executors.newSingleThreadExecutor();
 
     private record Prepared(MealPhotoImage image, MealPhotoClassifier.Decision decision,
                             MealPhotoProvider.Connection connection, MealPhotoQuota.Status quota) {}
@@ -82,8 +88,11 @@ public final class MealPhotoActivity extends AppThemeActivity {
     private Runnable deadline;
     private MealPhotoReview review;
 
-    static Intent launch(Context context, long request) {
-        return new Intent(context, MealPhotoActivity.class).putExtra(REQUEST, request);
+    private MealPhotoHistory.Target historyTarget;
+
+    static Intent launch(Context context, long request, LocalDate day, long editId) {
+        return new Intent(context, MealPhotoActivity.class).putExtra(REQUEST, request)
+                .putExtra(TARGET_DAY, day.toString()).putExtra(EDIT_ID, editId);
     }
 
     static boolean matches(Intent intent, long request) {
@@ -95,26 +104,56 @@ public final class MealPhotoActivity extends AppThemeActivity {
     static List<MealPhotoResult.Row> rows(Intent data) {
         ArrayList<String> names = data.getStringArrayListExtra(NAMES);
         ArrayList<String> amounts = data.getStringArrayListExtra(AMOUNTS);
+        ArrayList<String> units = data.getStringArrayListExtra(UNITS);
+        ArrayList<String> originNames = data.getStringArrayListExtra(ORIGIN_NAMES);
+        ArrayList<String> originAmounts = data.getStringArrayListExtra(ORIGIN_AMOUNTS);
         int[] flags = data.getIntArrayExtra(FLAGS);
+        int[] bases = data.getIntArrayExtra(BASES);
+        if (flags == null || flags.length > MealPhotoResult.MAX_ROWS || bases == null || bases.length != flags.length
+                || !sameSize(flags.length, names, amounts, units, originNames, originAmounts)) return List.of();
         List<MealPhotoResult.Row> rows = new ArrayList<>();
-        if (names == null || amounts == null || flags == null || names.size() != flags.length
-                || amounts.size() != flags.length || flags.length > MealPhotoResult.MAX_ROWS) return rows;
         for (int i = 0; i < flags.length; i++) {
-            if (names.get(i) == null || amounts.get(i) == null || flags[i] < 0 || flags[i] > 3) {
-                return new ArrayList<>();
+            if (amounts.get(i) == null || flags[i] < 0 || flags[i] > 7
+                    || bases[i] < 0 || bases[i] >= MealLog.Basis.values().length) return List.of();
+            boolean history = (flags[i] & 4) != 0;
+            BigDecimal amount = history ? MealPhotoResult.historyAmount(amounts.get(i))
+                    : MealPhotoResult.grams(amounts.get(i));
+            MealPhotoResult.Origin origin = null;
+            if (originNames.get(i) != null) {
+                String visibleText = originAmounts.get(i);
+                BigDecimal visible = visibleText == null ? null : MealPhotoResult.grams(visibleText);
+                if (visibleText != null && visible == null) return List.of();
+                origin = new MealPhotoResult.Origin(originNames.get(i), visible);
+            } else if (originAmounts.get(i) != null || (history && (flags[i] & 1) != 0)) {
+                return List.of();
             }
-            MealPhotoResult.Row row = new MealPhotoResult.Row(names.get(i), MealPhotoResult.grams(amounts.get(i)),
-                    (flags[i] & 1) != 0, (flags[i] & 2) != 0);
-            if (!MealPhotoResult.validRow(row)) return new ArrayList<>();
+            MealPhotoResult.Row row = new MealPhotoResult.Row(names.get(i), amount, units.get(i),
+                    MealLog.Basis.values()[bases[i]], history, (flags[i] & 1) != 0, (flags[i] & 2) != 0, origin);
+            if (!MealPhotoResult.validRow(row)) return List.of();
             rows.add(row);
         }
         return rows;
+    }
+
+    @SafeVarargs
+    private static boolean sameSize(int size, List<String>... parts) {
+        for (List<String> part : parts) if (part == null || part.size() != size) return false;
+        return true;
+    }
+
+    private static MealPhotoHistory.Target historyTarget(Intent data) {
+        try {
+            return MealPhotoHistory.Target.read(data.getStringExtra(TARGET_DAY), data.getLongExtra(EDIT_ID, -1));
+        } catch (RuntimeException invalid) {
+            return null;
+        }
     }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         request = getIntent().getLongExtra(REQUEST, 0);
+        historyTarget = request > 0 ? historyTarget(getIntent()) : null;
         TopLevelTabs.registerBack(this, this::cancelAndFinish);
         options(0);
     }
@@ -439,6 +478,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
             } else {
                 review = new MealPhotoReview(this, result);
                 review.render();
+                loadHistory(review, result);
             }
         })) options(R.string.meal_photo_closed);
     }
@@ -452,17 +492,66 @@ public final class MealPhotoActivity extends AppThemeActivity {
         })) options(R.string.meal_photo_closed);
     }
 
+    void loadHistory(MealPhotoReview shown, List<MealPhotoResult.Candidate> candidates) {
+        MealPhotoHistory.Target target = historyTarget;
+        if (target == null) return;
+        long token = selection;
+        HISTORY.execute(() -> {
+            MealStore.Recent snapshot = null;
+            MealPhotoHistory proposals = null;
+            try (MealStore store = new MealStore(getApplicationContext())) {
+                snapshot = store.photoHistory(target.day(), target.excludeId());
+                proposals = new MealPhotoHistory(snapshot.meals(), candidates);
+            } catch (RuntimeException unavailable) {
+                // Photo editing remains available when local history cannot be read.
+            }
+            long revision = snapshot == null ? -1 : snapshot.revision();
+            MealPhotoHistory result = proposals;
+            MAIN.post(() -> {
+                if (currentReview(token, shown)) shown.historyLoaded(result, revision);
+            });
+        });
+    }
+
+    void verifyHistory(MealPhotoReview shown, long revision, Consumer<Boolean> checked) {
+        long token = selection;
+        HISTORY.execute(() -> {
+            long epoch = -1;
+            try (MealStore store = new MealStore(getApplicationContext())) {
+                epoch = store.verifyPhotoHistory(revision);
+            } catch (RuntimeException unavailable) {
+                // A stale or unreadable suggestion will be refreshed.
+            }
+            long verified = epoch;
+            MAIN.post(() -> {
+                if (currentReview(token, shown)) checked.accept(MealStore.isPhotoHistoryCurrent(verified));
+            });
+        });
+    }
+
+    private boolean currentReview(long token, MealPhotoReview shown) {
+        return token == selection && resumed && !isFinishing() && review == shown && sending != null;
+    }
+
     static Intent resultIntent(long request, List<MealPhotoResult.Row> rows) {
-        ArrayList<String> names = new ArrayList<>(), grams = new ArrayList<>();
-        int[] flags = new int[rows.size()];
+        ArrayList<String> names = new ArrayList<>(), amounts = new ArrayList<>(), units = new ArrayList<>();
+        ArrayList<String> originNames = new ArrayList<>(), originAmounts = new ArrayList<>();
+        int[] flags = new int[rows.size()], bases = new int[rows.size()];
         for (int i = 0; i < rows.size(); i++) {
             MealPhotoResult.Row row = rows.get(i);
-            flags[i] = (row.fromPhoto() ? 1 : 0) | (row.corrected() ? 2 : 0);
+            flags[i] = (row.fromPhoto() ? 1 : 0) | (row.corrected() ? 2 : 0) | (row.fromHistory() ? 4 : 0);
+            bases[i] = row.basis().ordinal();
             names.add(row.name());
-            grams.add(row.grams().toPlainString());
+            amounts.add(row.amount().toPlainString());
+            units.add(row.unit());
+            MealPhotoResult.Origin origin = row.origin();
+            originNames.add(origin == null ? null : origin.name());
+            originAmounts.add(origin == null || origin.visible() == null ? null : origin.visible().toPlainString());
         }
         return new Intent().putExtra(REQUEST, request).putStringArrayListExtra(NAMES, names)
-                .putStringArrayListExtra(AMOUNTS, grams).putExtra(FLAGS, flags);
+                .putStringArrayListExtra(AMOUNTS, amounts).putStringArrayListExtra(UNITS, units)
+                .putStringArrayListExtra(ORIGIN_NAMES, originNames).putStringArrayListExtra(ORIGIN_AMOUNTS, originAmounts)
+                .putExtra(FLAGS, flags).putExtra(BASES, bases);
     }
 
     private void timeout(long token, long delay, int message) {

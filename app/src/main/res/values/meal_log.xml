@@ -225,4 +225,13 @@
     <string name="packaged_label_equivalent">새 라벨을 기존 기준량 %1$s %2$s으로 환산\n%3$s</string>
     <string name="packaged_confirmed">사용자 확인</string>
     <string name="packaged_corrected">사용자가 판독값을 수정함</string>
+
+    <string name="meal_basis_label">중량 기준</string>
+    <string name="meal_basis_button">중량 기준 · %1$s</string>
+    <string name="meal_basis_unspecified">미지정</string>
+    <string name="meal_basis_dry">조리 전 건조</string>
+    <string name="meal_basis_cooked">조리 후</string>
+    <string name="meal_quantity">%1$s %2$s</string>
+    <string name="meal_quantity_basis">%1$s · %2$s</string>
+    <item type="id" name="meal_food_basis" />
 </resources>

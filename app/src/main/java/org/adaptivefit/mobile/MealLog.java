@@ -15,6 +15,19 @@ final class MealLog {
     enum DayCompletion { UNASSESSED, COMPLETE }
     enum Field { NAME, AMOUNT, UNIT }
 
+    enum Basis {
+        UNSPECIFIED, DRY, COOKED;
+
+        static boolean grams(String unit) {
+            String value = clean(unit);
+            return "g".equalsIgnoreCase(value) || "그램".equals(value);
+        }
+
+        Basis forUnit(String unit) {
+            return grams(unit) ? this : UNSPECIFIED;
+        }
+    }
+
     private static final Pattern DECIMAL = Pattern.compile("[0-9]+(?:\\.[0-9]+)?");
 
     record Nutrients(BigDecimal calories, BigDecimal carbohydrate, BigDecimal protein, BigDecimal fat,
@@ -46,7 +59,12 @@ final class MealLog {
         }
     }
 
-    record Food(String name, BigDecimal amount, String unit, String method, Nutrients nutrients, Source source) {
+    record Food(String name, BigDecimal amount, String unit, String method, Nutrients nutrients, Source source,
+                Basis basis) {
+        Food(String name, BigDecimal amount, String unit, String method, Nutrients nutrients, Source source) {
+            this(name, amount, unit, method, nutrients, source, Basis.UNSPECIFIED);
+        }
+
         Food {
             name = clean(name);
             unit = clean(unit);
@@ -55,19 +73,26 @@ final class MealLog {
             }
             Objects.requireNonNull(nutrients);
             Objects.requireNonNull(source);
+            if (Objects.requireNonNull(basis).forUnit(unit) != basis) {
+                throw new IllegalArgumentException("food basis");
+            }
         }
     }
 
     // A draft row carries the exact food it came from even if it changes position.
-    record FoodInput(String name, String amount, String unit, Food original) {
+    record FoodInput(String name, String amount, String unit, Food original, Basis basis) {
+        FoodInput(String name, String amount, String unit, Food original) {
+            this(name, amount, unit, original, Basis.UNSPECIFIED);
+        }
+
         static FoodInput from(Food food) {
-            return new FoodInput(food.name(), food.amount().toPlainString(), food.unit(), food);
+            return new FoodInput(food.name(), food.amount().toPlainString(), food.unit(), food, food.basis());
         }
 
         Field invalidField() {
             if (clean(name).isEmpty()) return Field.NAME;
             if (positiveAmount() == null) return Field.AMOUNT;
-            return clean(unit).isEmpty() ? Field.UNIT : null;
+            return clean(unit).isEmpty() || basis.forUnit(unit) != basis ? Field.UNIT : null;
         }
 
         BigDecimal positiveAmount() {
@@ -80,7 +105,7 @@ final class MealLog {
         boolean changesOriginal() {
             if (original == null) return false;
             return !original.name().equals(clean(name)) || !original.unit().equals(clean(unit))
-                    || !isDecimal(clean(amount))
+                    || original.basis() != basis || !isDecimal(clean(amount))
                     || original.amount().compareTo(new BigDecimal(clean(amount))) != 0;
         }
 
@@ -91,7 +116,7 @@ final class MealLog {
 
         Food withManualNutrition(Nutrients nutrients) {
             if (invalidField() != null) throw new IllegalArgumentException("food input");
-            return new Food(name, positiveAmount(), unit, "MANUAL", nutrients, Source.UNKNOWN);
+            return new Food(name, positiveAmount(), unit, "MANUAL", nutrients, Source.UNKNOWN, basis);
         }
     }
 

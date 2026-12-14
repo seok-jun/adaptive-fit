@@ -16,6 +16,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.adaptivefit.mobile.MealLog.Basis;
 import org.adaptivefit.mobile.MealLog.DayCompletion;
 import org.adaptivefit.mobile.MealLog.Entry;
 import org.adaptivefit.mobile.MealLog.Food;
@@ -25,14 +26,18 @@ import org.adaptivefit.mobile.MealLog.Source;
 
 final class MealStore extends SQLiteOpenHelper {
     static final String DATABASE_NAME = "meals.db";
-    static final int VERSION = 2;
+    static final int VERSION = 3;
+    private static final int HISTORY_LIMIT = 60;
+    private static final String BASIS = "preparation_basis";
     private static final Object ACCESS = new Object();
+    private static volatile long photoHistoryEpoch;
     // A failed open must preserve the user's database and its journals for recovery.
     private static final DatabaseErrorHandler KEEP_DATABASE = db -> {};
     private static final String DAY_COMPLETION_TABLE = "meal_day_completion";
     private static final String SNAPSHOT = "SELECT s.revision,m.id,m.local_day,m.zone_id,m.created_at,m.slot,f.*%s "
             + "FROM meal_state s LEFT JOIN meal m ON %s LEFT JOIN meal_food f ON f.meal_id=m.id "
-            + "WHERE s.singleton=1 ORDER BY m.id DESC,f.position ASC";
+            + "WHERE s.singleton=1 ORDER BY %s,f.position ASC";
+    private static final String RECENT_ORDER = "m.id DESC";
     private static final String DAY_COMPLETION = ", EXISTS (SELECT 1 FROM meal_day_completion "
             + "WHERE local_day=?) AS day_complete";
 
@@ -77,13 +82,20 @@ final class MealStore extends SQLiteOpenHelper {
                 + "calories TEXT, carbohydrate TEXT, protein TEXT, fat TEXT, sugar TEXT, fiber TEXT, "
                 + "saturated_fat TEXT, sodium TEXT, cholesterol TEXT, source_kind TEXT, provider TEXT, "
                 + "data_id TEXT, data_version TEXT, basis_amount TEXT, basis_unit TEXT, source_link TEXT, "
-                + "recognition TEXT, correction TEXT, PRIMARY KEY(meal_id,position))");
+                + "recognition TEXT, correction TEXT, " + basisColumn() + ", PRIMARY KEY(meal_id,position))");
         createCompletionTable(db);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int from, int to) {
-        if (from != 1 || to != VERSION) throw new SQLiteException("Unsupported meal database version");
-        createCompletionTable(db);
+        if ((from != 1 && from != 2) || to != VERSION) {
+            throw new SQLiteException("Unsupported meal database version");
+        }
+        if (from == 1) createCompletionTable(db);
+        db.execSQL("ALTER TABLE meal_food ADD COLUMN " + basisColumn());
+    }
+
+    private static String basisColumn() {
+        return BASIS + " TEXT CHECK(" + BASIS + " IN ('DRY','COOKED'))";
     }
 
     private static void createCompletionTable(SQLiteDatabase db) {
@@ -104,7 +116,7 @@ final class MealStore extends SQLiteOpenHelper {
                 DayCompletion completion = completionColumn >= 0 && row.getInt(completionColumn) == 1
                         ? DayCompletion.COMPLETE : DayCompletion.UNASSESSED;
                 List<Meal> meals = new ArrayList<>();
-                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row));
+                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row, db.getVersion() >= 3));
                 return new MealLog.Day(day, revision, meals, completion);
             }
         }
@@ -117,10 +129,37 @@ final class MealStore extends SQLiteOpenHelper {
                  Cursor row = query(db, "m.id IN (SELECT id FROM meal ORDER BY id DESC LIMIT ?)", "10")) {
                 long revision = revision(row);
                 List<Meal> meals = new ArrayList<>();
-                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row));
+                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row, db.getVersion() >= 3));
                 return new Recent(revision, meals);
             }
         }
+    }
+
+    Recent photoHistory(LocalDate through, long excludeId) {
+        String join = "m.id IN (SELECT id FROM meal WHERE local_day<=? AND id<>? "
+                + "ORDER BY local_day DESC,id DESC LIMIT " + HISTORY_LIMIT + ")";
+        String sql = String.format(java.util.Locale.ROOT, SNAPSHOT, "", join, "m.local_day DESC,m.id DESC");
+        synchronized (ACCESS) {
+            if (!file.exists()) return new Recent(0, List.of());
+            try (SQLiteDatabase db = openReadOnly();
+                 Cursor row = db.rawQuery(sql, new String[]{through.toString(), Long.toString(excludeId)})) {
+                long revision = revision(row);
+                List<Meal> meals = new ArrayList<>();
+                boolean hasBasis = db.getVersion() >= 3;
+                while (!row.isAfterLast() && !row.isNull(1)) meals.add(readMeal(row, hasBasis));
+                return new Recent(revision, meals);
+            }
+        }
+    }
+
+    long verifyPhotoHistory(long expected) {
+        synchronized (ACCESS) {
+            return status(0).revision() == expected ? photoHistoryEpoch : -1;
+        }
+    }
+
+    static boolean isPhotoHistoryCurrent(long epoch) {
+        return epoch >= 0 && epoch == photoHistoryEpoch;
     }
 
     Status status(long id) {
@@ -129,7 +168,7 @@ final class MealStore extends SQLiteOpenHelper {
             try (SQLiteDatabase db = openReadOnly();
                  Cursor row = query(db, "m.id=?", Long.toString(id))) {
                 long revision = revision(row);
-                return new Status(revision, row.isNull(1) ? null : readMeal(row));
+                return new Status(revision, row.isNull(1) ? null : readMeal(row, db.getVersion() >= 3));
             }
         }
     }
@@ -139,7 +178,7 @@ final class MealStore extends SQLiteOpenHelper {
                 SQLiteDatabase.OPEN_READONLY, KEEP_DATABASE);
         try {
             int version = db.getVersion();
-            if (version != 1 && version != VERSION) throw new SQLiteException("Unsupported meal database version");
+            if (version < 1 || version > VERSION) throw new SQLiteException("Unsupported meal database version");
             return db;
         } catch (RuntimeException failure) {
             db.close();
@@ -149,12 +188,12 @@ final class MealStore extends SQLiteOpenHelper {
 
     private static Cursor dayQuery(SQLiteDatabase db, String day) {
         if (db.getVersion() == 1) return query(db, "m.local_day=?", day);
-        String sql = String.format(java.util.Locale.ROOT, SNAPSHOT, DAY_COMPLETION, "m.local_day=?");
+        String sql = String.format(java.util.Locale.ROOT, SNAPSHOT, DAY_COMPLETION, "m.local_day=?", RECENT_ORDER);
         return db.rawQuery(sql, new String[]{day, day});
     }
 
     private static Cursor query(SQLiteDatabase db, String join, String parameter) {
-        return db.rawQuery(String.format(java.util.Locale.ROOT, SNAPSHOT, "", join), new String[]{parameter});
+        return db.rawQuery(String.format(java.util.Locale.ROOT, SNAPSHOT, "", join, RECENT_ORDER), new String[]{parameter});
     }
 
     private static long revision(Cursor row) {
@@ -164,7 +203,7 @@ final class MealStore extends SQLiteOpenHelper {
         return row.getLong(0);
     }
 
-    private static Meal readMeal(Cursor row) {
+    private static Meal readMeal(Cursor row, boolean hasBasis) {
         long id = row.getLong(1);
         LocalDate day = LocalDate.parse(row.getString(2));
         ZoneId zone = ZoneId.of(row.getString(3));
@@ -173,12 +212,12 @@ final class MealStore extends SQLiteOpenHelper {
         List<Food> foods = new ArrayList<>();
         do {
             if (row.isNull(row.getColumnIndexOrThrow("position"))) throw new SQLiteException("Missing food");
-            foods.add(readFood(row));
+            foods.add(readFood(row, hasBasis));
         } while (row.moveToNext() && !row.isNull(1) && row.getLong(1) == id);
         return new Meal(id, new Entry(day, slot, foods), zone, created);
     }
 
-    private static Food readFood(Cursor row) {
+    private static Food readFood(Cursor row, boolean hasBasis) {
         Nutrients nutrients = new Nutrients(
                 decimal(row, "calories"), decimal(row, "carbohydrate"), decimal(row, "protein"),
                 decimal(row, "fat"), decimal(row, "sugar"), decimal(row, "fiber"),
@@ -187,8 +226,9 @@ final class MealStore extends SQLiteOpenHelper {
                 value(row, "source_kind"), value(row, "provider"), value(row, "data_id"), value(row, "data_version"),
                 decimal(row, "basis_amount"), value(row, "basis_unit"), value(row, "source_link"),
                 value(row, "recognition"), value(row, "correction"));
+        String basis = hasBasis ? value(row, BASIS) : null;
         return new Food(value(row, "name"), decimal(row, "amount"), value(row, "unit"),
-                value(row, "method"), nutrients, source);
+                value(row, "method"), nutrients, source, basis == null ? Basis.UNSPECIFIED : Basis.valueOf(basis));
     }
 
     private static BigDecimal decimal(Cursor row, String column) {
@@ -266,6 +306,7 @@ final class MealStore extends SQLiteOpenHelper {
     private long write(long expected, Mutation mutation) {
         if (expected < 0) throw new IllegalArgumentException("expected revision");
         synchronized (ACCESS) {
+            photoHistoryEpoch++;
             NutritionCoaching.beginChange();
             try {
                 mayCreate = !file.exists();
@@ -273,7 +314,7 @@ final class MealStore extends SQLiteOpenHelper {
                     if (mayCreate && expected != 0) throw new Conflict();
                     if (!mayCreate) {
                         try (SQLiteDatabase existing = openReadOnly()) {
-                            if (existing.getVersion() == 1) validateLegacySchema(existing);
+                            if (existing.getVersion() < VERSION) validateLegacySchema(existing);
                         }
                     }
                     SQLiteDatabase db = getWritableDatabase();
@@ -301,6 +342,7 @@ final class MealStore extends SQLiteOpenHelper {
                     close();
                 }
             } finally {
+                photoHistoryEpoch++;
                 NutritionCoaching.endChange();
             }
         }
@@ -312,6 +354,7 @@ final class MealStore extends SQLiteOpenHelper {
         validateColumns(db, "SELECT meal_id,position,name,amount,unit,method,calories,carbohydrate,protein,"
                 + "fat,sugar,fiber,saturated_fat,sodium,cholesterol,source_kind,provider,data_id,data_version,"
                 + "basis_amount,basis_unit,source_link,recognition,correction FROM meal_food LIMIT 0");
+        if (db.getVersion() == 2) validateColumns(db, "SELECT local_day FROM meal_day_completion LIMIT 0");
         try (Cursor row = db.rawQuery("SELECT revision FROM meal_state WHERE singleton=1", null)) {
             revision(row);
             if (row.moveToNext()) throw new SQLiteException("Invalid meal revision");
@@ -347,6 +390,7 @@ final class MealStore extends SQLiteOpenHelper {
         putDecimal(values, "amount", food.amount());
         values.put("unit", food.unit());
         values.put("method", food.method());
+        if (food.basis() != Basis.UNSPECIFIED) values.put(BASIS, food.basis().name());
         Nutrients nutrients = food.nutrients();
         putDecimal(values, "calories", nutrients.calories());
         putDecimal(values, "carbohydrate", nutrients.carbohydrate());

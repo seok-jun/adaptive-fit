@@ -48,9 +48,19 @@ public final class MealPhotoFlowTest extends Instrumentation {
     private static final String OPEN = "gpt-6.2-sol", ALT = "gpt-6.1-sol", CLAUDE = "claude-fable-5-2";
     private static final String SYNTHETIC = "synthetic-meal-photo-fixture-only";
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 14);
+    private static final LocalDate HISTORY_DAY = TODAY.minusDays(15);
     private static final String ROWS = """
             {"rows":[{"name":"현미밥","kind":"food","grams":75,"unsureName":false,"unsureAmount":false,"highImpact":false},
             {"name":"조리유","kind":"oil","grams":8,"unsureName":false,"unsureAmount":true,"highImpact":true}]}
+            """;
+
+    private static final String HISTORY_ROWS = """
+            {"rows":[
+              {"name":"두부부침","kind":"food","grams":75,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"현미밥","kind":"food","grams":80,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"고추장","kind":"sauce","grams":8,"unsureName":false,"unsureAmount":false,"highImpact":false},
+              {"name":"두부 부침","kind":"food","grams":12,"unsureName":false,"unsureAmount":false,"highImpact":false}
+            ]}
             """;
 
     private Context app;
@@ -77,6 +87,21 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     check(quota.check(TODAY.plusDays(1)) == MealPhotoQuota.Status.DUPLICATE, "global restart duplicate");
                 }
                 check(http.opened.isEmpty(), "restart sends zero requests");
+            } else if ("history".equals(phase)) {
+                stage = "V2/V3 local history, immutable target and revisions";
+                MealStoreFixture.verifyPhotoHistory(app);
+                privateHistoryTransfer();
+                stage = "selecting synthetic meal history without additional requests";
+                historyReview();
+                stage = "existing edit and copy request use the intended history target";
+                historyRequestContext();
+                stage = "standalone review refresh after history revision changes";
+                historyStaleRevision();
+                stage = "history read failure and manual exit";
+                historyFallback();
+            } else if ("historyAfterRestart".equals(phase)) {
+                stage = "durable synthetic meal history after force-stop";
+                historyAfterRestart();
             } else if ("cameraDenied".equals(phase)) {
                 stage = "camera permission denied and manual exit";
                 cameraDenied();
@@ -247,12 +272,14 @@ public final class MealPhotoFlowTest extends Instrumentation {
         }
     }
 
-    private static byte[] generatedJpeg() {
+    private static byte[] generatedJpeg() { return generatedJpeg(0); }
+
+    private static byte[] generatedJpeg(int variant) {
         Bitmap bitmap = Bitmap.createBitmap(480, 140, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         canvas.drawColor(Color.WHITE);
         Paint paint = new Paint();
-        paint.setColor(Color.RED);
+        paint.setColor(variant == 0 ? Color.RED : Color.rgb(50 * variant, 23, 81));
         canvas.drawRect(0, 0, 75, 120, paint);
         paint.setColor(Color.GREEN);
         canvas.drawCircle(240, 70, 56, paint);
@@ -452,10 +479,12 @@ public final class MealPhotoFlowTest extends Instrumentation {
                         .put(new JSONObject().put("type", "text").put("text", ROWS))).toString());
     }
 
-    private static String openAiReply() {
+    private static String openAiReply() { return openAiReply(ROWS); }
+
+    private static String openAiReply(String rows) {
         return "{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\"},"
                 + "{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\","
-                + "\"content\":[{\"type\":\"output_text\",\"text\":" + JSONObject.quote(ROWS) + "}]}]}";
+                + "\"content\":[{\"type\":\"output_text\",\"text\":" + JSONObject.quote(rows) + "}]}]}";
     }
 
     private void checkHttp(FakeHttp.Exchange request, byte[] jpeg, boolean open) throws Exception {
@@ -572,7 +601,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
         accept.setAccessible(true);
         selection.setAccessible(true);
         for (MealPhotoClassifier.Decision decision : MealPhotoClassifier.Decision.values()) {
-            MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity.launch(app, 1)
+            MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity.launch(app, 1, TODAY, 0)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(jpeg), () -> true);
             try {
@@ -628,6 +657,417 @@ public final class MealPhotoFlowTest extends Instrumentation {
             shown.set(target != null && target.isShown());
         });
         return shown.get();
+    }
+
+    private void historyReview() throws Exception {
+        CoachSettings.save(app, CoachModels.Vendor.OPENAI, OPEN, null, List.of(), false, SYNTHETIC);
+        http.script(exchange -> FakeHttp.Answer.ok(openAiReply(HISTORY_ROWS)));
+        try (MealStore store = new MealStore(app)) {
+            long before = store.day(HISTORY_DAY).revision();
+            var sauce = new MealLog.Food("스리라차", new BigDecimal("22"), "mL", "MANUAL", MealLog.Nutrients.UNKNOWN,
+                    new MealLog.Source(null, null, "SYNTH_HISTORY_129_LOCAL", null, null, null, null, null,
+                            "SYNTH_CORRECTION_129_LOCAL"));
+            store.create(before, new MealLog.Entry(HISTORY_DAY.minusDays(1), MealLog.Slot.LUNCH, List.of(
+                    MealActivity.photoSource(fixtureFood("두부부침", "1.5", "인분", MealLog.Basis.UNSPECIFIED), true),
+                    fixtureFood("귀리", "40", "g", MealLog.Basis.DRY), sauce,
+                    fixtureFood("합성두유", "125", "mL", MealLog.Basis.UNSPECIFIED))),
+                    java.time.ZoneOffset.UTC, java.time.Instant.EPOCH);
+            MealActivity editor = (MealActivity) startActivitySync(MealActivity.forDay(app, HISTORY_DAY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try {
+                MealLog.Day baseline = store.day(HISTORY_DAY);
+                click(editor, R.id.meal_add);
+                setField(editor, R.id.meal_food_name, 0, "스리라차");
+                setField(editor, R.id.meal_food_amount, 0, "9");
+                setField(editor, R.id.meal_food_unit, 0, "mL");
+                ActivityMonitor monitor = addMonitor(MealPhotoActivity.class.getName(), null, false);
+                click(editor, R.id.meal_photo_open);
+                MealPhotoActivity photo = (MealPhotoActivity) waitForMonitorWithTimeout(monitor, 8000);
+                check(photo != null, "new draft launched photo");
+                try {
+                    CountDownLatch initialRead = holdHistory();
+                    int claims = approvalCount(), requests = http.opened.size();
+                    try {
+                        sendFixture(photo, 1);
+                        check(!visible(photo, R.id.meal_photo_history_meal), "base review shown before history");
+                        clickAt(photo, R.id.meal_photo_sauce, 2);
+                        choosePhotoItem(photo, 0);
+                        check("케첩".equals(fieldText(photo, R.id.meal_photo_review_name, 2)), "high confidence sauce changes");
+                        clickAt(photo, R.id.meal_photo_sauce, 2);
+                        choosePhotoItem(photo, 2);
+                        clickAt(photo, R.id.meal_photo_sauce, 2);
+                        choosePhotoItem(photo, 3);
+                        setField(photo, R.id.meal_photo_review_name, 2, "직접 소스");
+                        clickAt(photo, R.id.meal_photo_review_adjust, 2);
+                        setField(photo, R.id.meal_photo_review_amount, 2, "11");
+                    } finally {
+                        initialRead.countDown();
+                    }
+                    waitFor(() -> visible(photo, R.id.meal_photo_history_meal), "compatible history loaded");
+                    check("직접 소스".equals(fieldText(photo, R.id.meal_photo_review_name, 2))
+                            && "11".equals(fieldText(photo, R.id.meal_photo_review_amount, 2)), "late history keeps edits");
+                    click(photo, R.id.meal_photo_history_hide);
+                    check(!visible(photo, R.id.meal_photo_history_meal), "hide leaves review active");
+                    click(photo, R.id.meal_photo_history_show);
+                    waitFor(() -> visible(photo, R.id.meal_photo_history_meal), "history viewed again");
+                    click(photo, R.id.meal_photo_history_meal);
+                    pressPhotoDialog(photo, AlertDialog.BUTTON_NEGATIVE);
+                    check("두부부침".equals(fieldText(photo, R.id.meal_photo_review_name, 0))
+                            && "직접 소스".equals(fieldText(photo, R.id.meal_photo_review_name, 2)),
+                            "declining whole history keeps original and edits");
+
+                    clickAt(photo, R.id.meal_photo_history_choice, 0);
+                    choosePhotoItem(photo, 0);
+                    check(fieldText(photo, R.id.meal_photo_review_amount, 0).isEmpty(), "split duplicate blocks an individual choice");
+                    checkToggle(photo, 3);
+
+                    CountDownLatch pending = holdHistory();
+                    try {
+                        clickAt(photo, R.id.meal_photo_history_choice, 0);
+                        choosePhotoItem(photo, 0);
+                        setField(photo, R.id.meal_photo_review_name, 0, "그 사이에 이름 편집");
+                    } finally {
+                        pending.countDown();
+                    }
+                    waitFor(() -> screenText(photo, app.getString(R.string.meal_photo_history_changed)),
+                            "delayed choice was discarded after same-row change");
+                    waitFor(() -> visible(photo, R.id.meal_photo_history_meal), "history refreshed after same-row change");
+                    check("그 사이에 이름 편집".equals(fieldText(photo, R.id.meal_photo_review_name, 0)),
+                            "an individual choice cannot overwrite a same-row edit");
+                    setField(photo, R.id.meal_photo_review_name, 0, "두부부침");
+                    clickAt(photo, R.id.meal_photo_history_choice, 0);
+                    choosePhotoItem(photo, 0);
+                    waitFor(() -> "1.5".equals(fieldText(photo, R.id.meal_photo_review_amount, 0)), "history keeps servings");
+
+                    clickAt(photo, R.id.meal_photo_review_adjust, 0);
+                    setField(photo, R.id.meal_photo_review_amount, 1, "49");
+                    clickAt(photo, R.id.meal_photo_review_basis, 1);
+                    choosePhotoItem(photo, 1);
+                    check(fieldText(photo, R.id.meal_photo_review_amount, 1).isEmpty(), "new preparation clears typed grams");
+                    clickAt(photo, R.id.meal_photo_history_choice, 1);
+                    choosePhotoItem(photo, 0);
+                    waitFor(() -> "40".equals(fieldText(photo, R.id.meal_photo_review_amount, 1)),
+                            "explicit dry history keeps actual grams");
+
+                    clickText(photo, app.getString(R.string.meal_food_add));
+                    choosePhotoItem(photo, 0);
+                    setField(photo, R.id.meal_photo_review_name, 4, "직접추가오이");
+                    setField(photo, R.id.meal_photo_review_amount, 4, "6");
+                    click(photo, R.id.meal_photo_history_meal);
+                    pressPhotoDialog(photo, AlertDialog.BUTTON_POSITIVE);
+                    waitFor(() -> count(photo, R.id.meal_photo_review_name) == 5
+                            && "합성두유".equals(fieldText(photo, R.id.meal_photo_review_name, 3)),
+                            "whole choice replaces the photo rows and preserves direct addition");
+                    check("직접추가오이".equals(fieldText(photo, R.id.meal_photo_review_name, 4)),
+                            "direct addition is kept");
+                    String payload = http.last().body();
+                    check(http.opened.size() == requests + 1 && approvalCount() == claims + 1
+                            && !payload.contains("SYNTH_HISTORY_129_LOCAL") && !payload.contains("SYNTH_CORRECTION_129_LOCAL")
+                            && !payload.contains("합성두유"), "approved request sends no history or correction and local work uses zero additional slots");
+                    click(photo, R.id.meal_photo_apply);
+                    waitFor(() -> count(editor, R.id.meal_food_name) == 5, "only selected draft rows and protected existing row");
+                    check("스리라차".equals(field(editor, 0)) && "9".equals(fieldText(editor, R.id.meal_food_amount, 0))
+                            && "mL".equals(fieldText(editor, R.id.meal_food_unit, 0))
+                            && "인분".equals(fieldText(editor, R.id.meal_food_unit, 1))
+                            && "mL".equals(fieldText(editor, R.id.meal_food_unit, 3)), "actual mixed units and protected row");
+                    check(store.day(HISTORY_DAY).meals().equals(baseline.meals())
+                            && store.day(HISTORY_DAY).revision() == baseline.revision(), "meal data and intake are unchanged before save");
+                    click(editor, R.id.meal_save);
+                    waitFor(() -> store.day(HISTORY_DAY).meals().size() == baseline.meals().size() + 1,
+                            "explicit save publishes the meal");
+                    verifyHistorySaved(store);
+                } finally {
+                    runOnMainSync(photo::finish);
+                }
+            } finally {
+                runOnMainSync(editor::finish);
+            }
+        } finally {
+            http.script(this::reply);
+        }
+    }
+
+    private void privateHistoryTransfer() {
+        var original = new MealPhotoResult.Origin("귀리", new BigDecimal("75"));
+        var signed = MealPhotoResult.Row.reviewed("귀리", new BigDecimal("50"), "g",
+                MealLog.Basis.UNSPECIFIED, true, original);
+        var unchanged = MealPhotoResult.Row.reviewed("귀리", new BigDecimal("75.00"), "g",
+                MealLog.Basis.UNSPECIFIED, true, original);
+        var actual = MealPhotoHistory.row(fixtureFood("합성두유＋수제", "1.23456", "mL", MealLog.Basis.UNSPECIFIED));
+        Intent signedTransfer = MealPhotoActivity.resultIntent(1, List.of(signed, actual));
+        check(MealPhotoActivity.rows(signedTransfer).equals(List.of(signed, actual)) && signed.corrected()
+                && !unchanged.corrected() && signed.origin().visible().equals(new BigDecimal("75")),
+                "private history preserves actual units and compares a user-edited 50 g to the original 75 g");
+        check(MealPhotoActivity.rows(MealPhotoActivity.resultIntent(1, List.of(unchanged))).equals(List.of(unchanged)),
+                "identical individual history retains photo confirmation");
+        List<MealPhotoResult.Row> rows = new ArrayList<>();
+        for (int i = 0; i < 20; i++) rows.add(MealPhotoHistory.row(fixtureFood("합성 " + i, "1", "인분", MealLog.Basis.UNSPECIFIED)));
+        check(MealPhotoActivity.rows(MealPhotoActivity.resultIntent(1, rows)).equals(rows), "private transfer admits 20");
+        rows.add(actual);
+        check(MealPhotoActivity.rows(MealPhotoActivity.resultIntent(1, rows)).isEmpty(), "private transfer rejects 21");
+    }
+
+    private void historyRequestContext() throws Exception {
+        try (MealStore store = new MealStore(app)) {
+            long editId = store.day(HISTORY_DAY).meals().get(0).id();
+            MealActivity editor = (MealActivity) startActivitySync(MealActivity.forDay(app, HISTORY_DAY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try {
+                click(editor, R.id.meal_edit);
+                assertPhotoTarget(editor, editId);
+                click(editor, R.id.meal_cancel);
+                click(editor, R.id.meal_recent);
+                chooseRecentHistory(editor);
+                assertPhotoTarget(editor, 0);
+                click(editor, R.id.meal_cancel);
+            } finally {
+                runOnMainSync(editor::finish);
+            }
+        }
+    }
+
+    private void chooseRecentHistory(MealActivity editor) throws Exception {
+        var field = MealActivity.class.getDeclaredField("dialog");
+        field.setAccessible(true);
+        AtomicReference<AlertDialog> current = new AtomicReference<>();
+        waitFor(() -> {
+            runOnMainSync(() -> {
+                try { current.set((AlertDialog) field.get(editor)); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+            return current.get() != null && current.get().isShowing();
+        }, "recent copy dialog is available");
+        runOnMainSync(() -> {
+            var list = current.get().getListView();
+            var adapter = list.getAdapter();
+            list.performItemClick(adapter.getView(0, null, list), 0, adapter.getItemId(0));
+        });
+        waitForIdleSync();
+    }
+
+    private void assertPhotoTarget(MealActivity editor, long excluded) throws Exception {
+        ActivityMonitor monitor = addMonitor(MealPhotoActivity.class.getName(), null, false);
+        click(editor, R.id.meal_photo_open);
+        MealPhotoActivity photo = (MealPhotoActivity) waitForMonitorWithTimeout(monitor, 8000);
+        check(photo != null, "editor opens a photo review");
+        try {
+            var target = MealPhotoActivity.class.getDeclaredField("historyTarget");
+            target.setAccessible(true);
+            check(new MealPhotoHistory.Target(HISTORY_DAY, excluded).equals(target.get(photo)),
+                    "photo launch captures past date and the correct edit or copy identity");
+            click(photo, R.id.meal_photo_manual);
+            waitFor(() -> visible(editor, R.id.meal_cancel), "manual photo exit returns to same editor");
+        } finally {
+            runOnMainSync(photo::finish);
+        }
+    }
+
+    private void historyStaleRevision() throws Exception {
+        http.script(exchange -> FakeHttp.Answer.ok(openAiReply(HISTORY_ROWS)));
+        MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity
+                .launch(app, 1, HISTORY_DAY, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try (MealStore store = new MealStore(app)) {
+            sendFixture(photo, 3);
+            waitFor(() -> visible(photo, R.id.meal_photo_history_meal), "history before revision changes");
+            setField(photo, R.id.meal_photo_review_name, 2, "검토 중 이름 편집");
+            click(photo, R.id.meal_photo_history_meal);
+            int approvals = approvalCount(), requests = http.opened.size();
+            CountDownLatch stale = holdHistory();
+            try {
+                pressPhotoDialog(photo, AlertDialog.BUTTON_POSITIVE);
+                store.markComplete(store.day(HISTORY_DAY).revision(), HISTORY_DAY.minusDays(1));
+            } finally {
+                stale.countDown();
+            }
+            long latest = store.day(HISTORY_DAY).revision();
+            waitFor(() -> reviewRevision(photo) == latest, "latest database revision triggers refreshed suggestion");
+            check("검토 중 이름 편집".equals(fieldText(photo, R.id.meal_photo_review_name, 2)),
+                    "stale whole choice kept the current review");
+            check(approvalCount() == approvals && http.opened.size() == requests,
+                    "revision change and refresh use no additional approval or request");
+            click(photo, R.id.meal_photo_manual);
+        } finally {
+            runOnMainSync(photo::finish);
+            http.script(this::reply);
+        }
+    }
+
+    private void historyFallback() throws Exception {
+        File file = app.getDatabasePath(MealStore.DATABASE_NAME);
+        MealStoreFixture.exec(file, "PRAGMA user_version=" + (MealStore.VERSION + 1));
+        MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity
+                .launch(app, 1, HISTORY_DAY, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        int approvals = approvalCount(), requests = http.opened.size();
+        try {
+            sendFixture(photo, 2);
+            waitFor(() -> screenText(photo, app.getString(R.string.meal_photo_history_unavailable)),
+                    "history read failure is visible");
+            setField(photo, R.id.meal_photo_review_name, 0, "수동 이름");
+            check("수동 이름".equals(fieldText(photo, R.id.meal_photo_review_name, 0)), "fallback photo editing");
+            click(photo, R.id.meal_photo_manual);
+            check(http.opened.size() == requests + 1 && approvalCount() == approvals + 1,
+                    "read failure and manual exit use no extra approval");
+        } finally {
+            runOnMainSync(photo::finish);
+            MealStoreFixture.exec(file, "PRAGMA user_version=" + MealStore.VERSION);
+        }
+        try (MealStore store = new MealStore(app)) {
+            verifyHistorySaved(store);
+        }
+    }
+
+    private void historyAfterRestart() {
+        try (MealStore store = new MealStore(app)) {
+            verifyHistorySaved(store);
+            var history = store.photoHistory(HISTORY_DAY, 0);
+            check(!history.meals().isEmpty() && history.meals().get(0).entry().day().equals(HISTORY_DAY),
+                    "restarted history uses saved row");
+            check(http.opened.isEmpty(), "readback is local");
+        }
+    }
+
+    private static void verifyHistorySaved(MealStore store) {
+        var foods = store.day(HISTORY_DAY).meals().get(0).entry().foods();
+        check(foods.size() == 5 && foods.get(1).unit().equals("인분")
+                && foods.get(1).source().equals(MealLog.Source.UNKNOWN)
+                && foods.get(2).basis() == MealLog.Basis.DRY && foods.get(2).amount().equals(new BigDecimal("40"))
+                && foods.get(3).unit().equals("mL") && foods.get(3).amount().equals(new BigDecimal("125"))
+                && foods.get(4).name().equals("직접추가오이"), "saved mixed amounts, basis, no earlier nutrition or photo lineage");
+    }
+
+    private static MealLog.Food fixtureFood(String name, String amount, String unit, MealLog.Basis basis) {
+        return new MealLog.FoodInput(name, amount, unit, null, basis).confirmedFood();
+    }
+
+    private void sendFixture(MealPhotoActivity photo, int imageNumber) throws Exception {
+        Class<?> prepared = Class.forName(MealPhotoActivity.class.getName() + "$Prepared");
+        var build = prepared.getDeclaredConstructor(MealPhotoImage.class, MealPhotoClassifier.Decision.class,
+                MealPhotoProvider.Connection.class, MealPhotoQuota.Status.class);
+        var accept = MealPhotoActivity.class.getDeclaredMethod("accept", long.class, prepared);
+        var selection = MealPhotoActivity.class.getDeclaredField("selection");
+        build.setAccessible(true);
+        accept.setAccessible(true);
+        selection.setAccessible(true);
+        MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(generatedJpeg(imageNumber)), () -> true);
+        acceptFixture(photo, selection, accept, build.newInstance(image, MealPhotoClassifier.Decision.FOOD,
+                requireConnection(), MealPhotoQuota.Status.AVAILABLE));
+        click(photo, R.id.meal_photo_consent);
+        waitFor(() -> visible(photo, R.id.meal_photo_apply), "fake reply opened review");
+    }
+
+    private int approvalCount() {
+        File ledger = new File(app.getNoBackupFilesDir(), "meal-photo-quota.sqlite");
+        return ledger.exists() ? MealStoreFixture.count(ledger, "SELECT photo FROM claims") : 0;
+    }
+
+    private CountDownLatch holdHistory() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        MealPhotoActivity.HISTORY.execute(() -> {
+            entered.countDown();
+            await(release);
+        });
+        await(entered);
+        return release;
+    }
+
+    private long reviewRevision(MealPhotoActivity photo) {
+        AtomicReference<Long> revision = new AtomicReference<>(-1L);
+        runOnMainSync(() -> {
+            try {
+                var review = MealPhotoActivity.class.getDeclaredField("review");
+                review.setAccessible(true);
+                var field = MealPhotoReview.class.getDeclaredField("historyRevision");
+                field.setAccessible(true);
+                revision.set(field.getLong(review.get(photo)));
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
+        return revision.get();
+    }
+
+    private AlertDialog photoDialog(MealPhotoActivity photo) {
+        try {
+            var review = MealPhotoActivity.class.getDeclaredField("review");
+            review.setAccessible(true);
+            var dialog = MealPhotoReview.class.getDeclaredField("picker");
+            dialog.setAccessible(true);
+            AlertDialog current = (AlertDialog) dialog.get(review.get(photo));
+            check(current != null && current.isShowing(), "review dialog shown");
+            return current;
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private void choosePhotoItem(MealPhotoActivity photo, int index) {
+        runOnMainSync(() -> {
+            var list = photoDialog(photo).getListView();
+            var adapter = list.getAdapter();
+            list.performItemClick(adapter.getView(index, null, list), index, adapter.getItemId(index));
+        });
+        waitForIdleSync();
+    }
+
+    private void pressPhotoDialog(MealPhotoActivity photo, int button) {
+        runOnMainSync(() -> photoDialog(photo).getButton(button).performClick());
+        waitForIdleSync();
+    }
+
+    private void setField(Activity page, int id, int index, String value) {
+        runOnMainSync(() -> fields(page, id).get(index).setText(value));
+    }
+
+    private String fieldText(Activity page, int id, int index) {
+        AtomicReference<String> value = new AtomicReference<>();
+        runOnMainSync(() -> value.set(fields(page, id).get(index).getText().toString()));
+        return value.get();
+    }
+
+    private void clickAt(Activity page, int id, int index) {
+        runOnMainSync(() -> {
+            List<View> controls = new ArrayList<>();
+            collect(page.getWindow().getDecorView(), id, View.class, controls);
+            check(index < controls.size() && controls.get(index).isShown(), "row button " + id + " at " + index);
+            controls.get(index).performClick();
+        });
+        waitForIdleSync();
+    }
+
+    private void checkToggle(Activity page, int index) {
+        runOnMainSync(() -> {
+            List<android.widget.CheckBox> boxes = new ArrayList<>();
+            collect(page.getWindow().getDecorView(), View.NO_ID, android.widget.CheckBox.class, boxes);
+            boxes.get(index).performClick();
+        });
+        waitForIdleSync();
+    }
+
+    private void clickText(Activity page, String text) {
+        runOnMainSync(() -> {
+            List<android.widget.Button> buttons = new ArrayList<>();
+            collect(page.getWindow().getDecorView(), View.NO_ID, android.widget.Button.class, buttons);
+            buttons.stream().filter(button -> button.isShown() && text.contentEquals(button.getText()))
+                    .findFirst().orElseThrow().performClick();
+        });
+        waitForIdleSync();
+    }
+
+    private boolean screenText(Activity page, String text) {
+        AtomicReference<Boolean> found = new AtomicReference<>();
+        runOnMainSync(() -> {
+            List<android.widget.TextView> labels = new ArrayList<>();
+            collect(page.getWindow().getDecorView(), View.NO_ID, android.widget.TextView.class, labels);
+            found.set(labels.stream().anyMatch(label -> label.isShown() && text.contentEquals(label.getText())));
+        });
+        return found.get();
+    }
+
+    private static <T extends View> void collect(View view, int id, Class<T> type, List<T> matches) {
+        if ((id == View.NO_ID || id == view.getId()) && type.isInstance(view)) matches.add(type.cast(view));
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) collect(group.getChildAt(i), id, type, matches);
+        }
     }
 
     private void draft() throws Exception {
@@ -714,7 +1154,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
 
     private void cameraDenied() throws Exception {
         MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(
-                MealPhotoActivity.launch(app, 1).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                MealPhotoActivity.launch(app, 1, TODAY, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             check((photo.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0,
                     "photo window blocks screenshots");

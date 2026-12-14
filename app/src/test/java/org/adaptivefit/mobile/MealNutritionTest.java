@@ -111,6 +111,40 @@ public class MealNutritionTest {
         assertFalse(MealNutrition.showsConversion(withSource(current, "LABEL", "STANDARD", MealNutrition.CONVERTED, "g")));
     }
 
+    @Test public void requiresExplicitPreparationAndInvalidatesSameNameAndWeight() throws IOException {
+        var nutrition = catalog(
+                "STANDARD\tR-dry\t국수_말린것\t\t\t2025-12-23\t100g\t368\t\t\t\t\t\t\t\t",
+                "STANDARD\tR-cooked\t국수_말린것을 삶은것\t\t\t2025-12-23\t100g\t123\t\t\t\t\t\t\t\t",
+                "STANDARD\tR-fresh\t국수_생것\t\t\t2025-12-23\t100g\t125\t\t\t\t\t\t\t\t",
+                "STANDARD\tR-rice\t멥쌀밥_백미\t\t\t2025-12-23\t100g\t146\t\t\t\t\t\t\t\t",
+                "PRODUCT\tP-hidden\t합성_건조\t합성제조\t123\t2026-11-24\t100g\t200\t\t\t\t\t\t\t\t");
+        var basis = MealLog.Basis.DRY;
+        var dry = nutrition.lookup("국수 말린것").get(0);
+        var cooked = nutrition.lookup("국수 말린것을 삶은것").get(0);
+        var dryInput = new FoodInput(dry.name(), "50", "g", null, basis);
+        Food food = dry.confirm(dryInput);
+        assertDecimal("184", food.nutrients().calories());
+        assertEquals(basis, food.basis());
+        assertEquals("R-dry", food.source().dataId());
+        FoodInput changed = new FoodInput(food.name(), "50.00", "g", food, MealLog.Basis.COOKED);
+        assertTrue(changed.changesOriginal());
+        assertNull(dry.forInput(changed));
+        assertEquals(MealLog.Nutrients.UNKNOWN, changed.confirmedFood().nutrients());
+        assertEquals(Source.UNKNOWN, changed.confirmedFood().source());
+        assertEquals(MealLog.Basis.COOKED, changed.confirmedFood().basis());
+        var unknown = new FoodInput(cooked.name(), "50", "g", null, basis);
+        assertNull(cooked.forInput(unknown));
+        assertDecimal("61.5", cooked.confirm(new FoodInput(cooked.name(), "50", "g", null,
+                MealLog.Basis.COOKED)).nutrients().calories());
+        assertFalse(nutrition.lookup("국수 생것").get(0).supportsBasis(basis));
+        assertTrue(nutrition.lookup("멥쌀밥 백미").get(0).supportsBasis(MealLog.Basis.COOKED));
+        assertFalse(nutrition.lookup("합성 건조").get(0).supportsBasis(basis));
+        var manual = dryInput.withManualNutrition(food.nutrients());
+        var manualChanged = new FoodInput(manual.name(), "50", "g", manual, MealLog.Basis.COOKED);
+        assertEquals(MealLog.Nutrients.UNKNOWN, manualChanged.confirmedFood().nutrients());
+        assertEquals(MealLog.Field.UNIT, new FoodInput("국수", "50", "mL", null, basis).invalidField());
+    }
+
     private static Food withSource(Food food, String method, String kind, String recognition, String basisUnit) {
         Source source = food.source();
         return new Food(food.name(), food.amount(), food.unit(), method, food.nutrients(),
