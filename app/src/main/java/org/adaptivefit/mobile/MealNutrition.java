@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.adaptivefit.mobile.MealLog.Basis;
 import org.adaptivefit.mobile.MealLog.Food;
 import org.adaptivefit.mobile.MealLog.FoodInput;
 import org.adaptivefit.mobile.MealLog.Nutrients;
@@ -64,9 +65,30 @@ final class MealNutrition {
                     && sameBasis(previous, current.basisUnit()) && BASIS.compareTo(previous.basisAmount()) == 0;
         }
 
+        boolean supportsBasis(Basis basis) {
+            if (basis == Basis.UNSPECIFIED) return true;
+            if (kind != Kind.STANDARD || !"g".equals(basisUnit)) return false;
+            String[] parts = name.split("[,(_)]");
+            boolean dry = false;
+            boolean cooked = false;
+            boolean raw = false;
+            for (int i = 1; i < parts.length; i++) {
+                String state = MealLog.clean(parts[i]).replace(" ", "");
+                dry |= state.equals("건조") || state.equals("말린것");
+                cooked |= state.equals("조리") || state.equals("조리한것") || state.equals("삶은것")
+                        || state.equals("말린것을삶은것") || state.equals("데친것") || state.equals("밥");
+                raw |= state.equals("생것");
+            }
+            String food = MealLog.clean(parts.length == 0 ? "" : parts[0]);
+            if (!dry && !raw && (food.equals("멥쌀밥") || food.equals("귀리밥") || food.equals("찹쌀밥"))) {
+                cooked = parts.length > 1 && !name.contains("누룽지");
+            }
+            return !raw && (basis == Basis.DRY ? dry && !cooked : cooked && !dry);
+        }
+
         Nutrients forInput(FoodInput input) {
             if (!name.equals(MealLog.clean(input.name())) || input.invalidField() != null
-                    || !basisUnit.equals(unit(input.unit()))) return null;
+                    || !basisUnit.equals(unit(input.unit())) || !supportsBasis(input.basis())) return null;
             BigDecimal amount = new BigDecimal(MealLog.clean(input.amount()));
             BigDecimal ratio = amount.movePointLeft(2);
             return new Nutrients(times(nutrients.calories(), ratio), times(nutrients.carbohydrate(), ratio),
@@ -79,7 +101,7 @@ final class MealNutrition {
             Nutrients converted = forInput(input);
             if (converted == null) return input.confirmedFood();
             return new Food(input.name(), new BigDecimal(MealLog.clean(input.amount())), basisUnit,
-                    "CATALOG", converted, source());
+                    "CATALOG", converted, source(), input.basis());
         }
     }
 
@@ -163,7 +185,7 @@ final class MealNutrition {
     static String unit(String text) {
         String cleaned = MealLog.clean(text);
         return switch (cleaned) {
-            case "g" -> "g";
+            case "g", "G", "그램" -> "g";
             case "ml", "mL", "Ml", "ML" -> "mL";
             default -> "";
         };

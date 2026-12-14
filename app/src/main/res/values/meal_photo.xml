@@ -36,7 +36,7 @@
     <string name="meal_photo_question_name">열량에 영향이 큰 항목이에요. 어떤 음식인지 확인해 주세요.</string>
     <string name="meal_photo_question_amount">열량에 영향이 큰 항목이에요. 먹은 양을 확인해 주세요.</string>
     <string name="meal_photo_question_both">열량에 영향이 큰 항목이에요. 음식과 먹은 양을 확인해 주세요.</string>
-    <string name="meal_photo_eaten">먹은 양 %1$s g</string>
+    <string name="meal_photo_eaten">먹은 양 %1$s</string>
     <string name="meal_photo_visible">사진에 보이는 양 %1$s g</string>
     <string name="meal_photo_need_amount">먹은 양을 직접 입력하거나 이 항목을 제외해 주세요.</string>
     <string name="meal_photo_share" formatted="false">전체에서 내 몫 비율 (0~100%)</string>
@@ -64,4 +64,39 @@
     <item type="id" name="meal_photo_confirm_food" />
     <item type="id" name="meal_photo_consent" />
     <item type="id" name="meal_photo_apply" />
+
+    <string name="meal_photo_sauce">소스 종류 바꾸기</string>
+    <string name="meal_photo_ketchup">케첩</string>
+    <string name="meal_photo_sriracha">스리라차</string>
+    <string name="meal_photo_gochujang">고추장</string>
+    <string name="meal_photo_sauce_custom">직접 입력</string>
+    <string name="meal_photo_history_help">기기에 저장한 식사에서 이전 음식과 분량을 고를 수 있어요.</string>
+    <string name="meal_photo_history_unavailable">저장한 식사를 불러오지 못했어요. 사진 후보는 계속 수정할 수 있어요.</string>
+    <string name="meal_photo_history_changed">선택하는 동안 내용이 바뀌었어요. 다시 확인해 주세요.</string>
+    <string name="meal_photo_history_show">이전 식사 제안 다시 보기</string>
+    <string name="meal_photo_history_hide">이전 식사 제안 닫기</string>
+    <string name="meal_photo_history_meal">이전 식사 확인</string>
+    <string name="meal_photo_history_meal_date">%1$s 식사 확인</string>
+    <string name="meal_photo_history_preview">%1$s에 저장한 음식과 분량</string>
+    <string name="meal_photo_history_replaces">교체할 검토 항목 · %1$s</string>
+    <string name="meal_photo_history_skipped">같은 이름의 항목 %1$d개를 건너뛰었어요.</string>
+    <string name="meal_photo_history_draft_skipped">같은 이름으로 이미 작성한 음식이 있어 이전 식사의 중복 항목을 건너뛰었어요.</string>
+    <string name="meal_photo_history_whole_unavailable">이전 식사를 한 번에 넣기 어려워요. 음식별로 이전 분량을 고를 수 있어요.</string>
+    <string name="meal_photo_history_choice">이전 음식·분량 고르기</string>
+    <string name="meal_photo_history_selected">이전 식사에서 선택한 음식·분량</string>
+    <string name="meal_photo_history_portion">%1$s · %2$s</string>
+    <string name="meal_photo_history_frequency">%1$s (저장 식사 %2$d회)</string>
+    <string name="meal_photo_history_replace">이전 식사로 교체</string>
+    <string name="meal_photo_history_duplicate">같은 이름의 음식이 이미 포함되어 있어요. 한 항목을 제외하거나 이름을 바꿔 주세요.</string>
+    <string name="meal_photo_history_direct">실제로 먹은 양 입력</string>
+    <string name="meal_photo_reenter_grams">선택한 기준으로 잰 실제 g을 입력해 주세요.</string>
+    <item type="id" name="meal_photo_history_show" />
+    <item type="id" name="meal_photo_history_hide" />
+    <item type="id" name="meal_photo_history_meal" />
+    <item type="id" name="meal_photo_history_choice" />
+    <item type="id" name="meal_photo_review_name" />
+    <item type="id" name="meal_photo_review_amount" />
+    <item type="id" name="meal_photo_review_adjust" />
+    <item type="id" name="meal_photo_review_basis" />
+    <item type="id" name="meal_photo_sauce" />
 </resources>

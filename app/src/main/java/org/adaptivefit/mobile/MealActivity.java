@@ -30,12 +30,15 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 import org.adaptivefit.mobile.MealIntake.Nutrient;
+import org.adaptivefit.mobile.MealLog.Basis;
 import org.adaptivefit.mobile.MealLog.DayCompletion;
 import org.adaptivefit.mobile.MealLog.Entry;
 import org.adaptivefit.mobile.MealLog.Food;
@@ -116,7 +119,8 @@ public final class MealActivity extends AppThemeActivity {
         int lookupRevision;
         long editRevision;
         boolean savedPackageNeedsConfirmation;
-        boolean photoSuggested, photoCorrected;
+        boolean photoSuggested, photoCorrected, fromHistory;
+        MealPhotoResult.Origin photoOrigin;
 
         DraftFood(FoodInput input) {
             this.input = input;
@@ -128,19 +132,21 @@ public final class MealActivity extends AppThemeActivity {
             boolean changedUnit = editedUnit && (MealNutrition.unit(input.unit()).isEmpty()
                     || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
             boolean changedAmount = !MealLog.clean(input.amount()).equals(MealLog.clean(next.amount()));
+            boolean changedBasis = input.basis() != next.basis();
             if (!input.equals(next)) editRevision++;
-            if (photoSuggested && (changedName || changedAmount || editedUnit)) photoCorrected = true;
-            if (changedName || editedUnit || changedAmount) {
+            if (photoSuggested && (changedName || changedAmount || editedUnit || changedBasis)) photoCorrected = true;
+            if (changedName || editedUnit || changedAmount || changedBasis) {
                 manualNutrition = null;
                 if (PackagedFood.hasSource(next.original()) && next.changesOriginal()) {
                     savedPackageNeedsConfirmation = true;
                 }
             }
-            if (changedName || changedUnit) lookupRevision++;
+            if (changedName || changedUnit || changedBasis) lookupRevision++;
             // Unit edits can pass through blank or partial text. Preview and save check compatibility.
-            if (changedName) selected = null;
-            if (changedName || editedUnit) packaged = null;
+            if (changedName || changedBasis) selected = null;
+            if (changedName || editedUnit || changedBasis) packaged = null;
             input = next;
+            if (changedBasis) discardOriginal();
         }
 
         boolean hasPackageSource() {
@@ -160,7 +166,7 @@ public final class MealActivity extends AppThemeActivity {
         }
 
         void discardOriginal() {
-            input = new FoodInput(input.name(), input.amount(), input.unit(), null);
+            input = new FoodInput(input.name(), input.amount(), input.unit(), null, input.basis());
         }
 
         Nutrients manualValues() {
@@ -179,14 +185,16 @@ public final class MealActivity extends AppThemeActivity {
             if (selected != null) food = selected.confirm(input);
             else if (manualNutrition != null) food = input.withManualNutrition(manualNutrition);
             else food = savedPackageNeedsConfirmation ? input.withManualNutrition(Nutrients.UNKNOWN) : input.confirmedFood();
-            return photoSuggested ? photoSource(food, photoCorrected) : food;
+            boolean corrected = photoOrigin == null ? photoCorrected
+                    : photoOrigin.changed(food.name(), food.amount(), food.unit(), food.basis());
+            return photoSuggested ? photoSource(food, corrected) : food;
         }
 
         Source sourceToReconfirm() {
             Food original = input.original();
             if (original == null || !input.changesOriginal() || !"CATALOG".equals(original.method())
                     || !original.name().equals(MealLog.clean(input.name()))
-                    || !original.unit().equals(MealLog.clean(input.unit()))) return null;
+                    || !original.unit().equals(MealLog.clean(input.unit())) || original.basis() != input.basis()) return null;
             return original.source();
         }
     }
@@ -890,9 +898,23 @@ public final class MealActivity extends AppThemeActivity {
         heading.setText(getString(R.string.meal_food_number, index + 1));
         add(card, heading);
         TextView photoOrigin = label(card, "");
+        if (draftFood.fromHistory) label(card, getString(R.string.meal_photo_history_selected));
         EditText name = field(card, R.id.meal_food_name, R.string.meal_food_name, row.name(), index, false, editable);
         EditText amount = field(card, R.id.meal_food_amount, R.string.meal_food_amount, row.amount(), index, true, editable);
         EditText unit = field(card, R.id.meal_food_unit, R.string.meal_food_unit, row.unit(), index, false, editable);
+        Button basis = action(card, R.id.meal_food_basis, R.string.meal_basis_label, false, editable, () -> {
+            FoodInput input = draftFood.input;
+            AlertDialog choices = new AlertDialog.Builder(this).setTitle(R.string.meal_basis_label)
+                    .setSingleChoiceItems(MealPhotoReview.basisLabels(this), input.basis().ordinal(), (source, which) -> {
+                        source.dismiss();
+                        Basis selected = Basis.values()[which];
+                        if (screen.draft != draft || !draft.rows.contains(draftFood) || draftFood.input != input
+                                || !Basis.grams(input.unit()) || input.basis() == selected) return;
+                        draftFood.update(new FoodInput(input.name(), "", input.unit(), input.original(), selected));
+                        renderAtScroll();
+                    }).setNegativeButton(R.string.meal_cancel, null).create();
+            present(choices);
+        });
         Button half = draft.copied ? action(card, R.id.meal_food_half, R.string.meal_food_half, false, editable, () -> {
             BigDecimal portion = draftFood.input.positiveAmount();
             if (portion != null) amount.setText(decimal(portion.divide(BigDecimal.valueOf(2))));
@@ -929,11 +951,17 @@ public final class MealActivity extends AppThemeActivity {
             boolean historicalPhoto = existing != null && hasPhotoSource(existing.source())
                     && !draftFood.input.changesOriginal();
             if (draftFood.photoSuggested || historicalPhoto) {
-                boolean corrected = draftFood.photoSuggested ? draftFood.photoCorrected
+                boolean corrected = draftFood.photoOrigin != null ? draftFood.photoOrigin.changed(
+                        draftFood.input.name(), draftFood.input.positiveAmount(), draftFood.input.unit(), draftFood.input.basis())
+                        : draftFood.photoSuggested ? draftFood.photoCorrected
                         : MealPhotoResult.CORRECTED.equals(existing.source().correction());
                 photoOrigin.setText(corrected ? R.string.meal_photo_origin_corrected : R.string.meal_photo_origin_confirmed);
                 photoOrigin.setVisibility(View.VISIBLE);
             } else photoOrigin.setVisibility(View.GONE);
+            basis.setVisibility(Basis.grams(draftFood.input.unit()) ? View.VISIBLE : View.GONE);
+            basis.setText(getString(R.string.meal_basis_button,
+                    getString(MealPhotoReview.basisLabel(draftFood.input.basis()))));
+            basis.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, basis.getText()));
             updateNutritionPreview(draftFood, preview);
             clearSelection.setVisibility(draftFood.selected != null || draftFood.hasPackageSource()
                     ? View.VISIBLE : View.GONE);
@@ -946,8 +974,10 @@ public final class MealActivity extends AppThemeActivity {
         showPreview.run();
         Runnable capture = () -> {
             if (generation != viewGeneration) return;
+            String unitText = unit.getText().toString();
+            FoodInput prior = draftFood.input;
             FoodInput current = new FoodInput(name.getText().toString(), amount.getText().toString(),
-                    unit.getText().toString(), row.original());
+                    unitText, prior.original(), prior.basis().forUnit(unitText));
             int revision = draftFood.lookupRevision;
             draftFood.update(current);
             if (revision != draftFood.lookupRevision) {
@@ -1000,7 +1030,8 @@ public final class MealActivity extends AppThemeActivity {
         PhotoRequest request = new PhotoRequest(++screen.photoSequence, draft, draft.day, draft.slot);
         screen.photoRequest = request;
         hideKeyboard();
-        startActivityForResult(MealPhotoActivity.launch(this, request.sequence()), MEAL_PHOTO_REQUEST);
+        startActivityForResult(MealPhotoActivity.launch(this, request.sequence(), request.day(), draft.id),
+                MEAL_PHOTO_REQUEST);
     }
 
     private void receivePhoto(int resultCode, Intent data) {
@@ -1018,16 +1049,32 @@ public final class MealActivity extends AppThemeActivity {
         }
         List<MealPhotoResult.Row> candidates = MealPhotoActivity.rows(data);
         if (candidates.isEmpty()) return;
-        DraftFood initial = draft.initialPlaceholder;
-        if (initial != null && initial.editRevision == 0 && initial.packaged == null
-                && initial.selected == null && initial.manualNutrition == null) draft.rows.remove(initial);
-        draft.initialPlaceholder = null;
+        Set<String> existingNames = new HashSet<>();
+        for (DraftFood row : draft.rows) existingNames.add(MealPhotoHistory.key(row.input.name()));
+        List<DraftFood> additions = new ArrayList<>();
+        boolean skipped = false;
         for (MealPhotoResult.Row candidate : candidates) {
-            DraftFood row = new DraftFood(new FoodInput(candidate.name(), candidate.grams().toPlainString(), "g", null));
+            boolean newName = existingNames.add(MealPhotoHistory.key(candidate.name()));
+            if (candidate.fromHistory() && !newName) {
+                skipped = true;
+                continue;
+            }
+            DraftFood row = new DraftFood(new FoodInput(candidate.name(), candidate.amount().toPlainString(),
+                    candidate.unit(), null, candidate.basis()));
             row.photoSuggested = candidate.fromPhoto();
             row.photoCorrected = candidate.corrected();
-            draft.rows.add(row);
+            row.photoOrigin = candidate.origin();
+            row.fromHistory = candidate.fromHistory();
+            additions.add(row);
         }
+        if (!additions.isEmpty()) {
+            DraftFood initial = draft.initialPlaceholder;
+            if (initial != null && initial.editRevision == 0 && initial.packaged == null
+                    && initial.selected == null && initial.manualNutrition == null) draft.rows.remove(initial);
+            draft.initialPlaceholder = null;
+            draft.rows.addAll(additions);
+        }
+        screen.notice = skipped ? new Notice(R.string.meal_photo_history_draft_skipped, null) : null;
         draft.invalidRow = -1;
         render();
     }
@@ -1039,7 +1086,7 @@ public final class MealActivity extends AppThemeActivity {
                 source.basisAmount(), source.basisUnit(), source.link(),
                 catalog ? source.recognition() : MealPhotoResult.CONFIRMED,
                 corrected ? MealPhotoResult.CORRECTED : catalog ? MealPhotoResult.CONFIRMED : null);
-        return new Food(food.name(), food.amount(), food.unit(), food.method(), food.nutrients(), marked);
+        return new Food(food.name(), food.amount(), food.unit(), food.method(), food.nutrients(), marked, food.basis());
     }
 
     private static boolean hasPhotoSource(Source source) {
@@ -1081,6 +1128,8 @@ public final class MealActivity extends AppThemeActivity {
         row.packaged = product;
         row.photoSuggested = false;
         row.photoCorrected = false;
+        row.photoOrigin = null;
+        row.fromHistory = false;
         row.savedPackageNeedsConfirmation = false;
         row.selected = null;
         row.manualNutrition = null;
@@ -1158,11 +1207,13 @@ public final class MealActivity extends AppThemeActivity {
         hideKeyboard();
         int revision = ++food.lookupRevision;
         MealNutrition catalog = nutrition;
+        Basis basis = food.input.basis();
         setNutritionText(status, getString(R.string.meal_nutrition_loading));
         CATALOG.execute(() -> {
             List<MealNutrition.Candidate> found;
             try {
-                found = catalog.lookup(name);
+                found = catalog.lookup(name).stream().filter(candidate -> candidate.supportsBasis(basis))
+                        .collect(java.util.stream.Collectors.toList());
             } catch (IOException failure) {
                 found = null;
             }
@@ -1215,7 +1266,7 @@ public final class MealActivity extends AppThemeActivity {
                     if (dialog != source || !currentLookup(draft, food, generation, revision)) return;
                     MealNutrition.Candidate candidate = ordered.get(which);
                     FoodInput input = food.input;
-                    food.update(new FoodInput(candidate.name(), input.amount(), input.unit(), input.original()));
+                    food.update(new FoodInput(candidate.name(), input.amount(), input.unit(), input.original(), input.basis()));
                     food.editRevision++;
                     food.clearPackageSource();
                     food.manualNutrition = null;
@@ -1446,7 +1497,9 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private String foodTitle(Food food) {
-        return getString(R.string.meal_food_display, food.name(), food.amount().toPlainString(), food.unit());
+        String title = getString(R.string.meal_food_display, food.name(), food.amount().toPlainString(), food.unit());
+        return food.basis() == Basis.UNSPECIFIED ? title : getString(R.string.meal_quantity_basis,
+                title, getString(MealPhotoReview.basisLabel(food.basis())));
     }
 
     private String savedNutrition(Food food) {

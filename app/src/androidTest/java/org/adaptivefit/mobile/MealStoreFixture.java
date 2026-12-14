@@ -36,6 +36,91 @@ final class MealStoreFixture {
         dailyTransactions(app);
     }
 
+    static void verifyPhotoHistory(Context app) throws Exception {
+        legacyUpgrade(app, false);
+        photoHistoryV2(app);
+        String name = "fixture-history-" + UUID.randomUUID() + ".db";
+        File file = app.getDatabasePath(name);
+        try (MealStore fixture = new MealStore(app, name)) {
+            require(fixture.photoHistory(DAY, 0).equals(new MealStore.Recent(0, List.of())) && !file.exists(),
+                    "history on an empty installation is read only");
+            var earlier = new MealLog.Entry(DAY.minusDays(1), MealLog.Slot.LUNCH, List.of(
+                    new MealLog.FoodInput("국수", "52", "g", null, MealLog.Basis.COOKED).confirmedFood()));
+            long previous = fixture.create(0, earlier, SEOUL, MIDNIGHT);
+            long edited = fixture.create(1, example(DAY), SEOUL, MIDNIGHT);
+            long future = fixture.create(2, example(DAY.plusDays(1)), SEOUL, MIDNIGHT);
+            long older = fixture.create(3, example(DAY.minusDays(2)), SEOUL, MIDNIGHT);
+            require(ids(fixture.photoHistory(DAY, edited)).equals(List.of(previous, older)),
+                    "past edit target excludes its original ID and future days");
+            require(ids(fixture.photoHistory(DAY, 0)).equals(List.of(edited, previous, older)),
+                    "same-date copy includes original, date ordering takes priority over ID");
+            require(ids(fixture.photoHistory(DAY.plusDays(1), 0)).get(0) == future,
+                    "future rows appear only for an appropriate target date");
+            var earlierSnapshot = fixture.photoHistory(DAY, edited);
+            long epoch = fixture.verifyPhotoHistory(earlierSnapshot.revision());
+            require(MealStore.isPhotoHistoryCurrent(epoch), "confirmation sees one stored revision");
+            var replacement = new MealLog.Entry(DAY.minusDays(1), MealLog.Slot.LUNCH, List.of(
+                    new MealLog.FoodInput("오트밀", "41", "g", null, MealLog.Basis.DRY).confirmedFood()));
+            fixture.update(4, previous, replacement);
+            require(!MealStore.isPhotoHistoryCurrent(epoch) && fixture.verifyPhotoHistory(4) < 0,
+                    "updated food invalidates a prior confirmation");
+            var revised = fixture.photoHistory(DAY, edited).meals().get(0).entry();
+            require(revised.equals(replacement) && revised.foods().get(0).source().equals(MealLog.Source.UNKNOWN),
+                    "requery uses updated food and its actual dry quantity without requiring a photo marker");
+            fixture.delete(5, previous);
+            require(ids(fixture.photoHistory(DAY, edited)).equals(List.of(older)), "deleted meals stop appearing");
+            for (int revision = 6; revision < 68; revision++) fixture.create(revision, example(DAY), SEOUL, MIDNIGHT);
+        }
+        try (MealStore reopened = new MealStore(app, name)) {
+            MealStore.Recent capped = reopened.photoHistory(DAY, 0);
+            require(capped.revision() == 68 && capped.meals().size() == 60
+                    && capped.meals().get(0).id() == 68 && capped.meals().get(59).id() == 9
+                    && capped.meals().stream().allMatch(meal -> meal.entry().day().equals(DAY)),
+                    "60 eligible records in descending date/ID order after reopening");
+        } finally {
+            app.deleteDatabase(name);
+        }
+    }
+
+    private static List<Long> ids(MealStore.Recent history) {
+        return history.meals().stream().map(MealLog.Meal::id).toList();
+    }
+
+    private static void photoHistoryV2(Context app) throws Exception {
+        String name = "fixture-history-v2-" + UUID.randomUUID() + ".db";
+        File file = app.getDatabasePath(name);
+        try (MealStore fixture = new MealStore(app, name)) {
+            createLegacy(file, false);
+            exec(file, "CREATE TABLE meal_day_completion (local_day TEXT NOT NULL PRIMARY KEY)");
+            exec(file, "PRAGMA user_version=2");
+            exec(file, "UPDATE meal_state SET revision=7");
+            exec(file, "INSERT INTO meal VALUES (2,'" + DAY + "','Asia/Seoul'," + MIDNIGHT.toEpochMilli() + ",'LUNCH')");
+            exec(file, "INSERT INTO meal_day_completion VALUES ('" + DAY + "')");
+            exec(file, "INSERT INTO meal_food (meal_id,position,name,amount,unit,method,calories,source_kind,"
+                    + "basis_amount,basis_unit,recognition) VALUES (2,0,'합성두유','20.50','mL','CATALOG','8.75',"
+                    + "'PRODUCT','100','mL','SELECTED')");
+            byte[] before = Files.readAllBytes(file.toPath());
+            var previous = fixture.day(DAY);
+            var snapshot = fixture.photoHistory(DAY, 0);
+            var oldFood = previous.meals().get(0).entry().foods().get(0);
+            require(previous.revision() == 7 && previous.completion() == MealLog.DayCompletion.COMPLETE
+                    && snapshot.equals(new MealStore.Recent(7, previous.meals()))
+                    && oldFood.basis() == MealLog.Basis.UNSPECIFIED && version(file) == 2
+                    && Arrays.equals(before, Files.readAllBytes(file.toPath())), "v2 read keeps bytes and old nullable basis");
+            var newFood = new MealLog.FoodInput("오트밀", "32", "g", null, MealLog.Basis.DRY).confirmedFood();
+            long inserted = fixture.create(7, new MealLog.Entry(DAY.plusDays(1), MealLog.Slot.SNACK, List.of(newFood)),
+                    SEOUL, MIDNIGHT);
+            var after = fixture.day(DAY);
+            require(after.revision() == 8 && after.meals().equals(previous.meals())
+                    && after.completion() == previous.completion()
+                    && fixture.status(inserted).meal().entry().foods().equals(List.of(newFood))
+                    && version(file) == MealStore.VERSION && count(file, "PRAGMA foreign_key_check") == 0,
+                    "v2 first write adds V3 basis and preserves legacy rows and completion");
+        } finally {
+            app.deleteDatabase(name);
+        }
+    }
+
     private static void roundTrip(Context app) {
         String name = "fixture-meal-" + UUID.randomUUID() + ".db";
         File file = app.getDatabasePath(name);
@@ -199,7 +284,7 @@ final class MealStoreFixture {
                         "first completion updates revision and preserves all legacy records");
             }
             require(version(file) == MealStore.VERSION && count(file, "PRAGMA foreign_key_check") == 0,
-                    "first write installs complete v2 schema without breaking existing relations");
+                    "first write installs complete v3 schema without breaking existing relations");
         } finally {
             app.deleteDatabase(name);
         }
