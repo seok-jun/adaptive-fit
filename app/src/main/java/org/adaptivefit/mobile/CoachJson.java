@@ -30,6 +30,13 @@ final class CoachJson {
                     + " \"proposal\": null 또는 오늘 목표}",
             "kind가 weight이면 proposal은 {\"kg\": 0 이상 숫자, \"reps\": 1~100 정수, \"sets\": 1 이상 정수}.",
             "kind가 cardio이면 proposal은 {\"minutes\": 1 이상 정수}. 다른 단위나 키를 섞지 마세요.");
+    private static final String NUTRITION_INSTRUCTIONS = String.join("\n",
+            "운동 코칭 근거는 이 요청의 evidence와 nutrition 요약을 사용합니다.",
+            "nutrition 요약의 ref는 nutrition-summary입니다. 운동 계획은 실제 수행 기록이 아닙니다.",
+            "JSON 객체에는 requestId, cue, refs 키만 넣으세요. 자유문장과 수치 제안은 작성하지 마세요.",
+            "requestId는 입력과 같아야 합니다. refs는 nutrition-summary와 입력에 있는 실제 운동 ref를 하나 이상 포함합니다.",
+            "goalDeltas가 있으면 0이 아닌 차이가 있을 때 REVIEW_GOAL, 모두 0이면 REVIEW_ROUTINE입니다.",
+            "goalDeltas가 없으면 completedDays가 3~6일일 때 REVIEW_WEEK, 7일이면 REVIEW_ROUTINE입니다.");
     // The reply text is already inside a size-bounded envelope; these bound what one reply may hold.
     private static final int MAX_FEEDBACK = 4000, MAX_TEXT = 64 * 1024, MAX_REFS = 64, MAX_NUMBER = 32;
     // Structure, JSON whitespace, number characters and the letters of true, false and null.
@@ -38,6 +45,10 @@ final class CoachJson {
     private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 
     private CoachJson() {}
+
+    static String instructions(DailyCoach.Request request) {
+        return request.nutrition() == null ? INSTRUCTIONS : NUTRITION_INSTRUCTIONS;
+    }
 
     /** Only the fields named in the consent screen. */
     static String input(DailyCoach.Request request) throws JSONException {
@@ -56,7 +67,33 @@ final class CoachJson {
             evidence.put(new JSONObject().put("ref", item.ref()).put("text", item.text()));
         }
         json.put("evidence", evidence);
+        if (request.nutrition() != null) json.put("nutrition", nutrition(request.nutrition()));
         return json.toString();
+    }
+
+    private static JSONObject nutrition(NutritionCoaching.Summary summary) throws JSONException {
+        JSONObject json = new JSONObject()
+                .put("startDate", summary.startDate().toString())
+                .put("endDate", summary.endDate().toString())
+                .put("completedDays", summary.completedDays())
+                .put("totals", nutrients(summary.totals()));
+        if (!summary.goalDeltas().isEmpty()) json.put("goalDeltas", nutrients(summary.goalDeltas()));
+        return json;
+    }
+
+    private static JSONObject nutrients(Map<MealIntake.Nutrient, BigDecimal> values) throws JSONException {
+        JSONObject json = new JSONObject();
+        putNutrient(json, values, MealIntake.Nutrient.CALORIES, "caloriesKcal");
+        putNutrient(json, values, MealIntake.Nutrient.CARBOHYDRATE, "carbohydrateG");
+        putNutrient(json, values, MealIntake.Nutrient.PROTEIN, "proteinG");
+        putNutrient(json, values, MealIntake.Nutrient.FAT, "fatG");
+        return json;
+    }
+
+    private static void putNutrient(JSONObject json, Map<MealIntake.Nutrient, BigDecimal> values,
+                                    MealIntake.Nutrient nutrient, String key) throws JSONException {
+        BigDecimal value = values.get(nutrient);
+        if (value != null) json.put(key, value);
     }
 
     private static Object target(DailyCoach.Target target) throws JSONException {
@@ -80,7 +117,9 @@ final class CoachJson {
         }
         if (body.length() > MAX_TEXT || !plainJson(body)) throw invalid();
         boolean cardio = request.exercise() == null;
+        boolean nutrition = request.nutrition() != null;
         String id = null, feedback = null;
+        NutritionCoaching.Cue cue = null;
         List<String> refs = null;
         DailyCoach.Target target = null;
         try (JsonReader json = new JsonReader(new StringReader(body))) {
@@ -92,19 +131,32 @@ final class CoachJson {
                 if (!seen.add(name)) throw invalid();
                 switch (name) {
                     case "requestId" -> id = string(json);
-                    case "feedback" -> feedback = string(json);
+                    case "feedback" -> {
+                        if (nutrition) throw invalid();
+                        feedback = string(json);
+                    }
                     case "refs" -> refs = refs(json);
-                    case "proposal" -> target = proposal(json, cardio);
+                    case "proposal" -> {
+                        if (nutrition) throw invalid();
+                        target = proposal(json, cardio);
+                    }
+                    case "cue" -> {
+                        if (!nutrition) throw invalid();
+                        cue = NutritionCoaching.Cue.valueOf(string(json));
+                    }
                     default -> throw invalid();
                 }
             }
             json.endObject();
             if (json.peek() != JsonToken.END_DOCUMENT) throw invalid();
-        } catch (IOException | IllegalStateException | NumberFormatException malformed) {
+        } catch (IOException | IllegalStateException | IllegalArgumentException malformed) {
             throw invalid();
         }
-        if (id == null || feedback == null || feedback.length() > MAX_FEEDBACK || refs == null) throw invalid();
-        DailyCoach.Response response = new DailyCoach.Response(id, feedback.trim(), refs, target);
+        if (id == null || refs == null || (!nutrition && (feedback == null || feedback.length() > MAX_FEEDBACK))) {
+            throw invalid();
+        }
+        DailyCoach.Response response = new DailyCoach.Response(id, feedback == null ? null : feedback.trim(),
+                refs, target, cue);
         if (!response.valid(request)) throw invalid();
         return response;
     }

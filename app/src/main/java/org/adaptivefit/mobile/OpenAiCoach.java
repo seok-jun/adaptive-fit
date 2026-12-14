@@ -61,7 +61,7 @@ final class OpenAiCoach implements DailyCoach.Provider {
     String body(DailyCoach.Request request) throws JSONException {
         JSONObject body = new JSONObject();
         body.put("model", model);
-        body.put("instructions", CoachJson.INSTRUCTIONS);
+        body.put("instructions", CoachJson.instructions(request));
         body.put("input", CoachJson.input(request));
         body.put("store", false);
         body.put("max_output_tokens", CoachModels.outputBudget(effort));

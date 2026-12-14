@@ -61,12 +61,15 @@ final class CoachingStore extends SQLiteOpenHelper {
         return legacy.getString(key, null);
     }
 
-    private void write(String key, String value) {
+    private void write(String key, String value, boolean nutritionInput) {
+        if (nutritionInput) NutritionCoaching.beginChange();
         try (SQLiteStatement statement = getWritableDatabase().compileStatement(
                 "INSERT OR REPLACE INTO coaching (key, value) VALUES (?, ?)")) {
             statement.bindString(1, key);
             statement.bindString(2, value);
             if (statement.executeInsert() == -1) throw new SQLiteException("Coaching write failed");
+        } finally {
+            if (nutritionInput) NutritionCoaching.endChange();
         }
     }
 
@@ -82,7 +85,7 @@ final class CoachingStore extends SQLiteOpenHelper {
 
     void saveGoal(String value) {
         synchronized (PROFILE_WRITES) {
-            write("goal", validGoal(value));
+            write("goal", validGoal(value), true);
         }
     }
 
@@ -187,7 +190,7 @@ final class CoachingStore extends SQLiteOpenHelper {
     void saveWeight(LocalDate day, BigDecimal kg) {
         if (kg.signum() <= 0) throw new IllegalArgumentException("Expected positive weight");
         synchronized (PROFILE_WRITES) {
-            write(day.toString(), kg.toPlainString());
+            write(day.toString(), kg.toPlainString(), true);
         }
     }
 
@@ -407,7 +410,7 @@ final class CoachingStore extends SQLiteOpenHelper {
         if (field.dated) throw new IllegalArgumentException("Expected a single profile value");
         BigDecimal checked = field.validate(value);
         synchronized (PROFILE_WRITES) {
-            write(field.key, checked.toPlainString());
+            write(field.key, checked.toPlainString(), field == BodyProfileInput.Field.HEIGHT);
         }
     }
 
@@ -423,7 +426,7 @@ final class CoachingStore extends SQLiteOpenHelper {
                     throw new FutureMeasurement();
                 }
             }
-            write(field.key + day, checked.toPlainString());
+            write(field.key + day, checked.toPlainString(), field == BodyProfileInput.Field.WEIGHT);
         }
     }
 
@@ -444,27 +447,32 @@ final class CoachingStore extends SQLiteOpenHelper {
             String value = hasDatabase ? database.get(key) : legacy.get(key);
             if (decodeValue(BodyProfileInput.Field.WEIGHT, value).number() == null) return Deletion.ABSENT;
             if (!day.isAfter(LocalDate.now())) return Deletion.NOT_FUTURE;
-            if (!hasDatabase) {
-                removeLegacyWeight(key, legacy.get(key));
-                return Deletion.DELETED;
-            }
-
-            SQLiteDatabase db = getWritableDatabase();
-            db.beginTransaction();
+            NutritionCoaching.beginChange();
             try {
-                if (!day.isAfter(LocalDate.now())) return Deletion.NOT_FUTURE;
-                if (db.delete("coaching", "key = ?", new String[]{key}) != 1) {
-                    throw new SQLiteException("Body profile weight changed");
-                }
-                if (hasLegacy) {
-                    if (!day.isAfter(LocalDate.now())) return Deletion.NOT_FUTURE;
+                if (!hasDatabase) {
                     removeLegacyWeight(key, legacy.get(key));
+                    return Deletion.DELETED;
                 }
-                db.setTransactionSuccessful();
+
+                SQLiteDatabase db = getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    if (!day.isAfter(LocalDate.now())) return Deletion.NOT_FUTURE;
+                    if (db.delete("coaching", "key = ?", new String[]{key}) != 1) {
+                        throw new SQLiteException("Body profile weight changed");
+                    }
+                    if (hasLegacy) {
+                        if (!day.isAfter(LocalDate.now())) return Deletion.NOT_FUTURE;
+                        removeLegacyWeight(key, legacy.get(key));
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+                return Deletion.DELETED;
             } finally {
-                db.endTransaction();
+                NutritionCoaching.endChange();
             }
-            return Deletion.DELETED;
         }
     }
 

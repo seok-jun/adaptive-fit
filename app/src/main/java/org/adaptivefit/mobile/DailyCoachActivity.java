@@ -33,6 +33,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.adaptivefit.mobile.MealIntake.Nutrient;
+
 public final class DailyCoachActivity extends AppThemeActivity {
     private WorkoutStore workouts;
     private CoachingStore coaching;
@@ -45,7 +47,12 @@ public final class DailyCoachActivity extends AppThemeActivity {
     private List<ExerciseOption> selectionOptions = Collections.emptyList();
     private EditText question;
     private TextView status, connection;
-    private LinearLayout details, questions, answer, evidence;
+    private LinearLayout details, questions, answer, evidence, nutrition, nutritionPreview;
+    private Button nutritionReview;
+    private NutritionCoaching.Snapshot nutritionSnapshot;
+    private NutritionRequest nutritionPending;
+    private int nutritionLoad;
+    private boolean workoutQuestionsAvailable;
     private DailyCoach.Request active;
     private CoachLink.Link activeLink;
     private long activeRevision;
@@ -70,6 +77,9 @@ public final class DailyCoachActivity extends AppThemeActivity {
         ScrollView scroll = new ScrollView(this);
         scroll.setSaveFromParentEnabled(false);
         scroll.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            scroll.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        }
         scroll.setBackgroundColor(getColor(R.color.canvas));
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
@@ -114,6 +124,11 @@ public final class DailyCoachActivity extends AppThemeActivity {
                 ask();
             });
         }
+        label(column, getString(R.string.nutrition_coach_title), true);
+        nutrition = section(column, "nutrition_coach_local");
+        nutritionReview = button(column, R.string.nutrition_coach_review, "nutrition_review", this::reviewNutrition);
+        nutritionReview.setVisibility(View.GONE);
+        nutritionPreview = section(column, "nutrition_coach_preview");
         status = label(column, "", false);
         status.setTag("daily_status");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -241,6 +256,7 @@ public final class DailyCoachActivity extends AppThemeActivity {
 
     @Override protected void onPause() {
         resumed = false;
+        nutritionLoad++;
         unregisterReceiver(clockChange);
         clearAnswer();
         super.onPause();
@@ -308,10 +324,14 @@ public final class DailyCoachActivity extends AppThemeActivity {
     }
 
     private void clearAnswer() {
-        active = null;
-        activeLink = null;
-        if (live != null) live.set(false);
-        live = null;
+        synchronized (CoachSettings.LOCK) {
+            active = null;
+            activeLink = null;
+            nutritionPending = null;
+            if (live != null) live.set(false);
+            live = null;
+        }
+        nutritionPreview.removeAllViews();
         ui.removeCallbacks(timeout);
         if (worker != null) {
             worker.interrupt();
@@ -371,18 +391,309 @@ public final class DailyCoachActivity extends AppThemeActivity {
 
     private void availability(int problem) {
         retrySelection.setVisibility(problem == R.string.coaching_read_failed ? View.VISIBLE : View.GONE);
-        questions.setVisibility(problem == 0 ? View.VISIBLE : View.GONE);
+        workoutQuestionsAvailable = problem == 0;
+        questions.setVisibility(workoutQuestionsAvailable ? View.VISIBLE : View.GONE);
+        nutritionReviewAvailable();
         message(problem);
     }
 
     private void preview() {
         if (!resumed) return;
         clearAnswer();
+        loadNutrition();
         try {
             availability(unavailable(load().request()));
         } catch (RuntimeException failure) {
             availability(R.string.coaching_read_failed);
         }
+    }
+
+    private record NutritionRequest(DailyCoach.Request request, CoachLink.Link link,
+                                    NutritionCoaching.Snapshot snapshot) {}
+
+    private void loadNutrition() {
+        int reading = ++nutritionLoad;
+        nutritionSnapshot = null;
+        nutritionReviewAvailable();
+        nutrition.removeAllViews();
+        label(nutrition, getString(R.string.nutrition_coach_loading), false);
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate day = LocalDate.now(zone);
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            NutritionCoaching.Snapshot result = NutritionCoaching.read(app, day);
+            ui.post(() -> {
+                if (!resumed || reading != nutritionLoad) return;
+                if (!zone.equals(ZoneId.systemDefault()) || !day.equals(LocalDate.now(zone))) {
+                    preview();
+                    return;
+                }
+                nutritionSnapshot = result;
+                showNutrition(result);
+                nutritionReviewAvailable();
+            });
+        }, "nutrition-coaching-read").start();
+    }
+
+    private void nutritionReviewAvailable() {
+        nutritionReview.setVisibility(workoutQuestionsAvailable && nutritionSnapshot != null
+                && nutritionSnapshot.shareable() != null ? View.VISIBLE : View.GONE);
+    }
+
+    private void showNutrition(NutritionCoaching.Snapshot snapshot) {
+        nutrition.removeAllViews();
+        var report = snapshot.report();
+        switch (report.goal().status()) {
+            case UNREADABLE -> label(nutrition, getString(R.string.nutrition_goal_unreadable), false);
+            case ACTIVE -> showGoalComparison(report);
+            case ABSENT -> showWeekComparison(report);
+        }
+        if (report.goal().status() == NutritionGoalStore.Status.UNREADABLE || snapshot.stamp() < 0
+                || report.days().stream().anyMatch(NutritionCoaching.Day::energyReadError)) {
+            label(nutrition, getString(R.string.nutrition_coach_unavailable), false);
+            button(nutrition, R.string.nutrition_goal_retry, "nutrition_retry", this::preview);
+        }
+    }
+
+    private void showGoalComparison(NutritionCoaching.Report report) {
+        label(nutrition, getString(R.string.nutrition_coach_goal_source, FeedbackText.date(report.goal().day()),
+                FeedbackText.date(report.goal().effectiveDay())), false);
+        var day = report.days().get(0);
+        for (Nutrient nutrient : NutritionCoaching.NUTRIENTS) {
+            if (report.goal().goal().amount(nutrient) == null) continue;
+            var comparison = report.comparisons().get(nutrient);
+            String text = comparison == null
+                    ? getString(R.string.nutrition_coach_excluded, getString(nutrientName(nutrient)),
+                            mealReason(day.status(nutrient)))
+                    : getString(R.string.nutrition_coach_goal_comparison, getString(nutrientName(nutrient)),
+                            amount(nutrient, comparison.total()), amount(nutrient, comparison.target()),
+                            amount(nutrient, comparison.delta()));
+            label(nutrition, text, false);
+        }
+        label(nutrition, getString(report.comparisons().isEmpty()
+                ? R.string.nutrition_coach_need_goal_day : R.string.nutrition_coach_local_action), false);
+    }
+
+    private void showWeekComparison(NutritionCoaching.Report report) {
+        LocalDate end = report.goal().day();
+        label(nutrition, getString(R.string.nutrition_coach_week_source,
+                nutritionPeriod(end.minusDays(NutritionCoaching.DAYS - 1), end)), false);
+        var week = report.week();
+        label(nutrition, getString(R.string.nutrition_coach_days, week.pairedDays(), NutritionCoaching.DAYS), false);
+        if (week.pairedDays() >= NutritionCoaching.MIN_PAIRED_DAYS) {
+            label(nutrition, getString(R.string.nutrition_coach_week_average,
+                    amount(Nutrient.CALORIES, week.averageIntake()), amount(Nutrient.CALORIES, week.averageEnergy())),
+                    false);
+            label(nutrition, getString(R.string.nutrition_coach_local_action), false);
+        } else {
+            label(nutrition, getString(R.string.nutrition_coach_need_week, NutritionCoaching.MIN_PAIRED_DAYS), false);
+        }
+        for (var day : report.days()) {
+            if (NutritionCoaching.difference(day) != null) continue;
+            String reason = day.status(Nutrient.CALORIES) == NutritionCoaching.MealStatus.COMPLETE
+                    ? energyReason(day) : mealReason(day.status(Nutrient.CALORIES));
+            label(nutrition, getString(R.string.nutrition_coach_excluded, FeedbackText.date(day.date()), reason), false);
+        }
+    }
+
+    private String energyReason(NutritionCoaching.Day day) {
+        var estimate = day.energy();
+        if (estimate == null || !day.date().equals(estimate.date()) || estimate.unavailableReason() == null) {
+            return getString(R.string.nutrition_coach_no_energy);
+        }
+        if (estimate.unavailableReason() == DailyEnergyExpenditure.UnavailableReason.NOT_APPLICABLE) {
+            return getString(R.string.nutrition_coach_energy_not_applicable);
+        }
+        return getString(EnergyExpenditureActivity.reasonMessage(estimate.unavailableReason()));
+    }
+
+    private String mealReason(NutritionCoaching.MealStatus status) {
+        return getString(switch (status) {
+            case UNREADABLE -> R.string.nutrition_coach_meal_unreadable;
+            case UNRECORDED -> R.string.nutrition_coach_meal_unrecorded;
+            case UNFINISHED -> R.string.nutrition_coach_meal_unfinished;
+            case UNKNOWN -> R.string.nutrition_coach_meal_unknown;
+            case PARTIAL -> R.string.nutrition_coach_meal_partial;
+            case COMPLETE -> throw new IllegalArgumentException("Completed meal has no exclusion reason");
+        });
+    }
+
+    private int nutrientName(Nutrient nutrient) {
+        return switch (nutrient) {
+            case CALORIES -> R.string.nutrition_coach_calories;
+            case CARBOHYDRATE -> R.string.nutrition_coach_carbohydrate;
+            case PROTEIN -> R.string.nutrition_coach_protein;
+            case FAT -> R.string.nutrition_coach_fat;
+            default -> throw new IllegalArgumentException("Unsupported coaching nutrient");
+        };
+    }
+
+    private String amount(Nutrient nutrient, BigDecimal value) {
+        return getString(nutrient == Nutrient.CALORIES
+                ? R.string.nutrition_coach_kcal : R.string.nutrition_coach_grams, EnergyComparison.number(value));
+    }
+
+    private String nutritionPeriod(LocalDate start, LocalDate end) {
+        return start.equals(end) ? FeedbackText.date(end)
+                : getString(R.string.nutrition_coach_period, FeedbackText.date(start), FeedbackText.date(end));
+    }
+
+    private String nutritionSummary(NutritionCoaching.Summary summary) {
+        return getString(R.string.nutrition_coach_summary,
+                nutritionPeriod(summary.startDate(), summary.endDate()), summary.completedDays());
+    }
+
+    private void reviewNutrition() {
+        clearAnswer();
+        if (nutritionSnapshot == null || nutritionSnapshot.shareable() == null) return;
+        DailyCoach.Request request;
+        try {
+            request = load().request();
+        } catch (RuntimeException failure) {
+            availability(R.string.coaching_read_failed);
+            return;
+        }
+        int problem = unavailable(request);
+        CoachLink.Link link = problem == 0 ? CoachLink.connect(this) : null;
+        if (link == null) {
+            availability(problem == 0 ? R.string.daily_coach_no_provider : problem);
+            return;
+        }
+        var summary = nutritionSnapshot.shareable();
+        var pending = new NutritionRequest(request.withNutrition(summary), link, nutritionSnapshot);
+        if (!request.day().equals(summary.endDate()) || !CoachLink.publishNutrition(this, link, pending.request(),
+                pending.snapshot(), () -> resumed, () -> nutritionPending = pending)) {
+            nutritionChanged();
+            return;
+        }
+        message(0);
+        label(nutritionPreview, getString(R.string.nutrition_coach_preview_title), true);
+        label(nutritionPreview, nutritionSummary(summary), false);
+        for (Nutrient nutrient : NutritionCoaching.NUTRIENTS) {
+            BigDecimal total = summary.totals().get(nutrient);
+            if (total == null) continue;
+            BigDecimal delta = summary.goalDeltas().get(nutrient);
+            label(nutritionPreview, delta == null
+                    ? getString(R.string.nutrition_coach_preview_total, getString(nutrientName(nutrient)),
+                            amount(nutrient, total))
+                    : getString(R.string.nutrition_coach_preview_delta, getString(nutrientName(nutrient)),
+                            amount(nutrient, total), amount(nutrient, delta)), false);
+        }
+        CoachSettings.Connection recipient = link.connection();
+        String effort = CoachSettings.displayEffort(recipient.effort);
+        label(nutritionPreview, getString(R.string.nutrition_coach_recipient,
+                recipient.vendor == CoachModels.Vendor.OPENAI ? "OpenAI" : "Claude",
+                recipient.model, effort == null ? getString(R.string.nutrition_coach_default_effort) : effort), false);
+        label(nutritionPreview, getString(R.string.nutrition_coach_send_notice), false);
+        button(nutritionPreview, R.string.nutrition_coach_send, "nutrition_send", () -> sendNutrition(pending));
+        button(nutritionPreview, R.string.nutrition_coach_cancel, "nutrition_cancel", () -> {
+            clearAnswer();
+            message(0);
+        });
+        nutritionPreview.getChildAt(0).sendAccessibilityEvent(
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
+    }
+
+    private void nutritionChanged() {
+        preview();
+        message(R.string.nutrition_coach_changed);
+    }
+
+    private void sendNutrition(NutritionRequest pending) {
+        if (nutritionPending != pending) return;
+        var request = pending.request();
+        var wanted = new AtomicBoolean(true);
+        if (!CoachLink.publishNutrition(this, pending.link(), request, pending.snapshot(),
+                () -> resumed && nutritionPending == pending && Objects.equals(request.exercise(), exercise), () -> {
+                    nutritionPending = null;
+                    active = request;
+                    activeLink = pending.link();
+                    live = wanted;
+                })) {
+            nutritionChanged();
+            return;
+        }
+        nutritionPreview.removeAllViews();
+        message(R.string.daily_coach_wait);
+        button(answer, R.string.nutrition_coach_stop, "nutrition_stop", () -> {
+            clearAnswer();
+            message(R.string.nutrition_coach_stopped);
+        });
+        Context app = getApplicationContext();
+        worker = new Thread(() -> {
+            DailyCoach.Response response = null;
+            DailyCoach.Failure.Kind kind = null;
+            try {
+                response = CoachLink.sendNutrition(app, pending.link(), request, pending.snapshot(), wanted::get);
+            } catch (Exception failure) {
+                kind = DailyCoach.Failure.of(failure);
+            }
+            DailyCoach.Response result = response;
+            DailyCoach.Failure.Kind error = kind;
+            ui.post(() -> receiveNutrition(pending, result, error));
+        }, "nutrition-coaching-send");
+        ui.postDelayed(timeout, DefaultCoach.TIMEOUT_MS);
+        worker.start();
+    }
+
+    private void receiveNutrition(NutritionRequest approved, DailyCoach.Response response,
+                                  DailyCoach.Failure.Kind error) {
+        DailyCoach.Request request = approved.request();
+        if (!resumed || active != request) return;
+        ui.removeCallbacks(timeout);
+        worker = null;
+        if (response == null || !response.valid(request)) {
+            if (error == DailyCoach.Failure.Kind.CHANGED) nutritionChanged();
+            else {
+                clearAnswer();
+                message(DefaultCoachView.failure(error, R.string.daily_coach_failed));
+            }
+            return;
+        }
+        LinearLayout result = new LinearLayout(this);
+        result.setOrientation(LinearLayout.VERTICAL);
+        var summary = request.nutrition();
+        String firstEvidence = null;
+        TextView feedback = label(result, "", true);
+        feedback.setTag("nutrition_feedback");
+        LinearLayout citations = section(result, "daily_citations");
+        label(citations, getString(R.string.daily_coach_citations), true);
+        int source = summary.goalDeltas().isEmpty() ? R.string.nutrition_coach_answer_week_source
+                : R.string.nutrition_coach_answer_source;
+        label(citations, getString(source, nutritionSummary(summary)), false);
+        for (DailyCoach.Evidence fact : request.evidence()) {
+            if (!response.refs().contains(fact.ref())) continue;
+            String reference = FeedbackText.evidence(fact.text(), request.zone());
+            if (firstEvidence == null) firstEvidence = reference;
+            label(citations, reference, false);
+        }
+        feedback.setText(nutritionFeedback(summary, firstEvidence));
+        if (!CoachLink.publishNutrition(this, approved.link(), request, approved.snapshot(),
+                () -> resumed && active == request && live != null && live.get()
+                        && Objects.equals(request.exercise(), exercise), () -> {
+                    message(0);
+                    answer.removeAllViews();
+                    answer.addView(result);
+                })) nutritionChanged();
+    }
+
+    private String nutritionFeedback(NutritionCoaching.Summary summary, String workout) {
+        String range = nutritionSummary(summary);
+        if (summary.goalDeltas().isEmpty()) {
+            int text = summary.cue() == NutritionCoaching.Cue.REVIEW_WEEK
+                    ? R.string.nutrition_coach_answer_week : R.string.nutrition_coach_answer_week_full;
+            return getString(text, range, amount(Nutrient.CALORIES, NutritionCoaching.average(
+                    summary.totals().get(Nutrient.CALORIES), summary.completedDays())), workout);
+        }
+        boolean difference = summary.cue() == NutritionCoaching.Cue.REVIEW_GOAL;
+        for (Nutrient nutrient : NutritionCoaching.NUTRIENTS) {
+            BigDecimal delta = summary.goalDeltas().get(nutrient);
+            if (delta == null || (difference && delta.signum() == 0)) continue;
+            return getString(difference ? R.string.nutrition_coach_answer_goal : R.string.nutrition_coach_answer_match,
+                    range, getString(nutrientName(nutrient)), amount(nutrient, summary.totals().get(nutrient)),
+                    amount(nutrient, delta), workout);
+        }
+        throw new IllegalStateException("Missing verified nutrition comparison");
     }
 
     private void ask() {

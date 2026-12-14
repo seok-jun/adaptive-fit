@@ -86,21 +86,26 @@ final class NutritionGoalStore {
 
     private static synchronized SaveResult save(Context context, LocalDate day, NutritionGoal goal,
                                                 Supplier<LocalDate> today) {
+        NutritionCoaching.beginChange();
         try {
-            if (day.isBefore(today.get())) return SaveResult.DATE_CHANGED;
-            File path = path(context);
-            if (!path.exists()) return saveFirst(path, day, goal, today);
+            try {
+                if (day.isBefore(today.get())) return SaveResult.DATE_CHANGED;
+                File path = path(context);
+                if (!path.exists()) return saveFirst(path, day, goal, today);
 
-            // Reject an unsupported schema or malformed effective row before opening for writes.
-            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
-                requireSchema(db);
-                find(db, day, false);
+                // Reject an unsupported schema or malformed effective row before opening for writes.
+                try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READONLY)) {
+                    requireSchema(db);
+                    find(db, day, false);
+                }
+                try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READWRITE)) {
+                    return writeRow(db, day, goal, today, false);
+                }
+            } catch (IOException | ErrnoException | RuntimeException failure) {
+                return SaveResult.FAILED;
             }
-            try (SQLiteDatabase db = open(path, SQLiteDatabase.OPEN_READWRITE)) {
-                return writeRow(db, day, goal, today, false);
-            }
-        } catch (IOException | ErrnoException | RuntimeException failure) {
-            return SaveResult.FAILED;
+        } finally {
+            NutritionCoaching.endChange();
         }
     }
 
