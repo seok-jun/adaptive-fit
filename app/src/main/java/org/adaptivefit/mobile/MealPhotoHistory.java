@@ -66,8 +66,8 @@ final class MealPhotoHistory {
     MealPhotoHistory(List<Meal> meals, List<Candidate> candidates) {
         Map<String, Map<PortionKey, Choice>> counts = new LinkedHashMap<>();
         List<String> candidateNames = candidates.stream().map(Candidate::name).collect(Collectors.toList());
-        List<Role> candidateRoles = candidates.stream().map(row -> role(row.name(), row.kind())).collect(Collectors.toList());
-        Foods photo = foods(candidateNames, candidateRoles);
+        List<Kind> candidateKinds = candidates.stream().map(Candidate::kind).collect(Collectors.toList());
+        Foods photo = foods(candidateNames, candidateKinds);
         Suggestion closest = null;
         // Store supplies newest day and ID first, with foods in their stored row order.
         for (Meal meal : meals) {
@@ -151,24 +151,31 @@ final class MealPhotoHistory {
         return GRAINS.contains(unprepared) || GRAINS.contains(catalogHead) ? Role.GRAIN : Role.OTHER;
     }
 
-    private static Foods foods(List<String> names, List<Role> roles) {
-        Set<String> unique = new HashSet<>(), ordinary = new HashSet<>();
-        Set<Combination> combinations = new HashSet<>();
+    private static Foods foods(List<String> names, List<Kind> kinds) {
+        Map<String, Role> roles = new LinkedHashMap<>();
+        Set<String> ordinary = new HashSet<>();
         for (int i = 0; i < names.size(); i++) {
-            String name = key(names.get(i));
+            String original = names.get(i);
+            String name = key(original);
             if (name.isEmpty()) continue;
-            unique.add(name);
-            Role role = roles.get(i);
-            if (role == Role.OTHER) ordinary.add(name);
-            combinations.add(new Combination(role, role == Role.OTHER ? name : ""));
+            Kind kind = kinds.get(i);
+            Role role = role(original, kind);
+            if (kind == Kind.FOOD && role == Role.OTHER) ordinary.add(name);
+            // One normalized food can only contribute one key, even if split rows received different kinds.
+            roles.merge(name, role, (known, detected) -> known == Role.GRAIN || detected == Role.OTHER
+                    ? known : detected);
         }
-        return new Foods(unique, ordinary, combinations);
+        Set<Combination> combinations = new HashSet<>();
+        roles.forEach((name, role) -> {
+            combinations.add(new Combination(role, role == Role.OTHER ? name : ""));
+            if (role != Role.OTHER) ordinary.remove(name);
+        });
+        return new Foods(roles.keySet(), ordinary, combinations);
     }
 
     private static Suggestion score(Foods photo, Meal meal) {
         List<String> names = meal.entry().foods().stream().map(Food::name).collect(Collectors.toList());
-        List<Role> roles = names.stream().map(name -> role(name, Kind.FOOD)).collect(Collectors.toList());
-        Foods saved = foods(names, roles);
+        Foods saved = foods(names, Collections.nCopies(names.size(), Kind.FOOD));
         int exact = overlap(photo.names(), saved.names());
         int shared = overlap(photo.combinations(), saved.combinations());
         if (photo.names().size() == 1 && saved.names().size() == 1) {

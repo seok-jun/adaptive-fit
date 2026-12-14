@@ -78,6 +78,18 @@ public final class MealPhotoHistoryTest {
                 List.of(photo("귀리"), photo("귀 리"))).suggestion());
     }
 
+    @Test public void splitRowsWithConflictingKindsContributeOneKeyAndOilDoesNotAnchor() {
+        var meal = meal(1, DAY, gram("두부부침"), gram("스리라차"), gram("비트"), gram("브로콜리"));
+        List<Candidate> photo = List.of(photo("두부부침"), photo("합성양념"), sauce("합성 양념"),
+                photo("당근"), photo("오이"));
+        var suggested = new MealPhotoHistory(List.of(meal), photo).suggestion();
+        assertNotNull(suggested);
+        assertEquals(2, suggested.overlap());
+        var oil = new Candidate("조리유", Kind.OIL, BigDecimal.ONE, false, false, false);
+        assertNull(new MealPhotoHistory(List.of(meal(2, DAY, gram("조리유"), gram("귀리"))),
+                List.of(oil, photo("현미밥"))).suggestion());
+    }
+
     @Test public void photoCorrectionRanksEligibleMealsAndDoesNotQualifyUnrelatedMeals() {
         Food marker = MealActivity.photoSource(gram("두부부침"), true);
         var ordinary = meal(3, DAY, gram("두부부침"), gram("현미밥"));
