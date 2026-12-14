@@ -3,6 +3,7 @@ package org.adaptivefit.mobile;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.MultiFormatWriter;
 
+import org.adaptivefit.mobile.MealLog.Food;
 import org.adaptivefit.mobile.MealLog.FoodInput;
 import org.adaptivefit.mobile.MealLog.Nutrients;
 import org.adaptivefit.mobile.MealLog.Source;
@@ -107,6 +108,15 @@ public final class PackagedFoodTest {
         assertNull(food.source().link());
         assertEquals(Source.UNKNOWN, product.confirm(new FoodInput("합성", "1", "g", null)).source());
         assertEquals("0.01", PackagedFood.display(new BigDecimal("0.005")));
+    }
+
+    @Test public void ordinaryAndLegacyFoodsCanListWithoutAPackagingBasis() {
+        var ordinary = new Food("일반 수동 음식", BigDecimal.ONE, "g", "MANUAL", Nutrients.UNKNOWN, Source.UNKNOWN);
+        var legacySource = new Source(PackagedFood.LABEL, null, null, null, null, null, null, null, null);
+        var legacy = new Food("이전 라벨 음식", BigDecimal.ONE, "g", PackagedFood.LABEL,
+                Nutrients.UNKNOWN, legacySource);
+        assertFalse(PackagedFood.showsConversion(ordinary));
+        assertFalse(PackagedFood.showsConversion(legacy));
     }
 
     private static void drawBarcode(byte[] pixels, int stride, int x, int y, int width, int height, String code,

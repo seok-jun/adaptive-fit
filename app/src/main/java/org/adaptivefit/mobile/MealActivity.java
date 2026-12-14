@@ -432,6 +432,8 @@ public final class MealActivity extends AppThemeActivity {
         hideKeyboard();
         screen.draft = null;
         screen.editorOpen = false;
+        screen.packageRequest = null;
+        screen.packageComparison = null;
         screen.notice = null;
         screen.unchecked = null;
         navigate(draft.origin);

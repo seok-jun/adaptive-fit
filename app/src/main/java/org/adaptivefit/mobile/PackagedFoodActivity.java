@@ -115,7 +115,8 @@ public final class PackagedFoodActivity extends AppThemeActivity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         request = getIntent().getLongExtra(REQUEST, 0);
-        draftName = MealLog.clean(getIntent().getStringExtra(NAME));
+        String name = getIntent().getStringExtra(NAME);
+        draftName = name == null ? "" : MealLog.clean(name);
         registry = new PackagedFoodRegistry(getApplicationContext());
         showChoices(0);
     }

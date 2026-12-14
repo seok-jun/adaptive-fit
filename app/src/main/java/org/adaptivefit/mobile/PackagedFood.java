@@ -25,6 +25,7 @@ final class PackagedFood {
         Unit(String text) { this.text = text; }
 
         static Unit of(String text) {
+            if (text == null) return null;
             String clean = MealLog.clean(text);
             if (clean.equalsIgnoreCase("ml")) return MILLILITRES;
             for (Unit unit : values()) if (unit.text.equals(clean)) return unit;
@@ -88,9 +89,10 @@ final class PackagedFood {
     }
 
     static boolean showsConversion(Food food) {
+        if (!hasSource(food)) return false;
         Source source = food.source();
         Unit unit = Unit.of(source.basisUnit());
-        return hasSource(food) && CONFIRMED.equals(source.recognition()) && source.basisAmount() != null
+        return CONFIRMED.equals(source.recognition()) && source.basisAmount() != null
                 && unit != null && unit == Unit.of(food.unit());
     }
 

@@ -104,6 +104,7 @@ public final class PackagedFoodFlowTest extends Instrumentation {
                 "start beforeRestart with fresh synthetic app data");
         String barcode = barcodeSamples();
         Label label = labelSamples();
+        hundredGramLabelSample();
 
         stage = "secure capture and permission denial";
         MealActivity editor = startMeal();
@@ -247,8 +248,11 @@ public final class PackagedFoodFlowTest extends Instrumentation {
     private void checkRegisteredReplacement(MealActivity editor, String code, Food original) throws Exception {
         click(editor, R.id.meal_add);
         PackagedFoodActivity capture = openPackage(editor);
-        scanned(capture, code);
+        String rescanned = PackagedFoodRecognition.barcode(renderCode(code, BarcodeFormat.EAN_13, false), W, H);
+        check(code.equals(rescanned), "actual EAN13 rescans to its registered key");
+        scanned(capture, rescanned);
         awaitVisible(capture, R.id.packaged_use_known);
+        recognitionReport += "registered rescan 1/1 valid decode, 1/1 saved mapping found\n";
         Product changed = new Product(LABEL_NAME, new Basis(BigDecimal.ONE, Unit.SERVINGS),
                 nutrients("125", "9", "30"), true, true);
         call(capture, "compareOrConfirm", new Class<?>[]{Product.class, BigDecimal.class}, changed, BigDecimal.valueOf(2));
@@ -510,12 +514,14 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         byte[] blank = new byte[W * H];
         Arrays.fill(blank, (byte) 255);
         check(PackagedFoodRecognition.barcode(blank, W, H) == null, "blank image cannot establish an identifier");
-        recognitionReport = "barcodes initial unregistered " + unregistered + "/" + successes + ", failed 2/4\n";
+        recognitionReport = "barcode valid samples decoded " + successes + "/2, initial unregistered "
+                + unregistered + "/" + successes + ", invalid or blank samples rejected 2/2\n";
         return key;
     }
 
     private Label labelSamples() throws Exception {
-        Bitmap clear = labelBitmap();
+        Bitmap clear = labelBitmap("1회당", "열량 150 kcal", "탄수화물 1800 mg", "단백질 0 g", "지방 5 g",
+                "당류 3 g", "식이섬유 2 g", "포화지방 1 g", "나트륨 0.125 g", "콜레스테롤 0 mg");
         Label result;
         Bitmap unreadable = Bitmap.createScaledBitmap(clear, 18, 22, true);
         Bitmap blurred = Bitmap.createScaledBitmap(unreadable, clear.getWidth(), clear.getHeight(), true);
@@ -562,7 +568,24 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         return result;
     }
 
-    private static Bitmap labelBitmap() {
+    private void hundredGramLabelSample() throws Exception {
+        Bitmap bitmap = labelBitmap("총 내용량 200 g", "100 g당", "열량 150 kcal");
+        try {
+            Label label = PackagedFoodActivity.readLabel(InputImage.fromBitmap(bitmap, 0));
+            check(label.basis() != null && amount(label.basis().quantity(), "100")
+                    && label.basis().unit() == Unit.GRAMS && amount(label.nutrients().calories(), "150"),
+                    "real OCR distinguishes 100 g reference from 200 g package weight");
+            Product product = new Product("합성 100 g 식품", label.basis(), label.nutrients(), true, false);
+            check(amount(product.forQuantity(new BigDecimal("150"), Unit.GRAMS).calories(), "225"),
+                    "real OCR of 100 g basis converts 150 g to 225 kcal");
+            recognitionReport += "100 g sample: basis quantity, basis unit and energy correct 3/3."
+                    + " 150 g selection yields 225 kcal\n";
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private static Bitmap labelBitmap(String... lines) {
         Bitmap bitmap = Bitmap.createBitmap(920, 1080, Bitmap.Config.ARGB_8888);
         Canvas paper = new Canvas(bitmap);
         paper.drawColor(Color.WHITE);
@@ -570,9 +593,12 @@ public final class PackagedFoodFlowTest extends Instrumentation {
         ink.setColor(Color.BLACK);
         ink.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
         ink.setTextSize(61);
-        String[] lines = {"1회당", "열량 150 kcal", "탄수화물 1800 mg", "단백질 0 g", "지방 5 g",
-                "당류 3 g", "식이섬유 2 g", "포화지방 1 g", "나트륨 0.125 g", "콜레스테롤 0 mg"};
-        for (int i = 0; i < lines.length; i++) paper.drawText(lines[i], 65, 90 + 96 * i, ink);
+        for (int i = 0; i < lines.length; i++) {
+            int baseline = 90 + 96 * i;
+            check(65 + ink.measureText(lines[i]) < bitmap.getWidth()
+                    && baseline + ink.descent() < bitmap.getHeight(), "fixture text fits the bitmap");
+            paper.drawText(lines[i], 65, baseline, ink);
+        }
         return bitmap;
     }
 
