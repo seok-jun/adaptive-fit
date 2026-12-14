@@ -470,7 +470,8 @@ public final class NutritionCoachingFlowTest extends Instrumentation {
                     .put("output", new JSONArray().put(message)).toString());
         }
         text.put("type", "text");
-        return FakeHttp.Answer.ok(new JSONObject().put("stop_reason", "end_turn")
+        return FakeHttp.Answer.ok(new JSONObject().put("type", "message").put("role", "assistant")
+                .put("stop_reason", "end_turn")
                 .put("content", new JSONArray().put(text)).toString());
     }
 
