@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 
@@ -41,10 +42,10 @@ final class MealPhotoGate {
             try (Cursor row = context.getContentResolver().query(uri,
                     new String[]{Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE}, null, null, null)) {
                 if (row == null || !row.moveToFirst() || row.isNull(0) || row.isNull(1)) return null;
-                int flags = row.getInt(0);
+                int blockedFlags = Document.FLAG_VIRTUAL_DOCUMENT;
+                if (Build.VERSION.SDK_INT >= 29) blockedFlags |= Document.FLAG_PARTIAL;
                 long size = row.isNull(2) ? -1 : row.getLong(2);
-                return new Metadata(row.getString(1),
-                        (flags & (Document.FLAG_VIRTUAL_DOCUMENT | Document.FLAG_PARTIAL)) != 0, size);
+                return new Metadata(row.getString(1), (row.getInt(0) & blockedFlags) != 0, size);
             }
         }, () -> context.getContentResolver().openInputStream(uri));
     }

@@ -51,6 +51,7 @@ final class MealPhotoReview {
     private final MealPhotoActivity activity;
     private final List<Portion> portions = new ArrayList<>();
     private AlertDialog picker;
+    private boolean closed;
 
     MealPhotoReview(MealPhotoActivity activity, List<MealPhotoResult.Candidate> candidates) {
         this.activity = activity;
@@ -58,6 +59,7 @@ final class MealPhotoReview {
     }
 
     void render() {
+        if (closed) return;
         activity.show(R.string.meal_photo_review, true);
         LinearLayout page = activity.page;
         activity.text(page, activity.getString(R.string.meal_photo_review_help), false);
@@ -158,10 +160,11 @@ final class MealPhotoReview {
             issue.setText(R.string.meal_photo_select_rows);
             return;
         }
-        activity.transfer(rows);
+        activity.transfer(this, rows);
     }
 
     void close() {
+        closed = true;
         if (picker != null) picker.dismiss();
         portions.clear();
     }

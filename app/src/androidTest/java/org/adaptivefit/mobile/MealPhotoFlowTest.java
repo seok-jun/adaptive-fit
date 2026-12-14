@@ -480,18 +480,24 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(jpeg));
             try {
-                Object outcome = build.newInstance(image, decision, chosen, MealPhotoQuota.Status.AVAILABLE);
-                runOnMainSync(() -> {
-                    try {
-                        accept.invoke(photo, selection.getLong(photo), outcome);
-                    } catch (ReflectiveOperationException e) {
-                        throw new AssertionError(e);
-                    }
-                });
+                acceptFixture(photo, selection, accept,
+                        build.newInstance(image, decision, chosen, MealPhotoQuota.Status.AVAILABLE));
                 check(visible(photo, R.id.meal_photo_consent) == (decision == MealPhotoClassifier.Decision.FOOD),
                         "only firm food opens consent immediately");
-                if (decision == MealPhotoClassifier.Decision.CONFIRM_FOOD) {
-                    check(visible(photo, R.id.meal_photo_preview), "ambiguous food displays the same image");
+                if (decision == MealPhotoClassifier.Decision.CONFIRM_FOOD
+                        || decision == MealPhotoClassifier.Decision.FOOD) {
+                    int previousAction = decision == MealPhotoClassifier.Decision.FOOD
+                            ? R.id.meal_photo_consent : R.id.meal_photo_confirm_food;
+                    AtomicReference<View> stale = new AtomicReference<>();
+                    runOnMainSync(() -> stale.set(photo.findViewById(previousAction)));
+                    click(photo, R.id.meal_photo_choose_again);
+                    MealPhotoImage replacement = MealPhotoImage.document(new ByteArrayInputStream(jpeg));
+                    acceptFixture(photo, selection, accept, build.newInstance(replacement,
+                            MealPhotoClassifier.Decision.CONFIRM_FOOD, chosen, MealPhotoQuota.Status.AVAILABLE));
+                    runOnMainSync(() -> stale.get().performClick());
+                    check(visible(photo, R.id.meal_photo_preview)
+                            && visible(photo, R.id.meal_photo_confirm_food) && !visible(photo, R.id.meal_photo_consent)
+                            && http.opened.size() == requests, "detached button cannot confirm or send replacement");
                     click(photo, R.id.meal_photo_confirm_food);
                     check(visible(photo, R.id.meal_photo_consent), "explicit food confirmation opens consent");
                 }
@@ -504,6 +510,14 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 runOnMainSync(photo::finish);
             }
         }
+    }
+
+    private void acceptFixture(MealPhotoActivity photo, java.lang.reflect.Field selection,
+                               java.lang.reflect.Method accept, Object outcome) {
+        runOnMainSync(() -> {
+            try { accept.invoke(photo, selection.getLong(photo), outcome); }
+            catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        });
     }
 
     private boolean visible(Activity screen, int id) {

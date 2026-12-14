@@ -57,6 +57,7 @@
     <item type="id" name="meal_photo_camera" />
     <item type="id" name="meal_photo_shutter" />
     <item type="id" name="meal_photo_gallery" />
+    <item type="id" name="meal_photo_choose_again" />
     <item type="id" name="meal_photo_manual" />
     <item type="id" name="meal_photo_preview" />
     <item type="id" name="meal_photo_label" />

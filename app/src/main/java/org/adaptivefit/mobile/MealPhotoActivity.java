@@ -175,7 +175,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
         cameraFrame.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, h) -> fitCamera());
         shutter = button(page, R.id.meal_photo_shutter, R.string.meal_photo_shutter, true, this::captureFrame);
         shutter.setEnabled(false);
-        button(page, View.NO_ID, R.string.meal_photo_reselect, false, () -> options(0));
+        button(page, R.id.meal_photo_choose_again, R.string.meal_photo_reselect, false, () -> options(0));
         manual();
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera();
         else {
@@ -342,8 +342,9 @@ public final class MealPhotoActivity extends AppThemeActivity {
     }
 
     private void preview(boolean needsFoodCheck) {
-        if (prepared == null || !prepared.connection().active()
-                || SystemClock.elapsedRealtime() > previewDeadline) {
+        Prepared shown = prepared;
+        long token = selection;
+        if (shown == null || !shown.connection().active() || SystemClock.elapsedRealtime() > previewDeadline) {
             options(R.string.meal_photo_closed);
             return;
         }
@@ -354,32 +355,32 @@ public final class MealPhotoActivity extends AppThemeActivity {
         previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         previewImage.setMaxHeight(Foundation.size(this, R.dimen.meal_photo_preview_height));
         previewImage.setContentDescription(getString(R.string.meal_photo_selected));
-        previewImage.setImageBitmap(prepared.image().bitmap);
+        previewImage.setImageBitmap(shown.image().bitmap);
         Foundation.add(page, previewImage, R.dimen.space_small);
         if (needsFoodCheck) {
             text(page, getString(R.string.meal_photo_food_check_help), false);
-            button(page, R.id.meal_photo_confirm_food, R.string.meal_photo_confirm_food, true, () -> preview(false));
+            button(page, R.id.meal_photo_confirm_food, R.string.meal_photo_confirm_food, true, () -> {
+                if (prepared == shown && selection == token) preview(false);
+            });
         } else {
-            MealPhotoProvider.Connection connection = prepared.connection();
+            MealPhotoProvider.Connection connection = shown.connection();
             text(page, getString(R.string.meal_photo_receiver, connection.vendor(), connection.chosen().model), true);
             text(page, getString(R.string.meal_photo_consent), false);
             text(page, getString(connection.chosen().vendor == CoachModels.Vendor.OPENAI
                     ? R.string.meal_photo_retention_openai : R.string.meal_photo_retention_claude), false);
             text(page, getString(R.string.meal_photo_limits), false);
-            button(page, R.id.meal_photo_consent, R.string.meal_photo_send, true, this::send);
+            button(page, R.id.meal_photo_consent, R.string.meal_photo_send, true, () -> send(shown, token));
         }
-        button(page, View.NO_ID, R.string.meal_photo_reselect, false, () -> options(0));
+        button(page, R.id.meal_photo_choose_again, R.string.meal_photo_reselect, false, () -> options(0));
         manual();
     }
 
-    private void send() {
-        Prepared photo = prepared;
-        if (!resumed || photo == null || sending != null
-                || SystemClock.elapsedRealtime() > previewDeadline || !photo.connection().active()) {
+    private void send(Prepared photo, long token) {
+        if (!resumed || prepared != photo || selection != token || sending != null) return;
+        if (SystemClock.elapsedRealtime() > previewDeadline || !photo.connection().active()) {
             options(R.string.meal_photo_closed);
             return;
         }
-        long token = selection;
         MealPhotoProvider.Attempt attempt = new MealPhotoProvider.Attempt(photo.connection(), photo.image(),
                 () -> token == selection, SystemClock.elapsedRealtime() + MealPhotoProvider.SEND_MS);
         sending = attempt;
@@ -403,15 +404,18 @@ public final class MealPhotoActivity extends AppThemeActivity {
     private void displayResult(long token, MealPhotoProvider.Attempt attempt, List<MealPhotoResult.Candidate> result) {
         if (token != selection || !resumed || sending != attempt) return;
         clearTimeout();
-        if (result.isEmpty()) {
-            options(R.string.meal_photo_no_rows);
-        } else if (!attempt.publish(() -> {
-            review = new MealPhotoReview(this, result);
-            review.render();
+        if (!attempt.publish(() -> {
+            if (result.isEmpty()) {
+                options(R.string.meal_photo_no_rows);
+            } else {
+                review = new MealPhotoReview(this, result);
+                review.render();
+            }
         })) options(R.string.meal_photo_closed);
     }
 
-    void transfer(List<MealPhotoResult.Row> rows) {
+    void transfer(MealPhotoReview shown, List<MealPhotoResult.Row> rows) {
+        if (shown != review) return;
         MealPhotoProvider.Attempt attempt = sending;
         if (attempt == null || !resumed || !attempt.apply(() -> {
             setResult(RESULT_OK, resultIntent(request, rows));
