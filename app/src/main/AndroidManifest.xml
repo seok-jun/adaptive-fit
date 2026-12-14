@@ -28,7 +28,7 @@
         </service>
         <activity android:name=".CameraSelectionActivity" android:exported="false" />
         <activity android:name=".MealPhotoActivity" android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
+            android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PackagedFoodActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".FeedbackActivity" android:exported="false" />

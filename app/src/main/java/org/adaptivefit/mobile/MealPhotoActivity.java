@@ -1,6 +1,7 @@
 package org.adaptivefit.mobile;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -94,6 +95,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         request = getIntent().getLongExtra(REQUEST, 0);
+        TopLevelTabs.registerBack(this, this::cancelAndFinish);
         options(0);
     }
 
@@ -119,6 +121,14 @@ public final class MealPhotoActivity extends AppThemeActivity {
     @Override protected void onDestroy() {
         stop();
         super.onDestroy();
+    }
+
+    @SuppressLint("GestureBackNavigation") // API 33+ registers the platform callback above.
+    @Override public void onBackPressed() { cancelAndFinish(); }
+
+    private void cancelAndFinish() {
+        stop();
+        finish();
     }
 
     private void options(int note) {
@@ -376,7 +386,7 @@ public final class MealPhotoActivity extends AppThemeActivity {
     }
 
     private void send(Prepared photo, long token) {
-        if (!resumed || prepared != photo || selection != token || sending != null) return;
+        if (!resumed || isFinishing() || prepared != photo || selection != token || sending != null) return;
         if (SystemClock.elapsedRealtime() > previewDeadline || !photo.connection().active()) {
             options(R.string.meal_photo_closed);
             return;
@@ -477,7 +487,9 @@ public final class MealPhotoActivity extends AppThemeActivity {
         };
     }
 
-    void manual() { button(page, R.id.meal_photo_manual, R.string.meal_photo_manual, false, this::finish); }
+    void manual() {
+        button(page, R.id.meal_photo_manual, R.string.meal_photo_manual, false, this::cancelAndFinish);
+    }
 
     void show(int heading, boolean scroll) {
         clearPreview();

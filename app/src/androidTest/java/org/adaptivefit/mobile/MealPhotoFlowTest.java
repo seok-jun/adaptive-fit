@@ -504,8 +504,13 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 if (decision == MealPhotoClassifier.Decision.LABEL) {
                     check(visible(photo, R.id.meal_photo_label), "label reroutes toward local packaging");
                 }
-                click(photo, R.id.meal_photo_manual);
-                check(http.opened.size() == requests, "denial and ineligible photos never open transport");
+                runOnMainSync(() -> {
+                    View queuedConsent = photo.findViewById(R.id.meal_photo_consent);
+                    photo.findViewById(R.id.meal_photo_manual).performClick();
+                    if (queuedConsent != null) queuedConsent.performClick();
+                });
+                waitForIdleSync();
+                check(http.opened.size() == requests, "manual cancellation before pause prevents a queued send");
             } finally {
                 runOnMainSync(photo::finish);
             }
