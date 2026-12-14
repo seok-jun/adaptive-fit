@@ -33,6 +33,7 @@ final class CoachLink {
     static volatile Function<CoachSettings.Connection, DailyCoach.Provider> providers = CoachLink::provider;
     // Outbound calls by generation. Guarded by CoachSettings.LOCK, which is only held for checks, never I/O.
     private static final Set<Call> calls = new HashSet<>();
+    private static final Set<MealPhotoProvider.Attempt> photos = new HashSet<>();
 
     /**
      * One send on its worker thread. Admitted to the wire only while its authorization is still valid
@@ -244,13 +245,31 @@ final class CoachLink {
         return response;
     }
 
+    // These registration methods are called with CoachSettings.LOCK held for the active-object check.
+    static boolean trackPhoto(MealPhotoProvider.Attempt attempt) { return photos.add(attempt); }
+
+    static void untrackPhoto(MealPhotoProvider.Attempt attempt) { photos.remove(attempt); }
+
     static void cancelStale(Context context) {
+        cancelPhotos(attempt -> !attempt.connection.active());
         cancel(call -> !call.authorized.getAsBoolean());
     }
 
     static void cancelDeletedKey(CoachSettings.KeyLineage deleted) {
         CoachSettings.retireDeletedKey(deleted);
+        cancelPhotos(attempt -> attempt.connection.belongsTo(deleted));
         cancel(call -> call.matchesKey.test(deleted));
+    }
+
+    private static void cancelPhotos(Predicate<MealPhotoProvider.Attempt> invalid) {
+        List<MealPhotoProvider.Attempt> stale = new ArrayList<>();
+        synchronized (CoachSettings.LOCK) {
+            for (MealPhotoProvider.Attempt photo : photos) {
+                if (invalid.test(photo)) stale.add(photo);
+            }
+            photos.removeAll(stale);
+        }
+        for (MealPhotoProvider.Attempt photo : stale) photo.cancel();
     }
 
     private static void cancel(Predicate<Call> matches) {
