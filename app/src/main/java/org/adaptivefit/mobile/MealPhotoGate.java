@@ -39,15 +39,18 @@ final class MealPhotoGate {
         if (!localId(authority, documentId)) throw new IOException();
         return readLocal(new DocumentOrigin(authority, provider.packageName, system, true, documentId), () -> {
             try (Cursor row = context.getContentResolver().query(uri,
-                    new String[]{Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                    new String[]{Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE}, null, null, null)) {
                 if (row == null || !row.moveToFirst() || row.isNull(0) || row.isNull(1)) return null;
-                return new Metadata(row.getString(1), (row.getInt(0) & Document.FLAG_VIRTUAL_DOCUMENT) != 0);
+                int flags = row.getInt(0);
+                long size = row.isNull(2) ? -1 : row.getLong(2);
+                return new Metadata(row.getString(1),
+                        (flags & (Document.FLAG_VIRTUAL_DOCUMENT | Document.FLAG_PARTIAL)) != 0, size);
             }
         }, () -> context.getContentResolver().openInputStream(uri));
     }
 
     record DocumentOrigin(String authority, String provider, boolean system, boolean document, String id) {}
-    record Metadata(String mime, boolean virtual) {}
+    record Metadata(String mime, boolean incomplete, long size) {}
     interface Inspect { Metadata get() throws IOException; }
     interface Stream { InputStream open() throws IOException; }
 
@@ -55,7 +58,8 @@ final class MealPhotoGate {
         if (!origin.system() || !origin.document() || !trustedPackage(origin.authority(), origin.provider())
                 || !localId(origin.authority(), origin.id())) throw new IOException();
         Metadata metadata = inspect.get();
-        if (metadata == null || metadata.virtual() || !metadata.mime().startsWith("image/")) throw new IOException();
+        if (metadata == null || metadata.incomplete() || !metadata.mime().startsWith("image/")
+                || metadata.size() > MealPhotoImage.MAX_SOURCE) throw new IOException();
         try (InputStream stream = source.open()) {
             if (stream == null) throw new IOException();
             return MealPhotoImage.document(stream);
@@ -76,6 +80,13 @@ final class MealPhotoGate {
 
     static boolean localId(String authority, String documentId) {
         if (MEDIA.equals(authority)) return documentId.matches("image:[0-9]+");
-        return STORAGE.equals(authority) && documentId.matches("(primary|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}):.+");
+        if (!STORAGE.equals(authority) || !documentId.matches("(primary|home|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}):.+")) {
+            return false;
+        }
+        String path = documentId.substring(documentId.indexOf(':') + 1);
+        for (String component : path.split("/", -1)) {
+            if (component.isEmpty() || component.equals(".") || component.equals("..")) return false;
+        }
+        return true;
     }
 }

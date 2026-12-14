@@ -73,6 +73,8 @@ public class MealPhotoContractTest {
         assertTrue(MealPhotoGate.localId(media, "image:42"));
         assertFalse(MealPhotoGate.localId(media, "cloud:image:42"));
         assertTrue(MealPhotoGate.localId(storage, "primary:DCIM/meal.jpg"));
+        assertTrue(MealPhotoGate.localId(storage, "home:meal.jpg"));
+        assertFalse(MealPhotoGate.localId(storage, "home:../meal.jpg"));
         assertFalse(MealPhotoGate.localId(storage, "cloud:meal.jpg"));
         assertTrue(MealPhotoProvider.supports(CoachModels.Vendor.OPENAI, "gpt-6.2-sol"));
         assertTrue(MealPhotoProvider.supports(CoachModels.Vendor.ANTHROPIC, "claude-fable-5-2"));

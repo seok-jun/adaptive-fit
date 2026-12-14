@@ -363,6 +363,8 @@ public final class MealPhotoActivity extends AppThemeActivity {
             MealPhotoProvider.Connection connection = prepared.connection();
             text(page, getString(R.string.meal_photo_receiver, connection.vendor(), connection.chosen().model), true);
             text(page, getString(R.string.meal_photo_consent), false);
+            text(page, getString(connection.chosen().vendor == CoachModels.Vendor.OPENAI
+                    ? R.string.meal_photo_retention_openai : R.string.meal_photo_retention_claude), false);
             text(page, getString(R.string.meal_photo_limits), false);
             button(page, R.id.meal_photo_consent, R.string.meal_photo_send, true, this::send);
         }

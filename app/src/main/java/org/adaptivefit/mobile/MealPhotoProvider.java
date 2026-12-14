@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -241,8 +242,9 @@ final class MealPhotoProvider {
     }
 
     private static String assistantText(CoachModels.Vendor vendor, String raw) throws IOException, JSONException {
-        if (!boundedDepth(raw)) throw new IOException();
-        JSONObject result = new JSONObject(raw);
+        if (!boundedDepth(raw) || !CoachJson.plainJson(raw)) throw new IOException();
+        JSONTokener envelope = new JSONTokener(raw);
+        if (!(envelope.nextValue() instanceof JSONObject result) || envelope.nextClean() != 0) throw new IOException();
         JSONArray text;
         boolean openAi = vendor == CoachModels.Vendor.OPENAI;
         if (openAi) {

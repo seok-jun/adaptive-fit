@@ -1,6 +1,8 @@
 package org.adaptivefit.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -82,6 +84,8 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 quota();
                 stage = "fake provider wire and settings races";
                 requests();
+                stage = "same-image preview classification and denial";
+                previews();
                 stage = "meal editor save boundary";
                 draft();
                 stage = "prepare durable device ledger phase";
@@ -110,7 +114,7 @@ public final class MealPhotoFlowTest extends Instrumentation {
         AtomicInteger opened = new AtomicInteger(), inspected = new AtomicInteger();
         MealPhotoGate.Inspect inspect = () -> {
             inspected.incrementAndGet();
-            return new MealPhotoGate.Metadata("image/jpeg", false);
+            return new MealPhotoGate.Metadata("image/jpeg", false, jpeg.length);
         };
         MealPhotoGate.Stream stream = () -> {
             opened.incrementAndGet();
@@ -124,7 +128,9 @@ public final class MealPhotoFlowTest extends Instrumentation {
                 new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "cloud:7"))) {
             ioFailure(() -> MealPhotoGate.readLocal(remote, inspect, stream));
         }
-        ioFailure(() -> MealPhotoGate.readLocal(local, () -> new MealPhotoGate.Metadata("image/jpeg", true), stream));
+        ioFailure(() -> MealPhotoGate.readLocal(local, () -> new MealPhotoGate.Metadata("image/jpeg", true, jpeg.length), stream));
+        ioFailure(() -> MealPhotoGate.readLocal(local,
+                () -> new MealPhotoGate.Metadata("image/jpeg", false, MealPhotoImage.MAX_SOURCE + 1L), stream));
         check(opened.get() == 0 && inspected.get() == 0 && http.opened.isEmpty(), "untrusted sources do not open");
         try (MealPhotoImage image = MealPhotoGate.readLocal(local, inspect, stream)) {
             check(opened.get() == 1 && inspected.get() == 1, "registered local document opens once");
@@ -456,6 +462,59 @@ public final class MealPhotoFlowTest extends Instrumentation {
         @Override public boolean usingProxy() { return false; }
     }
 
+    private void previews() throws Exception {
+        CoachSettings.save(app, CoachModels.Vendor.OPENAI, OPEN, null, List.of(), false, SYNTHETIC);
+        var chosen = requireConnection();
+        byte[] jpeg = generatedJpeg();
+        int requests = http.opened.size();
+        Class<?> prepared = Class.forName(MealPhotoActivity.class.getName() + "$Prepared");
+        var build = prepared.getDeclaredConstructor(MealPhotoImage.class, MealPhotoClassifier.Decision.class,
+                MealPhotoProvider.Connection.class, MealPhotoQuota.Status.class);
+        var accept = MealPhotoActivity.class.getDeclaredMethod("accept", long.class, prepared);
+        var selection = MealPhotoActivity.class.getDeclaredField("selection");
+        build.setAccessible(true);
+        accept.setAccessible(true);
+        selection.setAccessible(true);
+        for (MealPhotoClassifier.Decision decision : MealPhotoClassifier.Decision.values()) {
+            MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(MealPhotoActivity.launch(app, 1)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            MealPhotoImage image = MealPhotoImage.document(new ByteArrayInputStream(jpeg));
+            try {
+                Object outcome = build.newInstance(image, decision, chosen, MealPhotoQuota.Status.AVAILABLE);
+                runOnMainSync(() -> {
+                    try {
+                        accept.invoke(photo, selection.getLong(photo), outcome);
+                    } catch (ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                check(visible(photo, R.id.meal_photo_consent) == (decision == MealPhotoClassifier.Decision.FOOD),
+                        "only firm food opens consent immediately");
+                if (decision == MealPhotoClassifier.Decision.CONFIRM_FOOD) {
+                    check(visible(photo, R.id.meal_photo_preview), "ambiguous food displays the same image");
+                    click(photo, R.id.meal_photo_confirm_food);
+                    check(visible(photo, R.id.meal_photo_consent), "explicit food confirmation opens consent");
+                }
+                if (decision == MealPhotoClassifier.Decision.LABEL) {
+                    check(visible(photo, R.id.meal_photo_label), "label reroutes toward local packaging");
+                }
+                click(photo, R.id.meal_photo_manual);
+                check(http.opened.size() == requests, "denial and ineligible photos never open transport");
+            } finally {
+                runOnMainSync(photo::finish);
+            }
+        }
+    }
+
+    private boolean visible(Activity screen, int id) {
+        AtomicReference<Boolean> shown = new AtomicReference<>(false);
+        runOnMainSync(() -> {
+            View target = screen.findViewById(id);
+            shown.set(target != null && target.isShown());
+        });
+        return shown.get();
+    }
+
     private void draft() throws Exception {
         LocalDate day = TODAY.minusYears(10);
         MealActivity meal = (MealActivity) startActivitySync(MealActivity.forDay(app, day)
@@ -464,24 +523,35 @@ public final class MealPhotoFlowTest extends Instrumentation {
             int old = store.day(day).meals().size();
             long revision = store.day(day).revision();
             click(meal, R.id.meal_add);
-            var photo = new MealPhotoResult.Row("현미밥", new BigDecimal("37.5"), true, true);
+            String egg = "달걀_삶은것";
+            String evidence = "R210-003000046-0000";
+            var catalog = new MealNutrition(() -> app.getAssets().open(MealNutrition.ASSET));
+            var candidate = catalog.lookup(egg).stream().filter(item -> item.id().equals(evidence)).findFirst().orElseThrow();
+            var full = candidate.forInput(new MealLog.FoodInput(egg, "75", "g", null));
+            check(full != null && full.calories().compareTo(new BigDecimal("108.75")) == 0, "catalog full serving");
+            BigDecimal half = MealPhotoResult.eaten(new BigDecimal("75"), 50, 0, "");
+            var photo = new MealPhotoResult.Row(egg, half, true, true);
+            var unknown = new MealPhotoResult.Row("현미밥", new BigDecimal("40"), true, false);
             var manual = new MealPhotoResult.Row("소스", new BigDecimal("4"), false, false);
-            deliver(meal, 1, List.of(photo, manual));
-            waitFor(() -> count(meal, R.id.meal_food_name) == 2 && "현미밥".equals(field(meal, 0)), "photo-only draft");
+            deliver(meal, 1, List.of(photo, unknown, manual));
+            waitFor(() -> count(meal, R.id.meal_food_name) == 3 && egg.equals(field(meal, 0)), "photo-only draft");
+            chooseNutrition(meal, evidence);
             check(store.day(day).revision() == revision && store.day(day).meals().size() == old, "preview did not change aggregate");
             click(meal, R.id.meal_save);
             waitFor(() -> store.day(day).meals().size() == old + 1, "photo-only saves without blank row removal");
             var entries = store.day(day).meals();
             var foods = entries.get(entries.size() - 1).entry().foods();
-            check(foods.size() == 2 && foods.get(0).amount().compareTo(new BigDecimal("37.5")) == 0
-                    && MealPhotoResult.CONFIRMED.equals(foods.get(0).source().recognition())
+            check(foods.size() == 3 && foods.get(0).amount().compareTo(new BigDecimal("37.5")) == 0
+                    && foods.get(0).nutrients().calories().compareTo(new BigDecimal("54.375")) == 0
+                    && MealNutrition.showsConversion(foods.get(0)) && candidate.sameSource(foods.get(0).source())
                     && MealPhotoResult.CORRECTED.equals(foods.get(0).source().correction())
-                    && foods.get(0).nutrients().equals(MealLog.Nutrients.UNKNOWN)
-                    && foods.get(1).source().recognition() == null, "stored photo and manual source flags");
+                    && MealPhotoResult.CONFIRMED.equals(foods.get(1).source().recognition())
+                    && foods.get(1).nutrients().equals(MealLog.Nutrients.UNKNOWN)
+                    && foods.get(2).source().recognition() == null, "half-portion catalog, unconfirmed and manual records");
 
             click(meal, R.id.meal_add);
             runOnMainSync(() -> fields(meal, R.id.meal_food_name).get(0).setText("사용자가 작성한 행"));
-            deliver(meal, 2, List.of(photo));
+            deliver(meal, 2, List.of(unknown));
             waitFor(() -> count(meal, R.id.meal_food_name) == 2 && "현미밥".equals(field(meal, 1)), "edited draft");
             check("사용자가 작성한 행".equals(field(meal, 0)), "partially completed existing row survived");
             check(store.day(day).meals().size() == old + 1, "second draft did not change aggregate");
@@ -489,6 +559,31 @@ public final class MealPhotoFlowTest extends Instrumentation {
         } finally {
             runOnMainSync(meal::finish);
         }
+    }
+
+    private void chooseNutrition(MealActivity meal, String evidence) throws Exception {
+        click(meal, R.id.meal_nutrition_lookup);
+        var field = MealActivity.class.getDeclaredField("dialog");
+        field.setAccessible(true);
+        AtomicReference<AlertDialog> choice = new AtomicReference<>();
+        waitFor(() -> {
+            runOnMainSync(() -> {
+                try { choice.set((AlertDialog) field.get(meal)); }
+                catch (IllegalAccessException e) { throw new AssertionError(e); }
+            });
+            return choice.get() != null && choice.get().isShowing();
+        }, "photo row nutrition source picker");
+        runOnMainSync(() -> {
+            var list = choice.get().getListView();
+            for (int i = 0; i < list.getCount(); i++) {
+                if (list.getItemAtPosition(i).toString().contains(evidence)) {
+                    list.performItemClick(list.getAdapter().getView(i, null, list), i, list.getItemIdAtPosition(i));
+                    return;
+                }
+            }
+            throw new AssertionError("food evidence missing");
+        });
+        waitForIdleSync();
     }
 
     private void deliver(MealActivity meal, long sequence, List<MealPhotoResult.Row> rows) throws Exception {
@@ -510,6 +605,9 @@ public final class MealPhotoFlowTest extends Instrumentation {
                     "photo window blocks screenshots");
             click(photo, R.id.meal_photo_camera);
             var ui = getUiAutomation();
+            var service = ui.getServiceInfo();
+            service.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            ui.setServiceInfo(service);
             waitFor(() -> {
                 var root = ui.getRootInActiveWindow();
                 if (root == null) return false;

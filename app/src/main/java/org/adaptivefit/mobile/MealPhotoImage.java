@@ -23,7 +23,7 @@ import java.util.Arrays;
 
 final class MealPhotoImage implements AutoCloseable {
     static final int MAX_JPEG = 1_572_864;
-    private static final int MAX_SOURCE = 24 * 1024 * 1024;
+    static final int MAX_SOURCE = 24 * 1024 * 1024;
     private static final int MAX_DIMENSION = 12_000;
     private static final long MAX_PIXELS = 48_000_000L;
     private static final int LONG_SIDE = 1280;
