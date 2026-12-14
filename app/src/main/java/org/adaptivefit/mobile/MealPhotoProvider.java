@@ -82,7 +82,8 @@ final class MealPhotoProvider {
         private final LongSupplier monotonic;
         private final Supplier<LocalDate> today;
         private final AtomicReference<Approval> approval = new AtomicReference<>(Approval.WAITING);
-        private volatile Thread worker;
+        private boolean sending;
+        private volatile HttpURLConnection transport;
         private MealPhotoQuota.Ledger ledger;
         private MealPhotoQuota.Status denied;
 
@@ -102,8 +103,10 @@ final class MealPhotoProvider {
 
         void cancel() {
             approval.set(Approval.CANCELLED);
-            // Do not interrupt a ledger transaction that already won the approval race.
-            CoachHttp.abort(worker);
+            // Close only this exchange. A pooled worker may already be running another request.
+            // A ledger transaction that already won approval is allowed to finish independently.
+            HttpURLConnection open = transport;
+            if (open != null) open.disconnect();
         }
 
         private boolean current() {
@@ -120,6 +123,7 @@ final class MealPhotoProvider {
             LocalDate date;
             synchronized (CoachSettings.LOCK) {
                 if (!live() || !approval.compareAndSet(Approval.WAITING, Approval.STARTED)) return false;
+                transport = next;
                 date = today.get();
             }
             MealPhotoQuota.Status status = ledger.claim(date);
@@ -149,9 +153,9 @@ final class MealPhotoProvider {
         List<MealPhotoResult.Candidate> send(Object confirmedPhoto, byte[] jpeg, MealPhotoQuota.Ledger quota)
                 throws DailyCoach.Failure, Denied, IOException, JSONException {
             synchronized (CoachSettings.LOCK) {
-                if (photograph != confirmedPhoto || approval.get() != Approval.WAITING || !live() || worker != null
+                if (photograph != confirmedPhoto || approval.get() != Approval.WAITING || !live() || sending
                         || !CoachLink.trackPhoto(this)) throw changed();
-                worker = Thread.currentThread();
+                sending = true;
             }
             this.ledger = quota;
             CoachHttp.gate.set(this);
@@ -170,7 +174,8 @@ final class MealPhotoProvider {
                 ledger = null;
                 synchronized (CoachSettings.LOCK) {
                     CoachLink.untrackPhoto(this);
-                    worker = null;
+                    transport = null;
+                    sending = false;
                 }
             }
         }
@@ -258,10 +263,17 @@ final class MealPhotoProvider {
                     || !"end_turn".equals(result.optString("stop_reason"))) throw new IOException();
             text = result.getJSONArray("content");
         }
-        if (text == null || text.length() != 1) throw new IOException();
-        JSONObject content = text.getJSONObject(0);
-        if (!(openAi ? "output_text" : "text").equals(content.optString("type"))
-                || !(content.get("text") instanceof String value)) throw new IOException();
+        if (text == null) throw new IOException();
+        String value = null;
+        for (int i = 0; i < text.length(); i++) {
+            JSONObject part = text.getJSONObject(i);
+            String type = part.optString("type");
+            if (!openAi && ("thinking".equals(type) || "redacted_thinking".equals(type))) continue;
+            if (value != null || !(openAi ? "output_text" : "text").equals(type)
+                    || !(part.get("text") instanceof String written)) throw new IOException();
+            value = written;
+        }
+        if (value == null) throw new IOException();
         return value;
     }
 

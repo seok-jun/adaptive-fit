@@ -46,6 +46,7 @@ import org.adaptivefit.mobile.MealLog.Source;
 import org.adaptivefit.mobile.MealLog.Slot;
 
 public final class MealActivity extends AppThemeActivity {
+    static final int MEAL_PHOTO_REQUEST = 0x3300;
     private static final String MEAL_DAY = "org.adaptivefit.mobile.MEAL_DAY";
     private static final ExecutorService DATABASE = Executors.newSingleThreadExecutor();
     private static final ExecutorService CATALOG = Executors.newSingleThreadExecutor();
@@ -65,6 +66,8 @@ public final class MealActivity extends AppThemeActivity {
         boolean editorOpen;
         boolean readFailed;
         long readGeneration;
+        long photoSequence;
+        PhotoRequest photoRequest;
         long packageSequence;
         PackageRequest packageRequest;
         PackageComparison packageComparison;
@@ -83,6 +86,7 @@ public final class MealActivity extends AppThemeActivity {
         final long id;
         final long revision;
         final List<DraftFood> rows = new ArrayList<>();
+        DraftFood initialPlaceholder;
         LocalDate day;
         Slot slot;
         final boolean copied;
@@ -112,6 +116,7 @@ public final class MealActivity extends AppThemeActivity {
         int lookupRevision;
         long editRevision;
         boolean savedPackageNeedsConfirmation;
+        boolean photoSuggested, photoCorrected;
 
         DraftFood(FoodInput input) {
             this.input = input;
@@ -122,8 +127,10 @@ public final class MealActivity extends AppThemeActivity {
             boolean editedUnit = !MealLog.clean(input.unit()).equals(MealLog.clean(next.unit()));
             boolean changedUnit = editedUnit && (MealNutrition.unit(input.unit()).isEmpty()
                     || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
+            boolean changedAmount = !MealLog.clean(input.amount()).equals(MealLog.clean(next.amount()));
             if (!input.equals(next)) editRevision++;
-            if (changedName || editedUnit || !MealLog.clean(input.amount()).equals(MealLog.clean(next.amount()))) {
+            if (photoSuggested && (changedName || changedAmount || editedUnit)) photoCorrected = true;
+            if (changedName || editedUnit || changedAmount) {
                 manualNutrition = null;
                 if (PackagedFood.hasSource(next.original()) && next.changesOriginal()) {
                     savedPackageNeedsConfirmation = true;
@@ -168,9 +175,11 @@ public final class MealActivity extends AppThemeActivity {
 
         Food confirmedFood() {
             if (packaged != null) return packaged.confirm(input);
-            if (selected != null) return selected.confirm(input);
-            if (manualNutrition != null) return input.withManualNutrition(manualNutrition);
-            return savedPackageNeedsConfirmation ? input.withManualNutrition(Nutrients.UNKNOWN) : input.confirmedFood();
+            Food food;
+            if (selected != null) food = selected.confirm(input);
+            else if (manualNutrition != null) food = input.withManualNutrition(manualNutrition);
+            else food = savedPackageNeedsConfirmation ? input.withManualNutrition(Nutrients.UNKNOWN) : input.confirmedFood();
+            return photoSuggested ? photoSource(food, photoCorrected) : food;
         }
 
         Source sourceToReconfirm() {
@@ -181,6 +190,8 @@ public final class MealActivity extends AppThemeActivity {
             return original.source();
         }
     }
+
+    private record PhotoRequest(long sequence, Draft draft, LocalDate day, Slot slot) {}
 
     private record PackageRequest(long sequence, Draft draft, DraftFood food, long editRevision) {
         int requestCode() { return 0x4000 + (int) (sequence % 0x4000); }
@@ -243,6 +254,10 @@ public final class MealActivity extends AppThemeActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == MEAL_PHOTO_REQUEST) {
+            receivePhoto(resultCode, data);
+            return;
+        }
         PackageRequest request = screen.packageRequest;
         if (request == null || request.requestCode() != requestCode) return;
         if (resultCode == RESULT_OK && (data == null || data.getLongExtra(PackagedFoodActivity.REQUEST, 0)
@@ -302,6 +317,7 @@ public final class MealActivity extends AppThemeActivity {
     private void showListing() {
         hideKeyboard();
         screen.editorOpen = false;
+        screen.photoRequest = null;
         screen.packageRequest = null;
         screen.packageComparison = null;
         render();
@@ -379,7 +395,10 @@ public final class MealActivity extends AppThemeActivity {
         if (screen.listing == null || screen.draft != null || busy() || screen.unchecked != null) return;
         screen.notice = null;
         screen.draft = new Draft(screen.day, screen.listing.revision(), meal, copied);
-        if (meal == null) screen.draft.rows.add(blankFood());
+        if (meal == null) {
+            screen.draft.initialPlaceholder = blankFood();
+            screen.draft.rows.add(screen.draft.initialPlaceholder);
+        }
         screen.editorOpen = true;
         render();
     }
@@ -850,6 +869,7 @@ public final class MealActivity extends AppThemeActivity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         add(page, slot);
+        action(page, R.id.meal_photo_open, R.string.meal_photo_title, false, editable, () -> openPhoto(draft));
         if (draft.invalidRow >= 0) label(page, getString(R.string.meal_form_error, draft.invalidRow + 1));
         for (int index = 0; index < draft.rows.size(); index++) {
             foodFields(page, draft, index, editable, scroll);
@@ -869,6 +889,7 @@ public final class MealActivity extends AppThemeActivity {
         TextView heading = Foundation.text(this, R.style.FitHeading, true);
         heading.setText(getString(R.string.meal_food_number, index + 1));
         add(card, heading);
+        TextView photoOrigin = label(card, "");
         EditText name = field(card, R.id.meal_food_name, R.string.meal_food_name, row.name(), index, false, editable);
         EditText amount = field(card, R.id.meal_food_amount, R.string.meal_food_amount, row.amount(), index, true, editable);
         EditText unit = field(card, R.id.meal_food_unit, R.string.meal_food_unit, row.unit(), index, false, editable);
@@ -904,6 +925,15 @@ public final class MealActivity extends AppThemeActivity {
                     render();
                 });
         Runnable showPreview = () -> {
+            Food existing = draftFood.input.original();
+            boolean historicalPhoto = existing != null && hasPhotoSource(existing.source())
+                    && !draftFood.input.changesOriginal();
+            if (draftFood.photoSuggested || historicalPhoto) {
+                boolean corrected = draftFood.photoSuggested ? draftFood.photoCorrected
+                        : MealPhotoResult.CORRECTED.equals(existing.source().correction());
+                photoOrigin.setText(corrected ? R.string.meal_photo_origin_corrected : R.string.meal_photo_origin_confirmed);
+                photoOrigin.setVisibility(View.VISIBLE);
+            } else photoOrigin.setVisibility(View.GONE);
             updateNutritionPreview(draftFood, preview);
             clearSelection.setVisibility(draftFood.selected != null || draftFood.hasPackageSource()
                     ? View.VISIBLE : View.GONE);
@@ -964,6 +994,60 @@ public final class MealActivity extends AppThemeActivity {
         }
     }
 
+    private void openPhoto(Draft draft) {
+        if (!resumed || !screen.editorOpen || screen.draft != draft || draft.stale || screen.photoRequest != null
+                || busy() || screen.unchecked != null) return;
+        PhotoRequest request = new PhotoRequest(++screen.photoSequence, draft, draft.day, draft.slot);
+        screen.photoRequest = request;
+        hideKeyboard();
+        startActivityForResult(MealPhotoActivity.launch(this, request.sequence()), MEAL_PHOTO_REQUEST);
+    }
+
+    private void receivePhoto(int resultCode, Intent data) {
+        PhotoRequest request = screen.photoRequest;
+        if (request == null || (resultCode == RESULT_OK && !MealPhotoActivity.matches(data, request.sequence()))) return;
+        screen.photoRequest = null;
+        Draft draft = request.draft();
+        if (resultCode != RESULT_OK || screen.owner != this || !screen.editorOpen || screen.draft != draft
+                || draft.stale || busy() || screen.unchecked != null || !request.day().equals(draft.day)
+                || request.slot() != draft.slot) return;
+        if (MealPhotoActivity.label(data)) {
+            screen.notice = new Notice(R.string.meal_photo_label_help, null);
+            render();
+            return;
+        }
+        List<MealPhotoResult.Row> candidates = MealPhotoActivity.rows(data);
+        if (candidates.isEmpty()) return;
+        DraftFood initial = draft.initialPlaceholder;
+        if (initial != null && initial.editRevision == 0 && initial.packaged == null
+                && initial.selected == null && initial.manualNutrition == null) draft.rows.remove(initial);
+        draft.initialPlaceholder = null;
+        for (MealPhotoResult.Row candidate : candidates) {
+            DraftFood row = new DraftFood(new FoodInput(candidate.name(), candidate.grams().toPlainString(), "g", null));
+            row.photoSuggested = candidate.fromPhoto();
+            row.photoCorrected = candidate.corrected();
+            draft.rows.add(row);
+        }
+        draft.invalidRow = -1;
+        render();
+    }
+
+    static Food photoSource(Food food, boolean corrected) {
+        Source source = food.source();
+        boolean catalog = "CATALOG".equals(food.method()) && MealNutrition.CONVERTED.equals(source.recognition());
+        Source marked = new Source(source.kind(), source.provider(), source.dataId(), source.dataVersion(),
+                source.basisAmount(), source.basisUnit(), source.link(),
+                catalog ? source.recognition() : MealPhotoResult.CONFIRMED,
+                corrected ? MealPhotoResult.CORRECTED : catalog ? MealPhotoResult.CONFIRMED : null);
+        return new Food(food.name(), food.amount(), food.unit(), food.method(), food.nutrients(), marked);
+    }
+
+    private static boolean hasPhotoSource(Source source) {
+        return MealPhotoResult.CONFIRMED.equals(source.recognition())
+                || MealPhotoResult.CONFIRMED.equals(source.correction())
+                || MealPhotoResult.CORRECTED.equals(source.correction());
+    }
+
     private void openPackagedFood(Draft draft, DraftFood food) {
         PackageRequest request = new PackageRequest(++screen.packageSequence, draft, food, food.editRevision);
         if (!resumed || !currentPackageRequest(request)) return;
@@ -995,6 +1079,8 @@ public final class MealActivity extends AppThemeActivity {
         row.input = new FoodInput(product.name(), confirmed.quantity().toPlainString(), product.basis().unit().text,
                 null);
         row.packaged = product;
+        row.photoSuggested = false;
+        row.photoCorrected = false;
         row.savedPackageNeedsConfirmation = false;
         row.selected = null;
         row.manualNutrition = null;
@@ -1388,11 +1474,17 @@ public final class MealActivity extends AppThemeActivity {
                     decimal(source.basisAmount()), source.basisUnit()));
         }
         String recognition = converted ? getString(R.string.meal_nutrition_user_selected)
-                : packaged && PackagedFood.CONFIRMED.equals(source.recognition())
-                        ? getString(R.string.packaged_confirmed) : source.recognition();
+                : MealPhotoResult.CONFIRMED.equals(source.recognition())
+                        ? getString(R.string.meal_photo_origin_confirmed)
+                        : packaged && PackagedFood.CONFIRMED.equals(source.recognition())
+                                ? getString(R.string.packaged_confirmed) : source.recognition();
         addSourceLine(lines, R.string.meal_nutrition_recognition, recognition);
-        String correction = packaged && PackagedFood.CORRECTED.equals(source.correction())
-                ? getString(R.string.packaged_corrected) : source.correction();
+        String correction = MealPhotoResult.CORRECTED.equals(source.correction())
+                ? getString(R.string.meal_photo_origin_corrected)
+                : MealPhotoResult.CONFIRMED.equals(source.correction())
+                        ? getString(R.string.meal_photo_origin_confirmed)
+                        : packaged && PackagedFood.CORRECTED.equals(source.correction())
+                                ? getString(R.string.packaged_corrected) : source.correction();
         addSourceLine(lines, R.string.meal_nutrition_correction, correction);
         return TextUtils.join("\n", lines);
     }

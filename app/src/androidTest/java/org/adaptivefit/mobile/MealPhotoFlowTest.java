@@ -1,0 +1,622 @@
+package org.adaptivefit.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.EditText;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.crypto.spec.SecretKeySpec;
+
+public final class MealPhotoFlowTest extends Instrumentation {
+    private static final String OPEN = "gpt-6.2-sol", ALT = "gpt-6.1-sol", CLAUDE = "claude-fable-5-2";
+    private static final String SYNTHETIC = "synthetic-meal-photo-fixture-only";
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 14);
+    private static final String ROWS = """
+            {"rows":[{"name":"현미밥","kind":"food","grams":75,"unsureName":false,"unsureAmount":false,"highImpact":false},
+            {"name":"조리유","kind":"oil","grams":8,"unsureName":false,"unsureAmount":true,"highImpact":true}]}
+            """;
+
+    private Context app;
+    private String phase, stage;
+    private FakeHttp http;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        phase = args == null ? "" : args.getString("phase", "");
+        start();
+    }
+
+    @Override public void onStart() {
+        app = getTargetContext();
+        Bundle output = new Bundle();
+        int code = Activity.RESULT_CANCELED;
+        CoachHttp.Connector original = CoachHttp.connector;
+        try {
+            http = new FakeHttp(this::reply);
+            CoachHttp.connector = http;
+            if ("afterRestart".equals(phase)) {
+                stage = "durable device ledger after force-stop";
+                try (MealPhotoQuota quota = MealPhotoQuota.open(app, digest(90))) {
+                    check(quota.check(TODAY.plusDays(1)) == MealPhotoQuota.Status.DUPLICATE, "global restart duplicate");
+                }
+                check(http.opened.isEmpty(), "restart sends zero requests");
+            } else if ("cameraDenied".equals(phase)) {
+                stage = "camera permission denied and manual exit";
+                cameraDenied();
+            } else {
+                stage = "local document permission and pixels";
+                images();
+                stage = "durable HMAC quota";
+                quota();
+                stage = "fake provider wire and settings races";
+                requests();
+                stage = "meal editor save boundary";
+                draft();
+                stage = "prepare durable device ledger phase";
+                try (MealPhotoQuota quota = MealPhotoQuota.open(app, digest(90))) {
+                    check(quota.claim(TODAY) == MealPhotoQuota.Status.AVAILABLE, "restart fixture seeded");
+                }
+            }
+            code = Activity.RESULT_OK;
+            output.putString("stream", "PASS meal photo " + phase);
+        } catch (Throwable failed) {
+            output.putString("stream", "FAIL " + stage + "\n" + android.util.Log.getStackTraceString(failed));
+        } finally {
+            CoachHttp.connector = original;
+        }
+        finish(code, output);
+    }
+
+    private void images() throws Exception {
+        Intent picker = MealPhotoGate.photoPicker();
+        check(Intent.ACTION_OPEN_DOCUMENT.equals(picker.getAction()) && picker.hasCategory(Intent.CATEGORY_OPENABLE)
+                && picker.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false) && picker.getFlags() == 0, "local picker only");
+        byte[] jpeg = generatedJpeg();
+        String media = "com.android.providers.media.documents";
+        String pkg = "com.google.android.providers.media.module";
+        var local = new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "image:7");
+        AtomicInteger opened = new AtomicInteger(), inspected = new AtomicInteger();
+        MealPhotoGate.Inspect inspect = () -> {
+            inspected.incrementAndGet();
+            return new MealPhotoGate.Metadata("image/jpeg", false);
+        };
+        MealPhotoGate.Stream stream = () -> {
+            opened.incrementAndGet();
+            return new ByteArrayInputStream(jpeg);
+        };
+        for (MealPhotoGate.DocumentOrigin remote : List.of(
+                new MealPhotoGate.DocumentOrigin("com.google.android.apps.photos.content", pkg, true, true, "image:7"),
+                new MealPhotoGate.DocumentOrigin(media, "com.android.remote", true, true, "image:7"),
+                new MealPhotoGate.DocumentOrigin(media, pkg, false, true, "image:7"),
+                new MealPhotoGate.DocumentOrigin(media, pkg, true, false, "image:7"),
+                new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "cloud:7"))) {
+            ioFailure(() -> MealPhotoGate.readLocal(remote, inspect, stream));
+        }
+        ioFailure(() -> MealPhotoGate.readLocal(local, () -> new MealPhotoGate.Metadata("image/jpeg", true), stream));
+        check(opened.get() == 0 && inspected.get() == 0 && http.opened.isEmpty(), "untrusted sources do not open");
+        try (MealPhotoImage image = MealPhotoGate.readLocal(local, inspect, stream)) {
+            check(opened.get() == 1 && inspected.get() == 1, "registered local document opens once");
+            // A second URI/ID and an added GPS EXIF IFD on the exact same source JPEG.
+            var samePixels = new MealPhotoGate.DocumentOrigin(media, pkg, true, true, "image:8");
+            try (MealPhotoImage withExif = MealPhotoGate.readLocal(samePixels, inspect,
+                    () -> new ByteArrayInputStream(gps(jpeg)))) {
+                check(Arrays.equals(image.fingerprint, withExif.fingerprint), "same pixels share the same identity");
+                check(Arrays.equals(image.jpeg, withExif.jpeg) && !hasExif(withExif.jpeg), "only fresh JPEG is sent");
+            }
+            for (var window : MealPhotoClassifier.windows(image.bitmap.getWidth(), image.bitmap.getHeight())) {
+                float[] tensor = MealPhotoClassifier.tensor(image.bitmap, window);
+                check(tensor.length == 224 * 224 * 3, "full image and overlapping window tensor");
+            }
+            check(MealPhotoClassifier.classify(app.getAssets(), image.bitmap, () -> true) != null,
+                    "bundled ONNX model and derived vectors run on device");
+        }
+        check(http.opened.isEmpty(), "no external request for gallery, classifier, or unconfirmed photo");
+    }
+
+    private static byte[] generatedJpeg() {
+        Bitmap bitmap = Bitmap.createBitmap(480, 140, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(Color.WHITE);
+        Paint paint = new Paint();
+        paint.setColor(Color.RED);
+        canvas.drawRect(0, 0, 75, 120, paint);
+        paint.setColor(Color.GREEN);
+        canvas.drawCircle(240, 70, 56, paint);
+        paint.setColor(Color.BLUE);
+        canvas.drawRect(450, 25, 480, 140, paint);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 94, out);
+        bitmap.recycle();
+        return out.toByteArray();
+    }
+
+    private static byte[] gps(byte[] jpeg) {
+        byte[] exif = new byte[]{
+                (byte)0xff, (byte)0xe1, 0, 40, 'E', 'x', 'i', 'f', 0, 0,
+                'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0,
+                0x25, (byte)0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0};
+        return ByteBuffer.allocate(jpeg.length + exif.length).put(jpeg, 0, 2).put(exif)
+                .put(jpeg, 2, jpeg.length - 2).array();
+    }
+
+    private static boolean hasExif(byte[] jpeg) {
+        for (int i = 0; i + 9 < jpeg.length; i++) {
+            if ((jpeg[i] & 255) == 255 && (jpeg[i + 1] & 255) == 225 && jpeg[i + 4] == 'E'
+                    && jpeg[i + 5] == 'x' && jpeg[i + 6] == 'i' && jpeg[i + 7] == 'f') return true;
+        }
+        return false;
+    }
+
+    private static byte[] digest(int value) {
+        return ByteBuffer.allocate(32).putInt(value).array();
+    }
+
+    private void quota() throws Exception {
+        File path = new File(app.getNoBackupFilesDir(), "meal-photo-fixture-" + UUID.randomUUID());
+        MealPhotoQuota.Keys key = exists -> new SecretKeySpec(new byte[32], "HmacSHA256");
+        try {
+            try (MealPhotoQuota one = MealPhotoQuota.open(path, digest(0), key);
+                 MealPhotoQuota two = MealPhotoQuota.open(path, digest(0), key)) {
+                CountDownLatch start = new CountDownLatch(1);
+                FutureTask<MealPhotoQuota.Status> a = work(() -> { await(start); return one.claim(TODAY); });
+                FutureTask<MealPhotoQuota.Status> b = work(() -> { await(start); return two.claim(TODAY); });
+                start.countDown();
+                var left = get(a);
+                var right = get(b);
+                check(left != right && (left == MealPhotoQuota.Status.AVAILABLE || right == MealPhotoQuota.Status.AVAILABLE)
+                        && (left == MealPhotoQuota.Status.DUPLICATE || right == MealPhotoQuota.Status.DUPLICATE),
+                        "one concurrent charge");
+            }
+            for (int n = 1; n < 10; n++) {
+                try (MealPhotoQuota ledger = MealPhotoQuota.open(path, digest(n), key)) {
+                    check(ledger.claim(TODAY) == MealPhotoQuota.Status.AVAILABLE, "within daily ten");
+                }
+            }
+            try (MealPhotoQuota ledger = MealPhotoQuota.open(path, digest(10), key)) {
+                check(ledger.check(TODAY) == MealPhotoQuota.Status.LIMIT
+                        && ledger.claim(TODAY) == MealPhotoQuota.Status.LIMIT, "eleventh prevented");
+                check(ledger.claim(TODAY.plusDays(1)) == MealPhotoQuota.Status.AVAILABLE, "new day");
+            }
+            try (MealPhotoQuota ledger = MealPhotoQuota.open(path, digest(0), key)) {
+                check(ledger.claim(TODAY.plusDays(1)) == MealPhotoQuota.Status.DUPLICATE, "global uniqueness after reopen");
+            }
+            ioFailure(() -> MealPhotoQuota.open(path, digest(55), exists -> {
+                check(exists, "ledger and missing key never reset");
+                throw new java.security.GeneralSecurityException();
+            }));
+        } finally {
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(path);
+        }
+    }
+
+    private void requests() throws Exception {
+        byte[] image = generatedJpeg();
+        Object photo = new Object();
+        AtomicInteger charges = new AtomicInteger();
+        MealPhotoQuota.Ledger counted = date -> {
+            check(TODAY.equals(date), "approval reads date at gate");
+            charges.incrementAndGet();
+            return MealPhotoQuota.Status.AVAILABLE;
+        };
+        CoachSettings.save(app, CoachModels.Vendor.OPENAI, OPEN, null, List.of(), false, SYNTHETIC);
+        cacheModels();
+        var connection = requireConnection();
+        var expired = new MealPhotoProvider.Attempt(connection, photo, () -> true, 9, () -> 10, () -> TODAY);
+        denied(work(() -> expired.send(photo, image, counted)));
+        check(http.opened.isEmpty() && charges.get() == 0, "expired consent sends nothing");
+        var wrongPicture = attempt(photo);
+        denied(work(() -> wrongPicture.send(new Object(), image, counted)));
+        check(http.opened.isEmpty() && charges.get() == 0, "consent bound to photo");
+        var stopped = attempt(photo);
+        stopped.cancel();
+        denied(work(() -> stopped.send(photo, image, counted)));
+        check(http.opened.isEmpty() && charges.get() == 0, "cancellation before connection");
+        var stale = attempt(photo);
+        String generation = connection.chosen().generation;
+        switchModel(1);
+        switchModel(0);
+        check(generation.equals(requireConnection().chosen().generation) && !connection.active(), "model-only ABA");
+        denied(work(() -> stale.send(photo, image, counted)));
+        check(http.opened.isEmpty() && charges.get() == 0, "ABA before request");
+
+        CountDownLatch admitted = new CountDownLatch(1), release = new CountDownLatch(1);
+        http.hold(new FakeHttp.Hold(admitted, release));
+        var waiting = attempt(photo);
+        FutureTask<?> unsent = work(() -> waiting.send(photo, image, counted));
+        try {
+            await(admitted);
+            waiting.cancel();
+        } finally { release.countDown(); }
+        denied(unsent);
+        check(http.last().sent.size() == 0 && charges.get() == 0, "cancel before approval opens no body");
+        http.hold(null);
+
+        for (boolean settings : new boolean[]{false, true}) {
+            CountDownLatch claiming = new CountDownLatch(1), finishClaim = new CountDownLatch(1);
+            var committing = attempt(photo);
+            FutureTask<?> afterApproval = work(() -> committing.send(photo, image, date -> {
+                claiming.countDown();
+                await(finishClaim);
+                return counted.claim(date);
+            }));
+            try {
+                await(claiming);
+                if (settings) { switchModel(1); switchModel(0); }
+                else committing.cancel();
+                check(http.last().disconnected && http.last().sent.size() == 0, "abort exact connection during commit");
+            } finally { finishClaim.countDown(); }
+            denied(afterApproval);
+        }
+        check(charges.get() == 2, "approval committing retained both charges");
+
+        var completed = attempt(photo);
+        var candidates = get(work(() -> completed.send(photo, image, counted)));
+        check(candidates.size() == 2 && candidates.get(0).question() == MealPhotoResult.Question.NONE
+                && candidates.get(1).question() == MealPhotoResult.Question.AMOUNT, "typed mixed meal");
+        checkHttp(http.last(), image, true);
+        switchModel(1);
+        switchModel(0);
+        check(!completed.publish(() -> { throw new AssertionError("late display"); }), "ABA before UI publication");
+
+        for (boolean read : new boolean[]{false, true}) {
+            AtomicReference<Pausable> opened = new AtomicReference<>();
+            CountDownLatch blocked = new CountDownLatch(1);
+            AtomicInteger opens = new AtomicInteger();
+            CoachHttp.connector = url -> {
+                Pausable transport = new Pausable(url, read, blocked);
+                opened.set(transport);
+                opens.incrementAndGet();
+                return transport;
+            };
+            var pending = attempt(photo);
+            FutureTask<?> result = work(() -> pending.send(photo, image, counted));
+            try {
+                await(blocked);
+                switchModel(1);
+                switchModel(0);
+                check(opened.get().closed, "settings replacement disconnected held " + (read ? "reader" : "writer"));
+            } finally {
+                if (opened.get() != null) opened.get().unblock.countDown();
+                CoachHttp.connector = http;
+            }
+            denied(result);
+            check(opens.get() == 1 && (read ? opened.get().body.size() > 0 : opened.get().body.size() == 0),
+                    "read/write abort has correct body boundary and no retry");
+            check(!pending.publish(() -> { throw new AssertionError("cancelled result displayed"); }), "no stale display");
+        }
+
+        http.script(exchange -> FakeHttp.Answer.fail(new SocketTimeoutException("synthetic")));
+        AtomicInteger durable = new AtomicInteger();
+        MealPhotoQuota.Ledger slot = date -> durable.getAndIncrement() == 0
+                ? MealPhotoQuota.Status.AVAILABLE : MealPhotoQuota.Status.DUPLICATE;
+        var timed = attempt(photo);
+        denied(work(() -> timed.send(photo, image, slot)));
+        int requests = http.opened.size();
+        http.script(this::reply);
+        var repeated = attempt(photo);
+        denied(work(() -> repeated.send(photo, image, slot)));
+        check(http.opened.size() == requests + 1 && http.last().sent.size() == 0, "timeout retained one photo slot");
+
+        CoachSettings.save(app, CoachModels.Vendor.ANTHROPIC, CLAUDE, null, List.of(), true, SYNTHETIC);
+        var claude = attempt(photo);
+        check(get(work(() -> claude.send(photo, image, counted))).size() == 2, "Claude thinking and single text");
+        checkHttp(http.last(), image, false);
+        ioFailure(() -> MealPhotoResult.parse(ROWS.replace("현미밥", "https://fixture.example")));
+        ioFailure(() -> MealPhotoResult.parse(ROWS.replace("\"grams\":75", "\"grams\":10001")));
+        ioFailure(() -> MealPhotoResult.parse(ROWS.replace("\"grams\":75", "\"grams\":\"75\"")));
+        ioFailure(() -> MealPhotoResult.parse(ROWS.replace("\"kind\":\"oil\"", "\"kind\":\"oil\",\"note\":\"free\"")));
+        CoachSettings.save(app, CoachModels.Vendor.OPENAI, OPEN + "-preview", null, List.of(), false, SYNTHETIC);
+        check(MealPhotoProvider.capture(app) == null, "unverified configured model has no consent");
+    }
+
+    private FakeHttp.Answer reply(FakeHttp.Exchange exchange) throws Exception {
+        boolean open = CoachHttp.OPENAI.equals(exchange.getURL().getHost());
+        return FakeHttp.Answer.ok(open ? openAiReply() : new JSONObject().put("type", "message")
+                .put("role", "assistant").put("stop_reason", "end_turn")
+                .put("content", new JSONArray().put(new JSONObject().put("type", "thinking").put("thinking", "ignored"))
+                        .put(new JSONObject().put("type", "text").put("text", ROWS))).toString());
+    }
+
+    private static String openAiReply() {
+        return "{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\"},"
+                + "{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\","
+                + "\"content\":[{\"type\":\"output_text\",\"text\":" + JSONObject.quote(ROWS) + "}]}]}";
+    }
+
+    private void checkHttp(FakeHttp.Exchange request, byte[] jpeg, boolean open) throws Exception {
+        var url = request.getURL();
+        check(!request.onMain && "https".equals(url.getProtocol()) && "POST".equals(request.getRequestMethod())
+                && (open ? "/v1/responses" : "/v1/messages").equals(url.getPath())
+                && !request.getInstanceFollowRedirects() && request.fixedLength() == request.sent.size(), "wire boundary");
+        JSONObject data = new JSONObject(request.body());
+        check((open ? OPEN : CLAUDE).equals(data.getString("model")) && !data.has("tools")
+                && !data.has("metadata") && !data.has("thinking"), "exact chosen model and minimal fields");
+        JSONArray content = data.getJSONArray(open ? "input" : "messages").getJSONObject(0).getJSONArray("content");
+        check(content.length() == 2, "one instruction and one image");
+        JSONObject photo = content.getJSONObject(1);
+        String encoded = Base64.getEncoder().encodeToString(jpeg);
+        if (open) {
+            check(!data.getBoolean("store") && data.getInt("max_output_tokens") == 4096
+                    && "input_text".equals(content.getJSONObject(0).getString("type"))
+                    && "input_image".equals(photo.getString("type"))
+                    && ("data:image/jpeg;base64," + encoded).equals(photo.getString("image_url")), "OpenAI single JPEG");
+        } else {
+            JSONObject source = photo.getJSONObject("source");
+            check(data.getInt("max_tokens") == 4096 && "2023-06-01".equals(request.headers.get("anthropic-version"))
+                    && "image".equals(photo.getString("type")) && "base64".equals(source.getString("type"))
+                    && "image/jpeg".equals(source.getString("media_type")) && encoded.equals(source.getString("data")),
+                    "Claude single JPEG");
+        }
+    }
+
+    private MealPhotoProvider.Connection requireConnection() {
+        MealPhotoProvider.Connection connection = MealPhotoProvider.capture(app);
+        check(connection != null, "fixture connection is active");
+        return connection;
+    }
+
+    private MealPhotoProvider.Attempt attempt(Object photo) {
+        return new MealPhotoProvider.Attempt(requireConnection(), photo, () -> true,
+                Long.MAX_VALUE, () -> 1, () -> TODAY);
+    }
+
+    private void cacheModels() throws Exception {
+        var key = CoachSettings.savedKeys(app, CoachModels.Vendor.OPENAI).stream().filter(CoachSettings.SavedKey::active)
+                .findFirst().orElseThrow();
+        var snapshot = new JSONObject(key.snapshot());
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        for (String field : List.of("key", "iv")) {
+            byte[] value = android.util.Base64.decode(snapshot.getString(field), android.util.Base64.NO_WRAP);
+            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
+            digest.update(value);
+        }
+        var seal = android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
+        var owner = new CoachModelCatalog.Owner(CoachModels.Vendor.OPENAI, key.number(), seal);
+        var choices = List.of(new CoachModels.Choice(OPEN, OPEN, List.of(), false),
+                new CoachModels.Choice(ALT, ALT, List.of(), false));
+        check(CoachModelCatalog.replace(app, owner, choices, () -> true, () -> Set.of(owner)), "model catalog fixture");
+    }
+
+    private void switchModel(int index) {
+        var option = CoachSettings.readModelSettings(app).options().stream().filter(CoachSettings.ModelOption::active)
+                .findFirst().orElseThrow();
+        var session = new CoachSettings.ModelSession();
+        session.select(option.selection());
+        check(CoachSettings.saveModelSettings(app, session, option.selection(), option.catalogRevision(), index, null)
+                == CoachSettings.ModelSave.SAVED, "preserved-key model selection");
+    }
+
+    private static final class Pausable extends java.net.HttpURLConnection {
+        final CountDownLatch unblock = new CountDownLatch(1);
+        final ByteArrayOutputStream body = new ByteArrayOutputStream();
+        final boolean read;
+        final CountDownLatch blocked;
+        volatile boolean closed;
+
+        Pausable(java.net.URL url, boolean read, CountDownLatch blocked) {
+            super(url);
+            this.read = read;
+            this.blocked = blocked;
+        }
+
+        private void pause() throws IOException {
+            blocked.countDown();
+            await(unblock);
+            if (closed) throw new IOException("closed");
+        }
+
+        @Override public java.io.OutputStream getOutputStream() throws IOException {
+            if (!read) pause();
+            return body;
+        }
+
+        @Override public int getResponseCode() { return 200; }
+
+        @Override public java.io.InputStream getInputStream() {
+            return new java.io.InputStream() {
+                @Override public int read() throws IOException { pause(); return -1; }
+            };
+        }
+
+        @Override public void connect() {}
+        @Override public void disconnect() { closed = true; unblock.countDown(); }
+        @Override public boolean usingProxy() { return false; }
+    }
+
+    private void draft() throws Exception {
+        LocalDate day = TODAY.minusYears(10);
+        MealActivity meal = (MealActivity) startActivitySync(MealActivity.forDay(app, day)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try (MealStore store = new MealStore(app)) {
+            int old = store.day(day).meals().size();
+            long revision = store.day(day).revision();
+            click(meal, R.id.meal_add);
+            var photo = new MealPhotoResult.Row("현미밥", new BigDecimal("37.5"), true, true);
+            var manual = new MealPhotoResult.Row("소스", new BigDecimal("4"), false, false);
+            deliver(meal, 1, List.of(photo, manual));
+            waitFor(() -> count(meal, R.id.meal_food_name) == 2 && "현미밥".equals(field(meal, 0)), "photo-only draft");
+            check(store.day(day).revision() == revision && store.day(day).meals().size() == old, "preview did not change aggregate");
+            click(meal, R.id.meal_save);
+            waitFor(() -> store.day(day).meals().size() == old + 1, "photo-only saves without blank row removal");
+            var entries = store.day(day).meals();
+            var foods = entries.get(entries.size() - 1).entry().foods();
+            check(foods.size() == 2 && foods.get(0).amount().compareTo(new BigDecimal("37.5")) == 0
+                    && MealPhotoResult.CONFIRMED.equals(foods.get(0).source().recognition())
+                    && MealPhotoResult.CORRECTED.equals(foods.get(0).source().correction())
+                    && foods.get(0).nutrients().equals(MealLog.Nutrients.UNKNOWN)
+                    && foods.get(1).source().recognition() == null, "stored photo and manual source flags");
+
+            click(meal, R.id.meal_add);
+            runOnMainSync(() -> fields(meal, R.id.meal_food_name).get(0).setText("사용자가 작성한 행"));
+            deliver(meal, 2, List.of(photo));
+            waitFor(() -> count(meal, R.id.meal_food_name) == 2 && "현미밥".equals(field(meal, 1)), "edited draft");
+            check("사용자가 작성한 행".equals(field(meal, 0)), "partially completed existing row survived");
+            check(store.day(day).meals().size() == old + 1, "second draft did not change aggregate");
+            click(meal, R.id.meal_cancel);
+        } finally {
+            runOnMainSync(meal::finish);
+        }
+    }
+
+    private void deliver(MealActivity meal, long sequence, List<MealPhotoResult.Row> rows) throws Exception {
+        ActivityMonitor monitor = addMonitor(MealPhotoActivity.class.getName(),
+                new ActivityResult(Activity.RESULT_OK, MealPhotoActivity.resultIntent(sequence, rows)), true);
+        try {
+            click(meal, R.id.meal_photo_open);
+            waitFor(() -> monitor.getHits() == 1, "photo result intercepted once");
+        } finally {
+            removeMonitor(monitor);
+        }
+    }
+
+    private void cameraDenied() throws Exception {
+        MealPhotoActivity photo = (MealPhotoActivity) startActivitySync(
+                MealPhotoActivity.launch(app, 1).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            check((photo.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0,
+                    "photo window blocks screenshots");
+            click(photo, R.id.meal_photo_camera);
+            var ui = getUiAutomation();
+            waitFor(() -> {
+                var root = ui.getRootInActiveWindow();
+                if (root == null) return false;
+                for (String pkg : List.of("com.android.permissioncontroller", "com.google.android.permissioncontroller")) {
+                    var matches = root.findAccessibilityNodeInfosByViewId(pkg + ":id/permission_deny_button");
+                    if (!matches.isEmpty()) return matches.get(0).performAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+                }
+                return false;
+            }, "deny camera permission via system prompt");
+            waitFor(() -> {
+                AtomicReference<Boolean> shown = new AtomicReference<>(false);
+                runOnMainSync(() -> shown.set(photo.findViewById(R.id.meal_photo_shutter) == null));
+                return shown.get();
+            }, "manual recovery visible");
+            check(http.opened.isEmpty(), "camera denied sends zero requests");
+            click(photo, R.id.meal_photo_manual);
+        } finally {
+            runOnMainSync(photo::finish);
+        }
+    }
+
+    private void click(Activity page, int id) throws Exception {
+        waitFor(() -> {
+            AtomicReference<Boolean> enabled = new AtomicReference<>(false);
+            runOnMainSync(() -> {
+                View view = page.findViewById(id);
+                enabled.set(view != null && view.isEnabled());
+            });
+            return enabled.get();
+        }, "enabled action " + app.getResources().getResourceEntryName(id));
+        runOnMainSync(() -> page.findViewById(id).performClick());
+        waitForIdleSync();
+    }
+
+    private String field(Activity page, int index) {
+        AtomicReference<String> value = new AtomicReference<>();
+        runOnMainSync(() -> value.set(fields(page, R.id.meal_food_name).get(index).getText().toString()));
+        return value.get();
+    }
+
+    private int count(Activity page, int id) {
+        AtomicInteger value = new AtomicInteger();
+        runOnMainSync(() -> value.set(fields(page, id).size()));
+        return value.get();
+    }
+
+    private static List<EditText> fields(Activity page, int id) {
+        List<EditText> matches = new ArrayList<>();
+        find(page.getWindow().getDecorView(), id, matches);
+        return matches;
+    }
+
+    private static void find(View view, int id, List<EditText> matches) {
+        if (view.getId() == id && view instanceof EditText text) matches.add(text);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) find(group.getChildAt(i), id, matches);
+        }
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier ready, String message) {
+        long limit = SystemClock.uptimeMillis() + 8000;
+        do {
+            if (ready.getAsBoolean()) return;
+            SystemClock.sleep(35);
+        } while (SystemClock.uptimeMillis() < limit);
+        throw new AssertionError(message);
+    }
+
+    private static <T> FutureTask<T> work(java.util.concurrent.Callable<T> operation) {
+        FutureTask<T> task = new FutureTask<>(operation);
+        new Thread(task, "meal-photo-synthetic").start();
+        return task;
+    }
+
+    private static <T> T get(FutureTask<T> task) throws Exception { return task.get(12, TimeUnit.SECONDS); }
+
+    private static void denied(FutureTask<?> request) throws Exception {
+        try {
+            get(request);
+            throw new AssertionError("expected rejected request");
+        } catch (java.util.concurrent.ExecutionException error) {
+            Throwable cause = error.getCause();
+            if (!(cause instanceof DailyCoach.Failure || cause instanceof MealPhotoProvider.Denied
+                    || cause instanceof IOException)) throw error;
+        }
+    }
+
+    private static void await(CountDownLatch signal) {
+        try {
+            check(signal.await(10, TimeUnit.SECONDS), "paused fake exchange timed out");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void ioFailure(java.util.concurrent.Callable<?> operation) throws Exception {
+        try {
+            operation.call();
+            throw new AssertionError("expected invalid local data");
+        } catch (IOException expected) {
+            // Entry denied before opening a stream or sending.
+        }
+    }
+
+    private static void check(boolean valid, String message) {
+        if (!valid) throw new AssertionError(message);
+    }
+}

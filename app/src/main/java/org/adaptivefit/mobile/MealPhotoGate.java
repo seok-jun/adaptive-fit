@@ -37,21 +37,25 @@ final class MealPhotoGate {
                 || !"document".equals(uri.getPathSegments().get(0))) throw new IOException();
         String documentId = DocumentsContract.getDocumentId(uri);
         if (!localId(authority, documentId)) throw new IOException();
-        return readVerified(() -> {
+        return readLocal(new DocumentOrigin(authority, provider.packageName, system, true, documentId), () -> {
             try (Cursor row = context.getContentResolver().query(uri,
                     new String[]{Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE}, null, null, null)) {
-                if (row == null || !row.moveToFirst() || row.isNull(0) || row.isNull(1)) return false;
-                return (row.getInt(0) & Document.FLAG_VIRTUAL_DOCUMENT) == 0
-                        && row.getString(1).startsWith("image/");
+                if (row == null || !row.moveToFirst() || row.isNull(0) || row.isNull(1)) return null;
+                return new Metadata(row.getString(1), (row.getInt(0) & Document.FLAG_VIRTUAL_DOCUMENT) != 0);
             }
         }, () -> context.getContentResolver().openInputStream(uri));
     }
 
-    interface Eligibility { boolean check() throws IOException; }
+    record DocumentOrigin(String authority, String provider, boolean system, boolean document, String id) {}
+    record Metadata(String mime, boolean virtual) {}
+    interface Inspect { Metadata get() throws IOException; }
     interface Stream { InputStream open() throws IOException; }
 
-    static MealPhotoImage readVerified(Eligibility eligibility, Stream source) throws IOException {
-        if (!eligibility.check()) throw new IOException();
+    static MealPhotoImage readLocal(DocumentOrigin origin, Inspect inspect, Stream source) throws IOException {
+        if (!origin.system() || !origin.document() || !trustedPackage(origin.authority(), origin.provider())
+                || !localId(origin.authority(), origin.id())) throw new IOException();
+        Metadata metadata = inspect.get();
+        if (metadata == null || metadata.virtual() || !metadata.mime().startsWith("image/")) throw new IOException();
         try (InputStream stream = source.open()) {
             if (stream == null) throw new IOException();
             return MealPhotoImage.document(stream);

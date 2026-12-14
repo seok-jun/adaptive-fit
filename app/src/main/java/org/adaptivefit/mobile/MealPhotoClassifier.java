@@ -110,11 +110,13 @@ final class MealPhotoClassifier {
                     try (OnnxTensor pixels = OnnxTensor.createTensor(env, FloatBuffer.wrap(input),
                                  new long[]{1, 3, SIDE, SIDE});
                          OrtSession.Result output = session.run(Collections.singletonMap("pixel_values", pixels))) {
-                        if (!output.get("image_embeds").isPresent()) return Decision.MANUAL;
+                        if (!output.get("image_embeds").isPresent()) throw new IOException();
                         float[][] vectors = (float[][]) output.get("image_embeds").get().getValue();
-                        if (vectors.length != 1 || vectors[0].length != DIMENSION) return Decision.MANUAL;
-                        scores.add(score(vectors[0], text));
+                        if (vectors.length != 1 || vectors[0].length != DIMENSION) throw new IOException();
+                        Scores score = score(vectors[0], text);
                         Arrays.fill(vectors[0], 0);
+                        if (!score.valid()) throw new IOException();
+                        scores.add(score);
                     } finally {
                         Arrays.fill(input, 0);
                     }

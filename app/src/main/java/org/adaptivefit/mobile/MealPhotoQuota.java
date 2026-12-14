@@ -58,7 +58,7 @@ final class MealPhotoQuota implements AutoCloseable {
                 String token = hex(hmac);
                 Arrays.fill(hmac, (byte) 0);
                 // Keep the ledger on corruption so a later attempt cannot recreate an empty quota.
-                database = SQLiteDatabase.openOrCreateDatabase(path, null, ignored -> {});
+                database = SQLiteDatabase.openOrCreateDatabase(path.getPath(), null, ignored -> {});
                 database.execSQL("PRAGMA synchronous=FULL");
                 database.execSQL("CREATE TABLE IF NOT EXISTS claims (photo TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL)");
                 database.execSQL("CREATE INDEX IF NOT EXISTS claims_day ON claims(day)");
