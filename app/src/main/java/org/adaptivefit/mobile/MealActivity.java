@@ -65,6 +65,9 @@ public final class MealActivity extends AppThemeActivity {
         boolean editorOpen;
         boolean readFailed;
         long readGeneration;
+        long packageSequence;
+        PackageRequest packageRequest;
+        PackageComparison packageComparison;
         Notice notice;
         Mutation pending;
         Readback unchecked;
@@ -104,8 +107,11 @@ public final class MealActivity extends AppThemeActivity {
     private static final class DraftFood {
         FoodInput input;
         MealNutrition.Candidate selected;
+        PackagedFood.Product packaged;
         Nutrients manualNutrition;
         int lookupRevision;
+        long editRevision;
+        boolean savedPackageNeedsConfirmation;
 
         DraftFood(FoodInput input) {
             this.input = input;
@@ -116,27 +122,55 @@ public final class MealActivity extends AppThemeActivity {
             boolean editedUnit = !MealLog.clean(input.unit()).equals(MealLog.clean(next.unit()));
             boolean changedUnit = editedUnit && (MealNutrition.unit(input.unit()).isEmpty()
                     || !MealNutrition.unit(input.unit()).equals(MealNutrition.unit(next.unit())));
+            if (!input.equals(next)) editRevision++;
             if (changedName || editedUnit || !MealLog.clean(input.amount()).equals(MealLog.clean(next.amount()))) {
                 manualNutrition = null;
+                if (PackagedFood.hasSource(next.original()) && next.changesOriginal()) {
+                    savedPackageNeedsConfirmation = true;
+                }
             }
             if (changedName || changedUnit) lookupRevision++;
             // Unit edits can pass through blank or partial text. Preview and save check compatibility.
             if (changedName) selected = null;
+            if (changedName || editedUnit) packaged = null;
             input = next;
+        }
+
+        boolean hasPackageSource() {
+            return packaged != null || PackagedFood.hasSource(input.original());
+        }
+
+        void clearPackageSource() {
+            packaged = null;
+            savedPackageNeedsConfirmation = false;
+            if (PackagedFood.hasSource(input.original())) discardOriginal();
+        }
+
+        Food originalProduct() {
+            Food original = input.original();
+            return original != null && "CATALOG".equals(original.method()) && "PRODUCT".equals(original.source().kind())
+                    ? original : null;
+        }
+
+        void discardOriginal() {
+            input = new FoodInput(input.name(), input.amount(), input.unit(), null);
         }
 
         Nutrients manualValues() {
             if (manualNutrition != null) return manualNutrition;
             Food original = input.original();
-            if (original != null && "MANUAL".equals(original.method()) && !input.changesOriginal()) {
+            if (original != null && "MANUAL".equals(original.method()) && !PackagedFood.hasSource(original)
+                    && !input.changesOriginal()) {
                 return original.nutrients();
             }
             return Nutrients.UNKNOWN;
         }
 
         Food confirmedFood() {
+            if (packaged != null) return packaged.confirm(input);
             if (selected != null) return selected.confirm(input);
-            return manualNutrition == null ? input.confirmedFood() : input.withManualNutrition(manualNutrition);
+            if (manualNutrition != null) return input.withManualNutrition(manualNutrition);
+            return savedPackageNeedsConfirmation ? input.withManualNutrition(Nutrients.UNKNOWN) : input.confirmedFood();
         }
 
         Source sourceToReconfirm() {
@@ -148,6 +182,11 @@ public final class MealActivity extends AppThemeActivity {
         }
     }
 
+    private record PackageRequest(long sequence, Draft draft, DraftFood food, long editRevision) {
+        int requestCode() { return 0x4000 + (int) (sequence % 0x4000); }
+    }
+    private record PackageComparison(PackageRequest request, PackagedFoodActivity.Confirmed confirmed,
+                                     MealNutrition.Candidate candidate, Food historical) {}
     private record Notice(int message, LocalDate day) {}
     private sealed interface Mutation permits Write, Complete {}
     private record Write(long id, long revision, Entry entry, ZoneId zone, Instant created, LocalDate origin)
@@ -193,12 +232,35 @@ public final class MealActivity extends AppThemeActivity {
         super.onResume();
         resumed = true;
         refresh();
+        showPendingPackageComparison();
     }
 
     @Override protected void onPause() {
         resumed = false;
         dismissDialog();
         super.onPause();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        PackageRequest request = screen.packageRequest;
+        if (request == null || request.requestCode() != requestCode) return;
+        if (resultCode == RESULT_OK && (data == null || data.getLongExtra(PackagedFoodActivity.REQUEST, 0)
+                != request.sequence())) return;
+        screen.packageRequest = null;
+        if (resultCode != RESULT_OK || !currentPackageRequest(request)) return;
+        PackagedFoodActivity.Confirmed confirmed = PackagedFoodActivity.result(data);
+        if (confirmed == null) return;
+        DraftFood target = request.food();
+        MealNutrition.Candidate selected = target.selected;
+        if (selected != null && selected.kind() != MealNutrition.Kind.PRODUCT) selected = null;
+        Food historical = historicalProduct(target);
+        if (confirmed.product().label() && (selected != null || historical != null)) {
+            screen.packageComparison = new PackageComparison(request, confirmed, selected, historical);
+            showPendingPackageComparison();
+        } else {
+            applyPackagedFood(request, confirmed);
+        }
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -240,6 +302,8 @@ public final class MealActivity extends AppThemeActivity {
     private void showListing() {
         hideKeyboard();
         screen.editorOpen = false;
+        screen.packageRequest = null;
+        screen.packageComparison = null;
         render();
     }
 
@@ -375,6 +439,8 @@ public final class MealActivity extends AppThemeActivity {
         hideKeyboard();
         screen.draft = null;
         screen.editorOpen = false;
+        screen.packageRequest = null;
+        screen.packageComparison = null;
         screen.notice = null;
         screen.unchecked = null;
         navigate(draft.origin);
@@ -590,6 +656,7 @@ public final class MealActivity extends AppThemeActivity {
             listing(page);
         }
         TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.MEAL, this::showListing);
+        showPendingPackageComparison();
     }
 
     private void listing(LinearLayout page) {
@@ -818,6 +885,9 @@ public final class MealActivity extends AppThemeActivity {
         preview.setId(R.id.meal_nutrition_preview);
         preview.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         int generation = viewGeneration;
+        Button packaged = action(card, R.id.meal_packaged_open, R.string.packaged_title, false, editable,
+                () -> openPackagedFood(draft, draftFood));
+        packaged.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, packaged.getText()));
         Button lookup = action(card, R.id.meal_nutrition_lookup, R.string.meal_nutrition_lookup, false, editable,
                 () -> lookupNutrition(draft, draftFood, generation, status));
         lookup.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, lookup.getText()));
@@ -828,16 +898,20 @@ public final class MealActivity extends AppThemeActivity {
         Button clearSelection = action(card, R.id.meal_nutrition_clear, R.string.meal_nutrition_clear, false, editable,
                 () -> {
                     draftFood.lookupRevision++;
+                    draftFood.editRevision++;
                     draftFood.selected = null;
+                    draftFood.clearPackageSource();
                     render();
                 });
         Runnable showPreview = () -> {
             updateNutritionPreview(draftFood, preview);
-            clearSelection.setVisibility(draftFood.selected == null ? View.GONE : View.VISIBLE);
+            clearSelection.setVisibility(draftFood.selected != null || draftFood.hasPackageSource()
+                    ? View.VISIBLE : View.GONE);
             manual.setEnabled(editable && draftFood.input.invalidField() == null);
             if (half != null) half.setEnabled(editable && draftFood.input.positiveAmount() != null);
-            changed.setVisibility(draftFood.selected == null && draftFood.manualNutrition == null
-                    && draftFood.input.changesOriginal() ? View.VISIBLE : View.GONE);
+            changed.setVisibility(draftFood.packaged == null && draftFood.selected == null
+                    && draftFood.manualNutrition == null && (draftFood.input.changesOriginal()
+                            || draftFood.savedPackageNeedsConfirmation) ? View.VISIBLE : View.GONE);
         };
         showPreview.run();
         Runnable capture = () -> {
@@ -887,6 +961,105 @@ public final class MealActivity extends AppThemeActivity {
                         draft.invalidRow = -1;
                         render();
                     }));
+        }
+    }
+
+    private void openPackagedFood(Draft draft, DraftFood food) {
+        PackageRequest request = new PackageRequest(++screen.packageSequence, draft, food, food.editRevision);
+        if (!resumed || !currentPackageRequest(request)) return;
+        ++food.lookupRevision;
+        screen.packageRequest = request;
+        screen.packageComparison = null;
+        hideKeyboard();
+        startActivityForResult(PackagedFoodActivity.open(this, request.sequence(), food.input.name()),
+                request.requestCode());
+    }
+
+    private boolean currentPackageRequest(PackageRequest request) {
+        return screen.owner == this && screen.editorOpen && screen.draft == request.draft()
+                && request.draft().rows.contains(request.food()) && request.editRevision() == request.food().editRevision
+                && !request.draft().stale && !busy() && screen.unchecked == null;
+    }
+
+    private static Food historicalProduct(DraftFood row) {
+        Food original = row.originalProduct();
+        if (row.selected != null || original == null
+                || !original.name().equals(MealLog.clean(row.input.name()))) return null;
+        return original;
+    }
+
+    private void applyPackagedFood(PackageRequest request, PackagedFoodActivity.Confirmed confirmed) {
+        if (!currentPackageRequest(request)) return;
+        DraftFood row = request.food();
+        PackagedFood.Product product = confirmed.product();
+        row.input = new FoodInput(product.name(), confirmed.quantity().toPlainString(), product.basis().unit().text,
+                null);
+        row.packaged = product;
+        row.savedPackageNeedsConfirmation = false;
+        row.selected = null;
+        row.manualNutrition = null;
+        ++row.editRevision;
+        ++row.lookupRevision;
+        renderAtScroll();
+    }
+
+    private void showPendingPackageComparison() {
+        PackageComparison comparison = screen.packageComparison;
+        if (comparison == null || !resumed) return;
+        if (!currentPackageRequest(comparison.request())) {
+            screen.packageComparison = null;
+            return;
+        }
+        if (dialog != null) return;
+        PackagedFood.Product product = comparison.confirmed().product();
+        List<String> lines = new ArrayList<>();
+        lines.add(getString(R.string.packaged_existing_catalog));
+        MealNutrition.Candidate candidate = comparison.candidate();
+        Food historical = comparison.historical();
+        if (candidate != null) {
+            lines.add(candidate.name());
+            lines.add(getString(R.string.meal_nutrition_product_details, candidate.maker(), candidate.productNumber()));
+            addSourceDetails(lines, candidate.source());
+            lines.add(nutrientValues(candidate.nutrients()));
+        } else {
+            lines.add(historical.name());
+            addSourceDetails(lines, historical.source());
+            lines.add(getString(R.string.packaged_historical_quantity, decimal(historical.amount()), historical.unit(),
+                    nutrientValues(historical.nutrients())));
+        }
+        lines.add("");
+        lines.add(getString(R.string.packaged_review_label));
+        lines.add(product.name());
+        PackagedFood.Basis basis = product.basis();
+        lines.add(getString(R.string.meal_nutrition_basis, decimal(basis.quantity()) + " " + basis.unit().text));
+        lines.add(PackagedFoodActivity.nutrientSummary(this, product.nutrients()));
+        BigDecimal compareAmount = candidate == null ? historical.amount() : candidate.source().basisAmount();
+        String compareUnit = candidate == null ? historical.unit() : candidate.basisUnit();
+        Nutrients equivalent = product.forQuantity(compareAmount, PackagedFood.Unit.of(compareUnit));
+        if (equivalent == null) {
+            lines.add(getString(R.string.packaged_compare_units));
+        } else if (historical != null) {
+            lines.add(getString(R.string.packaged_historical_equivalent, decimal(compareAmount), compareUnit,
+                    PackagedFoodActivity.nutrientSummary(this, equivalent)));
+        } else {
+            lines.add(getString(R.string.packaged_label_equivalent, decimal(compareAmount), compareUnit,
+                    PackagedFoodActivity.nutrientSummary(this, equivalent)));
+        }
+        AlertDialog compare = new AlertDialog.Builder(this).setTitle(R.string.packaged_compare)
+                .setMessage(TextUtils.join("\n", lines))
+                .setPositiveButton(R.string.packaged_use_label, (source, which) -> choosePackageComparison(comparison, true))
+                .setNegativeButton(R.string.packaged_keep_catalog, (source, which) -> choosePackageComparison(comparison, false))
+                .setNeutralButton(R.string.meal_cancel, (source, which) -> choosePackageComparison(comparison, false))
+                .setOnCancelListener(source -> choosePackageComparison(comparison, false))
+                .create();
+        present(compare);
+    }
+
+    private void choosePackageComparison(PackageComparison comparison, boolean useLabel) {
+        if (screen.packageComparison != comparison) return;
+        screen.packageComparison = null;
+        if (useLabel && currentPackageRequest(comparison.request())) {
+            applyPackagedFood(comparison.request(), comparison.confirmed());
         }
     }
 
@@ -957,6 +1130,8 @@ public final class MealActivity extends AppThemeActivity {
                     MealNutrition.Candidate candidate = ordered.get(which);
                     FoodInput input = food.input;
                     food.update(new FoodInput(candidate.name(), input.amount(), input.unit(), input.original()));
+                    food.editRevision++;
+                    food.clearPackageSource();
                     food.manualNutrition = null;
                     food.selected = candidate;
                     renderAtScroll();
@@ -981,6 +1156,7 @@ public final class MealActivity extends AppThemeActivity {
         if (!currentLookup(draft, food, generation, revision) || food.input.invalidField() != null) return;
         hideKeyboard();
         FoodInput portion = food.input;
+        boolean replacesPackage = food.hasPackageSource();
         Nutrients values = food.manualValues();
         ScrollView scroll = new ScrollView(this);
         LinearLayout fields = column();
@@ -1021,15 +1197,46 @@ public final class MealActivity extends AppThemeActivity {
                 entered[i] = new BigDecimal(value);
             }
             food.selected = null;
-            food.manualNutrition = new Nutrients(entered[0], entered[1], entered[2], entered[3], values.sugar(),
-                    values.fiber(), values.saturatedFat(), values.sodium(), values.cholesterol());
+            food.editRevision++;
+            food.clearPackageSource();
+            if (food.originalProduct() != null) food.discardOriginal();
+            food.manualNutrition = new Nutrients(entered[0], entered[1], entered[2], entered[3],
+                    replacesPackage ? null : values.sugar(),
+                    replacesPackage ? null : values.fiber(), replacesPackage ? null : values.saturatedFat(),
+                    replacesPackage ? null : values.sodium(), replacesPackage ? null : values.cholesterol());
             renderAtScroll();
         });
     }
 
     private void updateNutritionPreview(DraftFood food, TextView preview) {
+        if (food.packaged != null) {
+            PackagedFood.Product product = food.packaged;
+            List<String> lines = new ArrayList<>();
+            lines.add(getString(PackagedFoodActivity.sourceLabel(product)));
+            PackagedFood.Basis basis = product.basis();
+            lines.add(getString(R.string.meal_nutrition_basis, decimal(basis.quantity()) + " " + basis.unit().text));
+            lines.add(getString(R.string.meal_nutrition_reference_values,
+                    PackagedFoodActivity.nutrientSummary(this, product.nutrients())));
+            BigDecimal amount = food.input.positiveAmount();
+            Nutrients consumed = product.forQuantity(amount, PackagedFood.Unit.of(food.input.unit()));
+            if (consumed == null) {
+                lines.add(getString(R.string.meal_nutrition_enter_portion, basis.unit().text));
+            } else {
+                lines.add(getString(R.string.meal_nutrition_portion_values,
+                        PackagedFoodActivity.nutrientSummary(this, consumed)));
+                lines.add(getString(R.string.meal_nutrition_ratio, decimal(amount), basis.unit().text,
+                        decimal(basis.quantity()), basis.unit().text));
+            }
+            setNutritionText(preview, TextUtils.join("\n", lines));
+            return;
+        }
         MealNutrition.Candidate selected = food.selected;
         if (selected == null) {
+            if (PackagedFood.hasSource(food.input.original()) && !food.input.changesOriginal()
+                    && !food.savedPackageNeedsConfirmation) {
+                setNutritionText(preview, savedNutrition(food.input.original()));
+                return;
+            }
             Nutrients manual = food.manualValues();
             boolean hasManualValues = food.manualNutrition != null || !manual.equals(Nutrients.UNKNOWN);
             String text = hasManualValues ? getString(R.string.meal_nutrition_manual_preview, nutrientValues(manual)) : "";
@@ -1161,7 +1368,8 @@ public final class MealActivity extends AppThemeActivity {
         String method = food.method();
         String kind = source.kind();
         int type = switch (method) {
-            case "MANUAL" -> R.string.meal_nutrition_manual;
+            case "MANUAL" -> PackagedFood.MANUAL.equals(kind)
+                    ? R.string.packaged_manual : R.string.meal_nutrition_manual;
             case "AI_ESTIMATE" -> R.string.meal_nutrition_ai;
             case "LABEL", "label" -> R.string.meal_nutrition_label;
             case "CATALOG" -> "PRODUCT".equals(kind) ? R.string.meal_nutrition_product
@@ -1170,16 +1378,22 @@ public final class MealActivity extends AppThemeActivity {
         };
         List<String> lines = new ArrayList<>();
         lines.add(getString(type));
-        lines.add(nutrientValues(food.nutrients()));
+        boolean packaged = PackagedFood.hasSource(food);
+        lines.add(packaged ? PackagedFoodActivity.nutrientSummary(this, food.nutrients())
+                : nutrientValues(food.nutrients()));
         addSourceDetails(lines, source);
         boolean converted = MealNutrition.showsConversion(food);
-        if (converted) {
+        if (converted || PackagedFood.showsConversion(food)) {
             lines.add(getString(R.string.meal_nutrition_ratio, decimal(food.amount()), food.unit(),
                     decimal(source.basisAmount()), source.basisUnit()));
         }
-        String recognition = converted ? getString(R.string.meal_nutrition_user_selected) : source.recognition();
+        String recognition = converted ? getString(R.string.meal_nutrition_user_selected)
+                : packaged && PackagedFood.CONFIRMED.equals(source.recognition())
+                        ? getString(R.string.packaged_confirmed) : source.recognition();
         addSourceLine(lines, R.string.meal_nutrition_recognition, recognition);
-        addSourceLine(lines, R.string.meal_nutrition_correction, source.correction());
+        String correction = packaged && PackagedFood.CORRECTED.equals(source.correction())
+                ? getString(R.string.packaged_corrected) : source.correction();
+        addSourceLine(lines, R.string.meal_nutrition_correction, correction);
         return TextUtils.join("\n", lines);
     }
 
