@@ -162,7 +162,7 @@ final class CoachJson {
     }
 
     /** Checks string escapes and token characters that Android's JsonReader can accept even in strict mode. */
-    private static boolean plainJson(String body) {
+    static boolean plainJson(String body) {
         boolean quoted = false;
         for (int i = 0; i < body.length(); i++) {
             char c = body.charAt(i);

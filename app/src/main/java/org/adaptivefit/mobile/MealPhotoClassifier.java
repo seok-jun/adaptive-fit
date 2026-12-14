@@ -57,7 +57,7 @@ final class MealPhotoClassifier {
 
     static List<Window> windows(int width, int height) {
         int longer = Math.max(width, height), shorter = Math.min(width, height);
-        if (shorter <= 0 || longer > 4L * shorter) return List.of();
+        if (shorter <= 0 || longer > 4L * shorter) return Collections.emptyList();
         List<Window> windows = new ArrayList<>();
         windows.add(new Window(0, 0, width, height));
         if (4L * longer <= 5L * shorter) return windows;
@@ -110,7 +110,7 @@ final class MealPhotoClassifier {
                     try (OnnxTensor pixels = OnnxTensor.createTensor(env, FloatBuffer.wrap(input),
                                  new long[]{1, 3, SIDE, SIDE});
                          OrtSession.Result output = session.run(Collections.singletonMap("pixel_values", pixels))) {
-                        if (output.get("image_embeds").isEmpty()) return Decision.MANUAL;
+                        if (!output.get("image_embeds").isPresent()) return Decision.MANUAL;
                         float[][] vectors = (float[][]) output.get("image_embeds").get().getValue();
                         if (vectors.length != 1 || vectors[0].length != DIMENSION) return Decision.MANUAL;
                         scores.add(score(vectors[0], text));

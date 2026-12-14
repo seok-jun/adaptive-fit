@@ -26,6 +26,9 @@ final class CoachHttp {
     /** Decides, right before the first byte, whether this thread's exchange may still be sent. */
     interface Gate {
         boolean admit(HttpURLConnection connection);
+
+        // The photo feature also checks cancellation and active-object identity during the exchange.
+        default boolean live() { return true; }
     }
 
     record Reply(int status, String body) {}
@@ -80,14 +83,18 @@ final class CoachHttp {
                 connection.setDoOutput(true);
                 // A fixed-length streamed body cannot be replayed by the transport after a failure.
                 connection.setFixedLengthStreamingMode(body.length);
+                checkLive(admission);
                 try (OutputStream out = connection.getOutputStream()) {
+                    checkLive(admission);
                     out.write(body);
                 }
             }
+            checkLive(admission);
             int status = connection.getResponseCode();
+            checkLive(admission);
             boolean success = status >= 200 && status < 300;
             InputStream stream = success ? connection.getInputStream() : connection.getErrorStream();
-            String text = stream == null ? "" : read(stream, success ? maxBytes : ERROR_BYTES, success);
+            String text = stream == null ? "" : read(stream, success ? maxBytes : ERROR_BYTES, success, admission);
             return new Reply(status, text);
         } catch (SocketTimeoutException timeout) {
             throw new DailyCoach.Failure(DailyCoach.Failure.Kind.TIMEOUT);
@@ -112,12 +119,21 @@ final class CoachHttp {
         if (connection != null) connection.disconnect();
     }
 
-    private static String read(InputStream stream, int limit, boolean strict) throws IOException, DailyCoach.Failure {
+    private static void checkLive(Gate admission) throws DailyCoach.Failure {
+        if (admission != null && !admission.live()) {
+            throw new DailyCoach.Failure(DailyCoach.Failure.Kind.CHANGED);
+        }
+    }
+
+    private static String read(InputStream stream, int limit, boolean strict, Gate admission)
+            throws IOException, DailyCoach.Failure {
         try (InputStream in = stream) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int n;
+            checkLive(admission);
             while ((n = in.read(buffer)) != -1) {
+                checkLive(admission);
                 if (out.size() + n > limit) {
                     if (strict) throw new DailyCoach.Failure(DailyCoach.Failure.Kind.INVALID);
                     out.write(buffer, 0, limit - out.size());
