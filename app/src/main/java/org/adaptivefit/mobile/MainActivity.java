@@ -315,6 +315,12 @@ public final class MainActivity extends AppThemeActivity {
                     : new Intent(this, CameraSelectionActivity.class), request);
         });
         Foundation.actionIcon(tool, icon);
+        if (request == REQUEST_CAMERA_SELECTION) {
+            EntryStyle.surface(tool, R.color.entry_tint, false);
+            tool.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        } else {
+            EntryStyle.surface(tool, R.color.surface, true);
+        }
         addCell(row, tool);
     }
 
@@ -353,18 +359,42 @@ public final class MainActivity extends AppThemeActivity {
         Foundation.add(feedbackActions, resume, R.dimen.space_small);
     }
 
-    private void exerciseList(LinearLayout parent, List<String> names, boolean recent) {
+    private enum ExerciseList { RECENT, SHORT, GROUPED }
+
+    private void exerciseList(LinearLayout parent, List<String> names, ExerciseList list) {
+        boolean recent = list == ExerciseList.RECENT;
+        boolean large = getResources().getConfiguration().fontScale > 1.3f;
         LinearLayout row = null;
         for (String name : names) {
-            if (row == null || row.getChildCount() == 2) {
+            if (row == null || large || row.getChildCount() == 2) {
                 row = new LinearLayout(this);
                 row.setBaselineAligned(false);
                 Foundation.add(parent, row, R.dimen.space_small);
             }
             Button item = chooserButton(name, false, () -> selectExercise(name));
             item.setTag((recent ? "recent:" : "exercise:") + name);
+            EntryStyle.surface(item, recent ? R.color.entry_tint : R.color.surface, !recent);
+            Foundation.koreanLines(item);
+            if (recent) {
+                EntryStyle.symbols(item, R.drawable.entry_recent, 0, R.color.active);
+            } else if (list == ExerciseList.SHORT && !large) {
+                int picture = exercisePicture(name);
+                if (picture != 0) {
+                    item.setCompoundDrawablesWithIntrinsicBounds(0, picture, 0, 0);
+                    item.setCompoundDrawablePadding(EntryStyle.dp(this, 4));
+                }
+            }
+            if (list != ExerciseList.GROUPED) item.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             addCell(row, item);
         }
+    }
+
+    private int exercisePicture(String name) {
+        if (name.equals(getString(R.string.exercise_leg_press))) return R.drawable.entry_leg_press;
+        if (name.equals(getString(R.string.exercise_bench_press))) return R.drawable.entry_bench_press;
+        if (name.equals(getString(R.string.exercise_lat_pulldown))) return R.drawable.entry_pulldown;
+        if (name.equals(getString(R.string.exercise_squat))) return R.drawable.entry_squat;
+        return 0;
     }
 
     private void exerciseChoices(List<ExerciseCatalog.Entry> catalog) {
@@ -377,7 +407,7 @@ public final class MainActivity extends AppThemeActivity {
                 Foundation.add(feedbackActions, empty, R.dimen.space_medium);
             } else {
                 section(R.string.chooser_all);
-                exerciseList(feedbackActions, java.util.Arrays.asList(names), false);
+                exerciseList(feedbackActions, java.util.Arrays.asList(names), ExerciseList.SHORT);
             }
             return;
         }
@@ -441,7 +471,7 @@ public final class MainActivity extends AppThemeActivity {
             TextView heading = Foundation.text(this, R.style.FitLabel, true);
             heading.setText(label);
             Foundation.add(results, heading, R.dimen.space_medium);
-            exerciseList(results, names, false);
+            exerciseList(results, names, ExerciseList.GROUPED);
         });
     }
 
@@ -723,7 +753,13 @@ public final class MainActivity extends AppThemeActivity {
         Button button = chooserButton(getString(title), false, handler);
         button.setTag(tag);
         if (exercise == null) {
-            button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+            int symbol = switch (tag) {
+                case "daily_entry" -> R.drawable.entry_coach;
+                case "feedback_period" -> R.drawable.entry_chart;
+                default -> 0;
+            };
+            if (symbol != 0) EntryStyle.link(button, symbol, R.color.surface);
+            else button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
         }
         Foundation.add(feedbackActions, button, R.dimen.space_small);
     }
@@ -778,7 +814,7 @@ public final class MainActivity extends AppThemeActivity {
             if (chooser != null) {
                 if (!chooser.recent().isEmpty()) {
                     section(R.string.chooser_recent);
-                    exerciseList(feedbackActions, chooser.recent(), true);
+                    exerciseList(feedbackActions, chooser.recent(), ExerciseList.RECENT);
                 }
                 exerciseChoices(chooser.catalog());
             }
@@ -815,30 +851,34 @@ public final class MainActivity extends AppThemeActivity {
     private void cardioActions(WorkoutTabStatus status) {
         WorkoutStore.CardioDraft draft = status.draft();
         if (draft == null || draft.completed()) {
-            cardioButton("feedback_new_cardio", getString(R.string.feedback_new_cardio),
+            cardioButton("feedback_new_cardio", R.string.feedback_new_cardio,
                     () -> createCardio(draft, false));
         } else if (!draft.protectedInput()) {
             cardioButton(exercise == null ? "feedback_new_cardio" : "feedback_resume_cardio",
-                    getString(R.string.feedback_new_cardio), () -> openCardio(draft.key()));
+                    R.string.feedback_new_cardio, () -> openCardio(draft.key()));
         } else {
             String summary = status.cardioSummary(this);
             if (exercise == null) section(R.string.daily_coach_cardio);
-            cardioButton("feedback_resume_cardio", getString(R.string.feedback_resume_cardio, summary),
-                    () -> openCardio(draft.key()));
-            cardioButton("feedback_new_cardio", getString(R.string.cardio_start_over),
+            cardioButton("feedback_resume_cardio", R.string.feedback_resume_cardio,
+                    () -> openCardio(draft.key()), summary);
+            cardioButton("feedback_new_cardio", R.string.cardio_start_over,
                     () -> confirmDiscard(draft, summary));
         }
     }
 
-    private void cardioButton(String tag, String label, Runnable handler) {
+    private void cardioButton(String tag, int label, Runnable handler, Object... values) {
         Button button = new Button(this);
         button.setTag(tag);
         button.setAllCaps(false);
         button.setSingleLine(false);
         button.setEllipsize(null);
-        button.setText(label);
+        button.setText(getString(label, values));
         boolean resume = exercise == null && "feedback_resume_cardio".equals(tag);
         Foundation.setAction(button, resume, R.style.FitBody, resume ? R.dimen.rep_touch : R.dimen.touch);
+        if (exercise == null && label == R.string.feedback_new_cardio) {
+            EntryStyle.link(button, R.drawable.entry_pulse, R.color.entry_tint);
+            button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        }
         button.setOnClickListener(view -> {
             if (resumed && !openingCardio && discardDialog == null && view.getParent() == feedbackActions) {
                 handler.run();

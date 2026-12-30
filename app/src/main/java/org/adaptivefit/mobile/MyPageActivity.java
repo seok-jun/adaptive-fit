@@ -40,22 +40,19 @@ public final class MyPageActivity extends AppThemeActivity {
         LinearLayout profile = new LinearLayout(this);
         profile.setId(R.id.my_profile);
         Foundation.card(profile);
-        profile.addView(label(R.style.FitHeading, R.string.my_profile, true));
-        Foundation.add(profile, label(R.style.FitLabel, R.string.my_goal_label, false), R.dimen.space_medium);
-        purpose = label(R.style.FitBody, R.string.my_loading, false);
-        purpose.setId(R.id.my_goal);
-        profile.addView(purpose);
-        Foundation.add(profile, label(R.style.FitLabel, R.string.my_weight_label, false), R.dimen.space_medium);
-        weight = label(R.style.FitBody, R.string.my_loading, false);
-        weight.setId(R.id.my_weight);
-        profile.addView(weight);
+        EntryStyle.highlight(profile);
+        TextView heading = label(R.style.FitHeading, R.string.my_profile, true);
+        EntryStyle.symbols(heading, R.drawable.ic_tab_my_active, 0, R.color.active);
+        profile.addView(heading);
+        purpose = profileValue(profile, R.string.my_goal_label, R.id.my_goal);
+        weight = profileValue(profile, R.string.my_weight_label, R.id.my_weight);
         Foundation.add(page, profile, R.dimen.space_medium);
 
-        addMenu(page, R.id.my_personal, R.string.my_personal);
-        addMenu(page, R.id.my_energy, R.string.energy_title);
-        addMenu(page, R.id.my_ability, R.string.my_ability);
-        addMenu(page, R.id.my_exercises, R.string.my_exercises);
-        addMenu(page, R.id.my_settings, R.string.my_settings);
+        addMenu(page, R.id.my_personal, R.string.my_personal, R.drawable.ic_tab_my);
+        addMenu(page, R.id.my_energy, R.string.energy_title, R.drawable.entry_energy);
+        addMenu(page, R.id.my_ability, R.string.my_ability, R.drawable.entry_pulse);
+        addMenu(page, R.id.my_exercises, R.string.my_exercises, R.drawable.ic_tab_workout);
+        addMenu(page, R.id.my_settings, R.string.my_settings, R.drawable.ic_tab_settings);
         TopLevelTabs.show(this, scroll, TopLevelTabs.Tab.MY, () -> scroll.scrollTo(0, 0));
         TopLevelTabs.registerBack(this, this::backFromMy);
     }
@@ -133,18 +130,44 @@ public final class MyPageActivity extends AppThemeActivity {
         return view;
     }
 
-    private void addMenu(LinearLayout page, int id, int title) {
+    private TextView profileValue(LinearLayout parent, int caption, int id) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = label(R.style.FitLabel, caption, false);
+        name.setTextColor(getColor(R.color.ink));
+        TextView value = label(R.style.FitBody, R.string.my_loading, false);
+        value.setId(id);
+        if (getResources().getConfiguration().fontScale > 1.2f) {
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.addView(name);
+            row.addView(value);
+        } else {
+            row.addView(name);
+            value.setGravity(Gravity.END);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            params.setMarginStart(EntryStyle.dp(this, 12));
+            row.addView(value, params);
+        }
+        Foundation.add(parent, row, R.dimen.space_small);
+        return value;
+    }
+
+    private void addMenu(LinearLayout page, int id, int title, int icon) {
         LinearLayout row = new LinearLayout(this);
         row.setId(id);
         row.setMinimumHeight(Foundation.size(this, R.dimen.touch));
         row.setGravity(Gravity.CENTER_VERTICAL);
         Foundation.card(row);
+        EntryStyle.surface(row, R.color.surface, false);
+        int side = Foundation.size(this, R.dimen.space_medium);
+        int vertical = EntryStyle.dp(this, 12);
+        row.setPadding(side, vertical, side, vertical);
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if (Build.VERSION.SDK_INT >= 28) row.setScreenReaderFocusable(true);
         TextView name = label(R.style.FitBody, title, false);
-        if (id == R.id.my_settings) Foundation.actionIcon(name, R.drawable.ic_tab_settings);
+        EntryStyle.symbols(name, icon, R.drawable.entry_next, R.color.active);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(name);
+        row.addView(name, new LinearLayout.LayoutParams(-1, -2));
         if (id == R.id.my_personal || id == R.id.my_energy) {
             row.setContentDescription(getString(title));
             row.setFocusable(true);
