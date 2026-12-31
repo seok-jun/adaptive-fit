@@ -238,7 +238,7 @@ public final class ExerciseChooserFlowTest extends Instrumentation {
         runOnMainSync(() -> ((EditText) main.findViewById(weight.getLabelFor())).setText("42.5"));
         // Let the viewport settle on both sides of the keyboard transition before real taps.
         awaitKeyboard(true);
-        ui.tap(label("운동 선택"));
+        ui.tap(label("종목 변경"));
         awaitKeyboard(false);
         filter("등", 27, true);
         ui.tap(filter("하체", 2, false));

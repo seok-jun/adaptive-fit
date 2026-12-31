@@ -83,7 +83,7 @@ public final class HomeWorkoutFlowTest extends Instrumentation {
         TextView week = label(home, home.getString(R.string.home_volume));
         screen.ui(() -> {
             View volume = home.findViewById(R.id.home_volume);
-            View energy = home.findViewById(R.id.home_energy);
+            View energy = (View) home.getWindow().getDecorView().findViewWithTag("fold:energy").getParent();
             check(volume.getBottom() <= energy.getTop(), "weekly records precede energy guidance");
             var config = home.getResources().getConfiguration();
             if (config.fontScale <= 1f && config.screenWidthDp >= 360 && config.screenHeightDp >= 560) {

@@ -120,6 +120,7 @@ public final class WorkoutProgressFlowTest extends Instrumentation {
     private void verify(WorkoutStore store, int sets, int met, String state) throws Exception {
         check(DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "actual") == sets, state + " saved sets");
         TextView today = label("오늘 " + sets + "세트를 해냈어요");
+        runOnMainSync(() -> HomeFolds.open(home));
         TextView row = label((met == 4 ? "목표 달성 " : "목표 충족 ") + met + "/4세트 · " + met * 25 + "%");
         check(screen.ui(() -> "goal_achievement_amount".equals(row.getTag())
                 && (row.getCompoundDrawablesRelative()[0] != null) == (met == 4)

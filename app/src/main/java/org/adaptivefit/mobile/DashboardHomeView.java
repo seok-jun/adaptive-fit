@@ -472,8 +472,9 @@ final class DashboardHomeView extends ScrollView {
             View child = volume.body.getChildAt(i);
             if (child instanceof HorizontalScrollView) continue;
             LinearLayout.LayoutParams place = (LinearLayout.LayoutParams) child.getLayoutParams();
-            place.setMarginStart(reach);
-            place.setMarginEnd(reach);
+            place.leftMargin = reach;
+            place.rightMargin = reach;
+            child.setLayoutParams(place);
         }
     }
 
@@ -949,14 +950,15 @@ final class DashboardHomeView extends ScrollView {
             panel.setPadding(0, dp(16), 0, 0);
             View heading = weekHeading();
             LinearLayout.LayoutParams edge = new LinearLayout.LayoutParams(-1, -2);
-            edge.setMarginStart(reach);
-            edge.setMarginEnd(reach);
+            edge.leftMargin = reach;
+            edge.rightMargin = reach;
             panel.addView(heading, edge);
             Foundation.add(panel, body, R.dimen.space_small);
             Foundation.add(page, panel, R.dimen.space_medium);
             LinearLayout.LayoutParams wide = (LinearLayout.LayoutParams) panel.getLayoutParams();
-            wide.setMarginStart(-reach);
-            wide.setMarginEnd(-reach);
+            wide.leftMargin = -reach;
+            wide.rightMargin = -reach;
+            panel.setLayoutParams(wide);
             page.setClipToPadding(false);
             loading();
         }

@@ -79,21 +79,21 @@ final class NutritionGoalFlowTest {
         awaitText(meal, R.id.nutrition_goal_summary_status, R.string.nutrition_goal_absent);
         awaitText(meal, R.id.nutrition_goal_schedule, future.toString());
         awaitText(meal, R.id.meal_day_totals, "2200 kcal");
-        require(runner.ui(() -> meal.findViewById(R.id.nutrition_goal_targets) == null),
+        require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("목표")),
                 "a completed meal with a cleared target has no ratio after restart");
         click(meal, R.id.meal_previous);
         awaitText(meal, R.id.nutrition_goal_summary_status, prior.toString());
-        awaitText(meal, R.id.nutrition_goal_targets, "1800 kcal/일");
+        awaitText(meal, R.id.nutrition_goal_targets, "목표 1800 kcal");
         NutritionGoalActivity editor = openEditor(meal);
         awaitText(editor, R.id.nutrition_goal_date, day.toString());
         require(runner.ui(() -> field(editor, R.id.nutrition_goal_calories).length() == 0),
                 "open a past day at today with the cleared values");
         click(editor, R.id.nutrition_goal_cancel);
         runner.screen(MealActivity.class);
-        awaitText(meal, R.id.meal_list_date, prior.toString());
+        awaitText(meal, R.id.meal_list_date, MealActivity.dayLabel(prior));
         click(meal, R.id.meal_list_date);
         pick(meal, future);
-        awaitText(meal, R.id.nutrition_goal_targets, "2100.25 kcal/일");
+        awaitText(meal, R.id.nutrition_goal_targets, "목표 2100.25 kcal");
         require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("%")),
                 "a scheduled active goal without meals has no ratio");
     }
@@ -121,7 +121,7 @@ final class NutritionGoalFlowTest {
         click(editor, R.id.nutrition_goal_save);
         confirm(editor, day, false);
         runner.screen(MealActivity.class);
-        awaitText(meal, R.id.nutrition_goal_targets, "2000 kcal/일");
+        awaitText(meal, R.id.nutrition_goal_targets, "목표 2000 kcal");
         assertDay(app, day, Status.ACTIVE, day, TODAY);
         require(rowCount(NutritionGoalStore.path(app)) == 1, "retry publishes exactly one first row");
     }
@@ -152,7 +152,7 @@ final class NutritionGoalFlowTest {
                     "replacement screen does not accept a duplicate save");
         }
         runner.screen(MealActivity.class);
-        awaitText(meal, R.id.meal_list_date, day.toString());
+        awaitText(meal, R.id.meal_list_date, MealActivity.dayLabel(day));
         awaitText(meal, R.id.nutrition_goal_schedule, future.toString());
         assertDay(app, day, Status.ACTIVE, day, TODAY);
         assertDay(app, future, Status.ACTIVE, future, RESERVED);
@@ -171,8 +171,8 @@ final class NutritionGoalFlowTest {
         require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("%")),
                 "incomplete day has targets and no ratio");
         click(meal, R.id.meal_mark_complete);
-        awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 75%");
-        awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 0%");
+        awaitText(meal, R.id.nutrition_goal_targets, "· 75%");
+        awaitText(meal, R.id.nutrition_goal_targets, "· 0%");
 
         String breakfastEdit = meal.getString(R.string.meal_item_action,
                 meal.getString(R.string.meal_breakfast), breakfast, meal.getString(R.string.meal_edit));
@@ -193,8 +193,8 @@ final class NutritionGoalFlowTest {
         require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("%")),
                 "editing removes the live ratio until completion");
         click(meal, R.id.meal_mark_complete);
-        awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 110%");
-        require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("목표 대비 0%")),
+        awaitText(meal, R.id.nutrition_goal_targets, "· 110%");
+        require(runner.ui(() -> !text(meal, R.id.nutrition_goal_targets).contains("· 0%")),
                 "partially known protein no longer has a ratio");
         require(meals.status(first).meal().entry().foods().get(0).nutrients().protein() == null
                 && meals.status(second).meal().equals(unchanged) && sameDayContents(history, meals.day(prior)),
@@ -207,13 +207,13 @@ final class NutritionGoalFlowTest {
         assertDay(app, day, Status.ACTIVE, day, TODAY);
         click(editor, R.id.nutrition_goal_cancel);
         runner.screen(MealActivity.class);
-        awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 110%");
+        awaitText(meal, R.id.nutrition_goal_targets, "· 110%");
         editor = openEditor(meal);
         paste(editor, R.id.nutrition_goal_calories, "2200");
         click(editor, R.id.nutrition_goal_save);
         confirm(editor, day, false);
         runner.screen(MealActivity.class);
-        awaitText(meal, R.id.nutrition_goal_targets, "목표 대비 100%");
+        awaitText(meal, R.id.nutrition_goal_targets, "· 100%");
         require(rowCount(NutritionGoalStore.path(app)) == 3 && sameDayContents(history, meals.day(prior)),
                 "a same-day save replaces one goal row and preserves earlier meal totals");
     }
@@ -495,7 +495,9 @@ final class NutritionGoalFlowTest {
     }
 
     private static String text(Activity activity, int id) {
-        TextView view = activity.findViewById(id);
-        return view == null || !view.isShown() ? "" : view.getText().toString();
+        View view = activity.findViewById(id);
+        // Once a meal is saved, its amounts and the day's targets share the same lines.
+        if (view == null && id == R.id.nutrition_goal_targets) view = activity.findViewById(R.id.meal_day_totals);
+        return view == null || !view.isShown() ? "" : TabsMyPageFlowTest.lines(view);
     }
 }

@@ -710,6 +710,17 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         return task.get(5, TimeUnit.SECONDS);
     }
 
+    /** What a person reads: cells of a line separated by spaces, lines of a list by line breaks. */
+    static String lines(View view) {
+        if (view instanceof TextView text) return text.getText().toString();
+        if (!(view instanceof ViewGroup group)) return "";
+        boolean list = group instanceof android.widget.LinearLayout column
+                && column.getOrientation() == android.widget.LinearLayout.VERTICAL;
+        java.util.StringJoiner result = new java.util.StringJoiner(list ? "\n" : " ");
+        for (int index = 0; index < group.getChildCount(); index++) result.add(lines(group.getChildAt(index)));
+        return result.toString();
+    }
+
     static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }

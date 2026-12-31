@@ -341,12 +341,11 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             db.execSQL("INSERT INTO coaching VALUES (?, X'32312E32')", new Object[]{fatKey});
 
             DashboardActivity home = launchHome();
-            await(() -> text(home.findViewById(R.id.body_fat)).contains("25.6")
-                    && text(home.findViewById(R.id.body_muscle)).contains("32.4"), "normal home composition with damaged rows");
+            composition(home, "25.6", "32.4", "normal composition with damaged rows");
             page = openFromMy(home);
             assertHeading();
             String readError = app.getString(R.string.coaching_read_failed);
-            View height = (View) page.findViewById(R.id.profile_height).getParent();
+            View height = (View) page.findViewById(R.id.profile_height).getParent().getParent();
             check(!findText(page, app.getString(R.string.profile_retry)).isShown()
                     && find(height, view -> text(view).equals(app.getString(R.string.profile_current, readError))) != null
                     && find(row(previous), view -> text(view).equals(app.getString(R.string.profile_item,
@@ -376,8 +375,7 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
                     && DatabaseUtils.stringForQuery(db, rowValue, new String[]{fatKey}).equals("blob:32312E32"),
                     "both damaged values retain their original storage type and bytes");
             DashboardActivity updated = goHome();
-            await(() -> text(updated.findViewById(R.id.body_fat)).contains("26.1")
-                    && text(updated.findViewById(R.id.body_muscle)).contains("32.4"), "edited home composition after refresh");
+            composition(updated, "26.1", "32.4", "edited composition after refresh");
         }
     }
 
@@ -550,8 +548,8 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         save(1, "27.1");
         save(2, "29.1");
         DashboardActivity visibleHome = goHome();
-        await(() -> visibleHome.findViewById(R.id.body_fat) != null, "first normal home refresh");
-        BodyDetailActivity single = clickAndScreen(visibleHome.findViewById(R.id.body_open_detail), BodyDetailActivity.class);
+        await(() -> visibleHome.findViewById(R.id.body_latest) != null, "first normal home refresh");
+        BodyDetailActivity single = clickAndScreen(visibleHome.findViewById(R.id.home_body_slot), BodyDetailActivity.class);
         verifyPlot(single, R.id.body_fat_chart, "single-fat", new int[]{8}, new double[]{27.1});
         verifyPlot(single, R.id.body_muscle_chart, "single-muscle", new int[]{8}, new double[]{29.1});
         backTo(visibleHome);
@@ -612,31 +610,38 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
             assertDisplayState(comparison, "recreation");
         }
         DashboardActivity updated = goHome();
-        await(() -> text(updated.findViewById(R.id.body_fat)).contains("25.6")
-                && text(updated.findViewById(R.id.body_muscle)).contains("32.4"),
+        await(() -> text(updated.findViewById(R.id.body_remaining)).contains("-7.75"),
                 "first home refresh after committed profile");
-        check(text(updated.findViewById(R.id.body_bmi)).contains("31.3")
-                && text(updated.findViewById(R.id.body_remaining)).contains("-7.75")
-                && text(updated.findViewById(R.id.body_height)).contains("160")
-                && text(updated.findViewById(R.id.body_fat)).contains("25.6")
-                && text(updated.findViewById(R.id.body_muscle)).contains("32.4")
-                && text(updated.findViewById(R.id.body_goal)).contains("72.25"), "operational card chips and BMI");
-        View weight = updated.findViewById(R.id.body_weight_chart);
+        BodyDetailActivity detail = clickAndScreen(updated.findViewById(R.id.home_body_slot), BodyDetailActivity.class);
+        await(() -> text(detail.findViewById(R.id.body_bmi)).contains("31.3")
+                && text(detail.findViewById(R.id.body_height)).contains("160")
+                && text(detail.findViewById(R.id.body_fat)).contains("25.6")
+                && text(detail.findViewById(R.id.body_muscle)).contains("32.4")
+                && text(detail.findViewById(R.id.body_goal)).contains("72.25"), "operational values and BMI");
+        View weight = detail.findViewById(R.id.body_weight_chart);
         check(weight.getContentDescription().toString().contains(
                 app.getString(R.string.body_goal_legend, app.getString(R.string.body_weight_amount, "72.25"))), "goal legend");
-        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot), updated.getWindow(),
+        try (Capture capture = capture(weight, weight.findViewById(R.id.body_chart_plot), detail.getWindow(),
                 "weight")) {
-            int inset = plotInset(updated);
+            int inset = plotInset(detail);
             Rect plot = capture.sample();
-            int color = updated.getColor(R.color.ink);
+            int color = detail.getColor(R.color.ink);
             int y = plot.bottom - inset;
             if (!horizontalDashes(capture.image(), plot, y, color, inset)) {
                 throw plotFailure("weight", capture, "goal dashes at screen y=" + y + " expected " + argb(color));
             }
         }
-        BodyDetailActivity detail = clickAndScreen(updated.findViewById(R.id.body_open_detail), BodyDetailActivity.class);
         verifyPlot(detail, R.id.body_fat_chart, "detail", new int[]{8, 6, 5}, new double[]{27.1, 19.4, 25.6});
         verifyPlot(detail, R.id.body_muscle_chart, "detail-muscle", new int[]{8, 6, 5}, new double[]{29.1, 37.2, 32.4});
+    }
+
+    /** Home shows the weight. Its line leads to the rest of the body values. */
+    private void composition(DashboardActivity home, String fat, String muscle, String label) throws Exception {
+        await(() -> home.findViewById(R.id.body_latest) != null, label + ", home line");
+        BodyDetailActivity detail = clickAndScreen(home.findViewById(R.id.home_body_slot), BodyDetailActivity.class);
+        await(() -> text(detail.findViewById(R.id.body_fat)).contains(fat)
+                && text(detail.findViewById(R.id.body_muscle)).contains(muscle), label);
+        backTo(home);
     }
 
     private DashboardActivity goHome() throws Exception {
@@ -789,11 +794,11 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
         checkTarget(button);
         assertTextLayout(button);
         int ink = button.getCurrentTextColor();
-        check(ink == page.getColor(R.color.ink) && contrast(ink, page.getColor(R.color.action_secondary)) >= 4.5,
+        check(ink == page.getColor(R.color.active) && contrast(ink, page.getColor(R.color.canvas)) >= 4.5,
                 "history action text contrast: " + targetName(button));
         String action = app.getString(label, ExerciseRecordsDates.format(today, today));
         check(awaitWindowNodes(action, root -> root.findAccessibilityNodeInfosByText(action)).stream()
-                .anyMatch(node -> node.isClickable() && action.contentEquals(node.getText())), "dated record action: " + action);
+                .anyMatch(node -> node.isClickable() && action.contentEquals(CatalogScreenEvidence.nodeName(node))), "dated record action: " + action);
     }
 
     private void checkTarget(View view) {
@@ -1496,8 +1501,12 @@ public final class BodyProfileFlowTest extends Instrumentation implements Applic
     private void save(int index, String value) throws Exception {
         input(index, value);
         tap(findText(page, app.getString(SAVES[index])));
-        View group = (View) page.findViewById(INPUTS[index]).getParent();
-        check(find(group, view -> text(view).equals(app.getString(R.string.weight_saved))) != null, "field saved " + index);
+        check(find(field(index), view -> text(view).equals(app.getString(R.string.weight_saved))) != null, "field saved " + index);
+    }
+
+    /** The name, saved value, input, button and message of one value. */
+    private View field(int index) {
+        return (View) page.findViewById(INPUTS[index]).getParent().getParent();
     }
 
     private void input(int index, String value) {

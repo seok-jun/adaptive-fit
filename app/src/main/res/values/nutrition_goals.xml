@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="nutrition_goal_title">식단 목표</string>
     <string name="nutrition_goal_manage">식단 목표 관리</string>
     <string name="nutrition_goal_purpose">목적 선택</string>
     <string name="nutrition_goal_loss">감량</string>
@@ -17,8 +16,6 @@
     <string name="nutrition_goal_absent">이 날짜에 적용된 식단 목표가 없어요.</string>
     <string name="nutrition_goal_unreadable">식단 목표를 불러오지 못했어요.</string>
     <string name="nutrition_goal_active">%1$s · %2$s부터 적용</string>
-    <string name="nutrition_goal_amount">%1$s %2$s %3$s/일</string>
-    <string name="nutrition_goal_ratio">%1$s %2$s %3$s/일 · 목표 대비 %4$s%%</string>
     <string name="nutrition_goal_scheduled">다음 예약 변경 %1$s</string>
     <string name="nutrition_goal_schedule_unreadable">예약 변경을 불러오지 못했어요.</string>
     <string name="nutrition_goal_date">적용일 %1$s</string>

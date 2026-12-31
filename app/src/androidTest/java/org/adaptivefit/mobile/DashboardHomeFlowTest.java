@@ -253,6 +253,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 check(text(R.id.home_cardio_metric).contains("30"), "malformed source hid cardio");
                 check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0,
                         "malformed source hid heatmap activity");
+                click(dashboard.findViewById(R.id.home_toggle_dates));
                 TextView monday = (TextView) currentDates().findViewWithTag(MONDAY);
                 check(monday.getText().toString().contains("2세트") && !monday.getText().toString().contains("0분"), "malformed source hid date totals");
                 String shares = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
@@ -306,8 +307,10 @@ public final class DashboardHomeFlowTest extends Instrumentation {
             click(dashboard.findViewById(R.id.home_volume_chart).findViewWithTag(MONDAY.plusDays(1)));
             check(text(R.id.home_selected_volume).contains("유산소 30분"), "selected Tuesday cardio");
             check(samples(heatWeeks().getChildAt(11), R.color.chart_heat_4) > 0, "high heatmap activity");
-            check(currentDates().getChildCount() == 2 && currentDates().getChildAt(0).getTag().equals(MONDAY)
-                    && currentDates().getChildAt(1).getTag().equals(MONDAY.plusDays(1)), "active dates first");
+            check(currentDates().getChildCount() == 0, "dates start folded");
+            click(dashboard.findViewById(R.id.home_toggle_dates));
+            check(currentDates().getChildCount() == 7 && currentDates().getChildAt(0).getTag().equals(MONDAY)
+                    && currentDates().getChildAt(1).getTag().equals(MONDAY.plusDays(1)), "Monday first");
             check(!dashboard.findViewById(R.id.home_next_week).isEnabled(), "next week at upper bound");
             String balance = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
             check(findDescription(dashboard.findViewById(R.id.home_balance), balance), "current shares");
@@ -556,12 +559,14 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 new Stop("이번 주에 2일 운동했어요", false),
                 new Stop("2일", false), new Stop("2세트", false), new Stop("30분", false),
                 new Stop(target.getString(large ? R.string.home_volume_value_large : R.string.home_volume_value, number(1300)), false),
-                new Stop(target.getString(R.string.home_all_dates), true),
-                new Stop(target.getString(R.string.records_open), true),
-                new Stop(date.format(MONDAY) + (large ? "\n" : " · ") + "2세트", true),
-                new Stop(date.format(MONDAY.plusDays(1)) + (large ? "\n" : " · ") + "30분", true)));
-        visualOrder.add(new Stop(date.format(MONDAY) + " · 가슴", true));
+                new Stop(date.format(MONDAY) + " · 가슴", true),
+                new Stop(date.format(MONDAY.plusDays(1)) + " · 유산소", true)));
+        for (int i = 2; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 기록 없음", true));
         visualOrder.add(new Stop(date.format(MONDAY.plusDays(1)) + " · 유산소", true));
+        visualOrder.add(new Stop(target.getString(R.string.home_fold_dates), true));
+        visualOrder.add(new Stop(target.getString(R.string.records_open), true));
+        visualOrder.add(new Stop(date.format(MONDAY) + (large ? "\n" : " · ") + "2세트", true));
+        visualOrder.add(new Stop(date.format(MONDAY.plusDays(1)) + (large ? "\n" : " · ") + "30분", true));
         for (int i = 2; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 기록 없음", true));
         visualOrder.add(new Stop(target.getString(R.string.goal_achievement_empty), false));
         visualOrder.add(new Stop(target.getString(R.string.home_consistency), false));

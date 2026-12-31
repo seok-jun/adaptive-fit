@@ -76,8 +76,8 @@ public final class HomeStatsFlowTest extends Instrumentation {
             db.execSQL("INSERT INTO workout_session(kind,request_key,ended_at,cardio_minutes)"
                     + " VALUES('cardio','sunday',?,20)", new Object[]{noon});
             runOnMainSync(home::refresh);
-            awaitRows(1);
-            check(screen.ui(() -> rows().getChildAt(0).getTag().equals(sunday)
+            awaitWeek();
+            check(screen.ui(() -> rows().getChildCount() == 0 && selectedDay().getTag().equals(sunday)
                     && home.findViewById(R.id.home_delta) == null
                     && label(R.id.home_days_metric).equals("1일") && label(R.id.home_sets_metric).equals("3세트")
                     && label(R.id.home_cardio_metric).equals("20분")
@@ -86,7 +86,7 @@ public final class HomeStatsFlowTest extends Instrumentation {
             runOnMainSync(() -> ((ScrollView) home.findViewById(R.id.home_dashboard)).scrollTo(0,
                     home.findViewById(R.id.home_volume).getTop()));
             capture("week");
-            View row = screen.ui(() -> rows().getChildAt(0));
+            View row = screen.ui(this::selectedDay);
             screen.revealInScrollViewport(row);
             capture("date");
             if (!display) {
@@ -119,7 +119,7 @@ public final class HomeStatsFlowTest extends Instrumentation {
             }
             capture("all");
             tap(home.findViewById(R.id.home_toggle_dates));
-            awaitRows(1);
+            awaitRows(0);
             screen.record("loading, first, Sunday 3 sets 20 minutes, Monday-Sunday and collapse "
                     + theme + " " + scale + " " + home.getResources().getConfiguration().screenWidthDp + "dp");
             if (!display) {
@@ -147,7 +147,7 @@ public final class HomeStatsFlowTest extends Instrumentation {
                 capture("error");
                 DashboardActivity.cardCheck = original;
                 tap(retry);
-                awaitRows(1);
+                awaitWeek();
                 check(screen.ui(() -> label(R.id.home_delta).contains("+1,920")), "comparison restored");
                 screen.record("day totals, exercise records and back, previous 0 kg, retry");
             }
@@ -209,7 +209,16 @@ public final class HomeStatsFlowTest extends Instrumentation {
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         screen.await(() -> screen.ui(() -> home.hasWindowFocus() && rows() != old ? rows() : null), "return");
         child = null;
-        awaitRows(1);
+        awaitWeek();
+    }
+
+    private View selectedDay() { return home.findViewById(R.id.home_selected_volume); }
+
+    /** The dates stay folded, so the week's own numbers tell when it has loaded. */
+    private void awaitWeek() throws Exception {
+        screen.await(() -> screen.ui(() -> home.findViewById(R.id.home_days_metric) != null
+                && !rows().isLayoutRequested() ? rows() : null), "week summary");
+        waitForIdleSync();
     }
 
     private ViewGroup rows() { return home.findViewById(R.id.home_current_dates); }

@@ -8,7 +8,6 @@
     <string name="records_more">더보기</string>
     <string name="records_less">간단히 보기</string>
     <string name="records_list_back">운동 목록</string>
-    <string name="records_back">뒤로</string>
     <string name="records_loading">기록을 불러오고 있어요.</string>
     <string name="records_load_error">운동 기록을 불러오지 못했어요. 다시 불러와 주세요.</string>
     <string name="records_retry">다시 불러오기</string>

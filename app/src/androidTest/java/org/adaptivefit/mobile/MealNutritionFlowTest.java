@@ -134,7 +134,7 @@ final class MealNutritionFlowTest {
         pickDay(meal, R.id.meal_list_date, yesterday);
         click(meal, R.id.meal_recent, 0);
         select(waitForDialog(meal), EGG);
-        awaitText(meal, R.id.meal_edit_date, 0, yesterday.toString());
+        awaitText(meal, R.id.meal_edit_date, 0, MealActivity.dayLabel(yesterday));
         require(runner.ui(() -> ((Spinner) view(meal, R.id.meal_slot, 0)).getSelectedItemPosition())
                 == Slot.LUNCH.ordinal(), "copy inherits the source slot");
         click(meal, R.id.meal_cancel, 0);
@@ -452,7 +452,7 @@ final class MealNutritionFlowTest {
 
     private void editDate(MealActivity meal, LocalDate date) throws Exception {
         chooseDate(meal, R.id.meal_edit_date, date);
-        awaitText(meal, R.id.meal_edit_date, 0, date.toString());
+        awaitText(meal, R.id.meal_edit_date, 0, MealActivity.dayLabel(date));
     }
 
     private void edit(MealActivity meal, int row, String name, String amount, String unit) {

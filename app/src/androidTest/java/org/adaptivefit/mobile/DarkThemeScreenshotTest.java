@@ -67,7 +67,7 @@ public class DarkThemeScreenshotTest extends Instrumentation {
             boolean dark = "dark".equals(theme);
             int deviceMode = dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO;
             nightConfiguration = dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
-            canvas = dark ? 0xff0f1412 : 0xfff3f5ef;
+            canvas = dark ? 0xff0f1412 : 0xffffffff;
             require(target.getSystemService(UiModeManager.class).getNightMode() == deviceMode,
                     "set cmd uimode night " + (dark ? "yes" : "no") + " for " + theme);
             verifyTheme(target, "target context");
@@ -160,8 +160,8 @@ public class DarkThemeScreenshotTest extends Instrumentation {
             if (candidate instanceof ViewGroup tabs && tabs.findViewById(R.id.top_level_tabs) != null) {
                 candidate = tabs.getChildAt(0);
             }
-            require(candidate instanceof ScrollView, name + " scroll root");
-            ScrollView root = (ScrollView) candidate;
+            ScrollView root = TabsMyPageFlowTest.descendant(candidate, ScrollView.class, view -> true);
+            require(root != null, name + " scroll root");
             require(findText(root, TextView.class, heading) != null, name + " screen heading");
             require(root.getBackground() instanceof ColorDrawable background && background.getColor() == canvas,
                     name + " root canvas drawable");

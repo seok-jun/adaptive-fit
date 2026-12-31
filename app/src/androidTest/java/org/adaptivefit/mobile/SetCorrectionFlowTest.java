@@ -136,7 +136,7 @@ public final class SetCorrectionFlowTest extends Instrumentation {
     }
 
     private void reenter() throws Exception {
-        click(label(R.string.choose_exercise));
+        click(label(R.string.finish_change));
         click(screen.ui(() -> find(root(), text(LEG))));
     }
 

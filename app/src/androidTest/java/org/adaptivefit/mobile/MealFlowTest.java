@@ -489,8 +489,8 @@ final class MealFlowTest {
         String expected = String.join("\n", "열량 0.01 kcal" + coverage, "탄수화물 2.5 g · 부분 합계",
                 "단백질 0 g" + coverage, "지방 미확인");
         require(runner.ui(() -> {
-            var values = (TextView) meal.findViewById(R.id.meal_day_totals);
-            return values != null && expected.contentEquals(values.getText());
+            View values = meal.findViewById(R.id.meal_day_totals);
+            return values != null && expected.equals(TabsMyPageFlowTest.lines(values));
         }), "daily totals round once and distinguish zero, unknown and partial values");
     }
 
@@ -626,7 +626,7 @@ final class MealFlowTest {
     }
 
     private void requireDate(MealActivity meal, int id, LocalDate day) throws Exception {
-        require(runner.ui(() -> day.toString().contentEquals(((TextView) meal.findViewById(id)).getText())),
+        require(runner.ui(() -> MealActivity.dayLabel(day).contentEquals(((TextView) meal.findViewById(id)).getText())),
                 "expected screen date " + day);
     }
 

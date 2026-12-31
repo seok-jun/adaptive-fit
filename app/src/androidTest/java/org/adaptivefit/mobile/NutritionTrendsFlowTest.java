@@ -69,17 +69,17 @@ final class NutritionTrendsFlowTest {
         awaitText(trends, "2024-02-26 ~ 2024-03-03 · 7일");
         awaitText(trends, "열량 1000 kcal · 3/7일");
         awaitText(trends, "단백질 25 g · 2/7일");
-        awaitText(trends, "미기록 2일 · 미완료 2일 · 영양값 누락 0일 · 읽기 실패 0일");
-        awaitText(trends, "탄수화물 평균 섭취 0 g · 평균 목표 100 g · 차이 −100 g · 1/7일");
-        awaitText(trends, "열량 평균 섭취 500 kcal · 평균 목표 1500 kcal · 차이 −1000 kcal · 2/7일");
+        awaitText(trends, "제외 · 미기록 2일 · 미완료 2일\n");
+        awaitText(trends, "탄수화물 −100 g · 1/7일\n평균 섭취 0 g · 평균 목표 100 g");
+        awaitText(trends, "열량 −1000 kcal · 2/7일\n평균 섭취 500 kcal · 평균 목표 1500 kcal");
         awaitText(trends, "하루 평균 섭취−소모");
-        awaitText(trends, "유효 섭취 없음 4일 · 추정 불가 0일 · 추정 읽기 실패 0일");
+        awaitText(trends, "제외 · 유효 섭취 없음 4일\n");
 
         click(trends, R.id.nutrition_trends_month);
         awaitText(trends, "2024-02-01 ~ 2024-02-29 · 29일");
         awaitText(trends, "열량 1000 kcal · 3/29일");
         awaitText(trends, "측정 2/29일");
-        awaitText(trends, "마지막 측정 2024-02-29 · 75.6 kg");
+        awaitText(trends, "2024-02-29 75.6 kg");
         awaitText(trends, "기간 중 변화 −0.6 kg");
         NutritionTrendsActivity previous = trends;
         runner.runOnMainSync(previous::recreate);
@@ -95,11 +95,13 @@ final class NutritionTrendsFlowTest {
         trends = open(home);
         pick(trends, THURSDAY);
         awaitText(trends, "열량 1000 kcal · 2/7일");
-        awaitText(trends, "열량 평균 섭취 0 kcal · 평균 목표 1000 kcal · 차이 −1000 kcal · 1/7일");
-        awaitText(trends, "미기록 2일 · 미완료 3일 · 영양값 누락 0일 · 읽기 실패 0일");
+        awaitText(trends, "열량 −1000 kcal · 1/7일\n평균 섭취 0 kcal · 평균 목표 1000 kcal");
+        awaitText(trends, "제외 · 미기록 2일 · 미완료 3일\n");
     }
 
     private NutritionTrendsActivity open(DashboardActivity home) throws Exception {
+        runner.await(() -> home.findViewById(R.id.home_nutrition_trends) != null, "home loaded");
+        runner.runOnMainSync(() -> HomeFolds.open(home));
         click(home, R.id.home_nutrition_trends);
         return runner.screen(NutritionTrendsActivity.class);
     }
@@ -153,8 +155,7 @@ final class NutritionTrendsFlowTest {
     private void awaitText(Activity activity, String value) throws Exception {
         runner.await(() -> {
             View content = activity.findViewById(android.R.id.content);
-            return TabsMyPageFlowTest.descendant(content, TextView.class,
-                    view -> view.getText().toString().contains(value)) != null;
+            return TabsMyPageFlowTest.lines(content).contains(value);
         }, "displayed " + value);
     }
 }
