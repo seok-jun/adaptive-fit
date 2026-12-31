@@ -1,0 +1,18 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/muted">
+    <item>
+        <selector>
+            <item android:state_enabled="false">
+                <shape>
+                    <corners android:radius="@dimen/radius_control" />
+                    <solid android:color="@color/disabled_surface" />
+                </shape>
+            </item>
+            <item>
+                <shape>
+                    <corners android:radius="@dimen/radius_control" />
+                    <solid android:color="@color/action_secondary" />
+                </shape>
+            </item>
+        </selector>
+    </item>
+</ripple>

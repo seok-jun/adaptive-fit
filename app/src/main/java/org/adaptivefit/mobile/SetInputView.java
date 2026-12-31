@@ -59,9 +59,7 @@ public final class SetInputView extends LinearLayout {
     public SetInputView(Context context, BigDecimal suggestedWeight, int suggestedReps,
                         int[] counts, OnSetListener listener) {
         super(context);
-        Foundation.card(this);
-        int inset = Foundation.size(context, R.dimen.space_small);
-        setPadding(getPaddingLeft(), inset, getPaddingRight(), inset);
+        setOrientation(VERTICAL);
         int touch = Foundation.size(context, R.dimen.touch);
         TextView plan = Foundation.text(context, R.style.FitLabel, true);
         plan.setText(R.string.plan);

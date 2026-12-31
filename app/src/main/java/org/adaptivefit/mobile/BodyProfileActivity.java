@@ -64,6 +64,9 @@ public final class BodyProfileActivity extends AppThemeActivity {
     private TextView comparison;
     private TextView readStatus;
     private TextView historyStatus;
+    private static final int HISTORY_PAGE = 5;
+    private int shownRecords = HISTORY_PAGE;
+    private Button more;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -92,12 +95,15 @@ public final class BodyProfileActivity extends AppThemeActivity {
         scroll.addView(column);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
-        label(column, R.string.my_personal, true).setId(R.id.profile_heading);
+        TextView title = Foundation.text(this, R.style.FitTitle, true);
+        title.setText(R.string.my_personal);
+        title.setId(R.id.profile_heading);
+        column.addView(title);
         readStatus = status(column);
         retry = button(column, R.string.profile_retry, this::refresh);
         label(column, R.string.coaching_goal, true);
         goals = new RadioGroup(this);
-        goals.setOrientation(RadioGroup.VERTICAL);
+        goals.setOrientation(EntryStyle.largeText(this) ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
         goals.setSaveEnabled(false);
         column.addView(goals);
         addGoal(CoachingStore.LOSS, R.string.goal_loss);
@@ -108,6 +114,7 @@ public final class BodyProfileActivity extends AppThemeActivity {
         label(column, R.string.profile_daily, true);
         selectedButton = button(column, R.string.record_date, () -> pickDate(true));
         selectedButton.setId(R.id.profile_selected);
+        EntryStyle.link(selectedButton, R.drawable.entry_calendar);
         addEditor(Field.WEIGHT, R.id.profile_weight, R.string.body_kg, R.string.save_body_weight);
         addEditor(Field.FAT, R.id.profile_fat, R.string.profile_fat, R.string.profile_save_fat);
         addEditor(Field.MUSCLE, R.id.profile_muscle, R.string.profile_muscle, R.string.profile_save_muscle);
@@ -115,6 +122,7 @@ public final class BodyProfileActivity extends AppThemeActivity {
         label(column, R.string.compare_dates, true);
         baselineButton = button(column, R.string.reference_date, () -> pickDate(false));
         baselineButton.setId(R.id.profile_baseline);
+        EntryStyle.link(baselineButton, R.drawable.entry_calendar);
         comparison = status(column);
         comparison.setId(R.id.profile_comparison);
 
@@ -127,6 +135,12 @@ public final class BodyProfileActivity extends AppThemeActivity {
         history = vertical();
         history.setId(R.id.profile_records);
         column.addView(history);
+        more = button(column, R.string.profile_more, () -> {
+            shownRecords += HISTORY_PAGE;
+            showHistory();
+        });
+        more.setId(R.id.profile_more);
+        EntryStyle.quiet(more);
     }
 
     @Override protected void onStart() {
@@ -202,7 +216,8 @@ public final class BodyProfileActivity extends AppThemeActivity {
         option.setText(title);
         option.setMinHeight(Foundation.size(this, R.dimen.touch));
         option.setSaveEnabled(false);
-        goals.addView(option);
+        goals.addView(option, goals.getOrientation() == RadioGroup.VERTICAL ? new RadioGroup.LayoutParams(-1, -2)
+                : new RadioGroup.LayoutParams(0, -2, 1));
         option.setOnClickListener(view -> {
             try {
                 if (readFailed || (profile.legacyError() && profile.goalError())) {
@@ -228,10 +243,16 @@ public final class BodyProfileActivity extends AppThemeActivity {
 
     private void addEditor(Field field, int id, int title, int save) {
         LinearLayout group = vertical();
-        Foundation.add(column, group, R.dimen.space_small);
-        Foundation.card(group);
-        Foundation.pad(group, R.dimen.space_medium);
-        label(group, title, false).setLabelFor(id);
+        Foundation.add(column, group, R.dimen.space_medium);
+        boolean large = EntryStyle.largeText(this);
+        LinearLayout names = large ? vertical() : new LinearLayout(this);
+        group.addView(names);
+        TextView name = Foundation.text(this, R.style.FitBody, false);
+        name.setText(title);
+        name.setLabelFor(id);
+        TextView confirmed = Foundation.text(this, R.style.FitLabel, false);
+        names.addView(name, large ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        names.addView(confirmed);
         EditText input = new EditText(this);
         input.setId(id);
         input.setSingleLine();
@@ -240,9 +261,13 @@ public final class BodyProfileActivity extends AppThemeActivity {
         input.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setSaveEnabled(false);
-        group.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        TextView confirmed = label(group, 0, false);
-        button(group, save, () -> save(field));
+        // Each value is saved on its own, so its button sits right beside it.
+        LinearLayout entry = large ? vertical() : new LinearLayout(this);
+        group.addView(entry);
+        entry.addView(input, large ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        Button confirm = button(entry, save, () -> save(field));
+        EntryStyle.quiet(confirm);
+        confirm.setLayoutParams(new LinearLayout.LayoutParams(large ? -1 : -2, -2));
         TextView status = status(group);
         editors.put(field, new Editor(group, input, confirmed, status, title));
         input.addTextChangedListener(new TextWatcher() {
@@ -354,18 +379,32 @@ public final class BodyProfileActivity extends AppThemeActivity {
         if (profile.measurements().isEmpty() && !profile.legacyError()) {
             label(history, R.string.profile_no_history, false);
         }
-        profile.measurements().descendingMap().forEach((day, values) -> {
+        // Scheduled future entries always stay in reach, because this list is the only place to delete them.
+        long upcoming = profile.measurements().tailMap(today, false).size();
+        more.setVisibility(profile.measurements().size() > upcoming + shownRecords ? View.VISIBLE : View.GONE);
+        profile.measurements().descendingMap().entrySet().stream().limit(upcoming + shownRecords).forEach(record -> {
+            LocalDate day = record.getKey();
+            var values = record.getValue();
             boolean future = day.isAfter(today);
             CoachingStore.ProfileValue weight = values.get(Field.WEIGHT);
-            LinearLayout row = vertical();
+            boolean large = EntryStyle.largeText(this);
+            LinearLayout row = large ? vertical() : new LinearLayout(this);
             row.setTag(day);
-            Foundation.card(row);
-            Foundation.pad(row, R.dimen.space_medium);
-            Foundation.add(history, row, R.dimen.space_small);
-            label(row, 0, true).setText(date(day));
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setBackground(new EntryStyle.Rule(this, false));
+            row.setPadding(0, Foundation.size(this, R.dimen.space_small), 0, Foundation.size(this, R.dimen.space_small));
+            history.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout texts = vertical();
+            row.addView(texts, large ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+            TextView heading = Foundation.text(this, R.style.FitBody, true);
+            heading.setText(date(day));
+            heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            texts.addView(heading);
             values.forEach((field, value) -> {
-                label(row, 0, false).setText(getString(R.string.profile_item, getString(editors.get(field).label()),
+                TextView line = Foundation.text(this, R.style.FitLabel, false);
+                line.setText(getString(R.string.profile_item, getString(editors.get(field).label()),
                         value.error() ? getString(R.string.coaching_read_failed) : value.number().toPlainString()));
+                texts.addView(line);
             });
             if (readFailed || (future && (weight == null || weight.number() == null))) return;
             rowButton(row, R.id.profile_row_edit, R.string.profile_edit_date, day, () -> {
@@ -446,15 +485,24 @@ public final class BodyProfileActivity extends AppThemeActivity {
     }
 
     private TextView label(LinearLayout group, int title, boolean heading) {
-        TextView label = Foundation.text(this, heading ? R.style.FitTitle : R.style.FitBody, heading);
+        TextView label = Foundation.text(this, heading ? R.style.FitHeading : R.style.FitBody, heading);
         if (title != 0) label.setText(title);
-        Foundation.add(group, label, R.dimen.space_small);
+        LinearLayout part = group;
+        if (heading) {
+            part = vertical();
+            Foundation.card(part);
+            Foundation.add(group, part, R.dimen.space_medium);
+            part.addView(label);
+        } else {
+            Foundation.add(group, label, R.dimen.space_small);
+        }
         return label;
     }
 
     private TextView status(LinearLayout group) {
         TextView label = label(group, 0, false);
         label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        EntryStyle.hideWhenEmpty(label);
         return label;
     }
 
@@ -472,7 +520,13 @@ public final class BodyProfileActivity extends AppThemeActivity {
     private void rowButton(LinearLayout row, int id, int title, LocalDate date, Runnable action) {
         Button button = button(row, title, action);
         button.setId(id);
-        button.setText(getString(title, date(date)));
+        EntryStyle.quiet(button);
+        button.setTextSize(14);
+        button.setLayoutParams(new LinearLayout.LayoutParams(row.getOrientation() == LinearLayout.VERTICAL ? -1 : -2, -2));
+        // The date is already on the row. Screen readers still hear which record a button belongs to.
+        button.setText(id == R.id.profile_row_edit ? R.string.set_edit
+                : id == R.id.profile_row_compare ? R.string.profile_compare_short : R.string.profile_delete);
+        button.setContentDescription(getString(title, date(date)));
     }
 
     private static LocalDate restoreDate(Bundle state, String key, LocalDate fallback) {

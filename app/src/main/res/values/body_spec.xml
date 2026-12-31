@@ -14,11 +14,10 @@
     <string name="body_cm">%1$s cm</string>
     <string name="body_weight_amount">%1$s kg</string>
     <string name="body_percent">%1$s%%</string>
-    <string name="body_height_value">키 %1$s</string>
-    <string name="body_bmi_value">BMI %1$s</string>
-    <string name="body_fat_value">체지방률 %1$s</string>
-    <string name="body_muscle_value">골격근량 %1$s</string>
-    <string name="body_goal_value">목표 체중 %1$s</string>
+    <string name="body_height">키</string>
+    <string name="body_bmi">BMI</string>
+    <string name="body_goal">목표 체중</string>
+    <string name="body_measured">%1$s 측정</string>
     <string name="body_remaining">목표까지 %1$s</string>
     <string name="body_recent_a11y">최근 체중 %1$s kg</string>
     <string name="body_month_down">30일간 %1$s kg 감소</string>

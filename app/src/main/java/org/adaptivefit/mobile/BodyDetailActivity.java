@@ -155,15 +155,13 @@ public final class BodyDetailActivity extends AppThemeActivity {
     }
 
     private void updatePeriods() {
-        buttons.forEach((choice, button) -> {
-            button.setSelected(choice == period);
-            Foundation.repAction(button, choice == period);
-        });
+        buttons.forEach((choice, button) -> EntryStyle.choice(button, choice == period));
     }
 
     private void render() {
         if (records == null) return;
         panel.removeAllViews();
+        showValues();
         BodyRecords.Trend weight = records.weight(period);
         LinearLayout chart = chart(R.id.body_weight_chart, R.string.body_weight, R.string.body_weight_amount, weight);
         if (weight.points().isEmpty()) {
@@ -178,17 +176,19 @@ public final class BodyDetailActivity extends AppThemeActivity {
                 if (replacement != null) replacement.requestFocus();
             });
             toggle.setId(R.id.body_measurements);
+            EntryStyle.quiet(toggle);
             Foundation.add(chart, toggle, R.dimen.space_small);
             if (expanded) {
                 LinearLayout measurements = column();
                 measurements.setId(R.id.body_measurement_list);
                 for (int i = weight.points().size() - 1; i >= 0; i--) {
                     BodyRecords.Point point = weight.points().get(i);
-                    TextView row = Foundation.text(this, R.style.FitBody, false);
-                    row.setText(getString(R.string.body_measurement,
-                            ExerciseRecordsDates.format(point.date(), records.today()),
-                            getString(R.string.body_weight_amount, BodyRecords.formatNumber(point.value()))));
-                    Foundation.add(measurements, row, R.dimen.space_small);
+                    LinearLayout row = EntryStyle.value(this, ExerciseRecordsDates.format(point.date(), records.today()),
+                            getString(R.string.body_weight_amount, BodyRecords.formatNumber(point.value())));
+                    row.setBackground(new EntryStyle.Rule(this, false));
+                    Foundation.pad(row, R.dimen.space_small);
+                    row.setPadding(0, row.getPaddingTop(), 0, row.getPaddingBottom());
+                    measurements.addView(row);
                 }
                 Foundation.add(chart, measurements, R.dimen.space_small);
             }
@@ -197,6 +197,29 @@ public final class BodyDetailActivity extends AppThemeActivity {
         if (!fat.points().isEmpty()) chart(R.id.body_fat_chart, R.string.body_fat, R.string.body_percent, fat);
         BodyRecords.Trend muscle = records.muscle(period);
         if (!muscle.points().isEmpty()) chart(R.id.body_muscle_chart, R.string.body_muscle, R.string.body_weight_amount, muscle);
+    }
+
+    /** The current values. Each one is information, so none of them looks like a button. */
+    private void showValues() {
+        LinearLayout values = column();
+        java.util.Map.Entry<LocalDate, java.math.BigDecimal> latest = records.latest();
+        if (latest != null) value(values, R.id.body_latest, R.string.body_weight, R.string.body_weight_amount, latest.getValue());
+        value(values, R.id.body_goal, R.string.body_goal, R.string.body_weight_amount, records.goal());
+        value(values, R.id.body_fat, R.string.body_fat, R.string.body_percent, records.latestFat());
+        value(values, R.id.body_muscle, R.string.body_muscle, R.string.body_weight_amount, records.latestMuscle());
+        value(values, R.id.body_height, R.string.body_height, R.string.body_cm, records.height());
+        java.math.BigDecimal bmi = records.bmi();
+        value(values, R.id.body_bmi, R.string.body_bmi, 0,
+                bmi == null ? null : bmi.setScale(1, java.math.RoundingMode.HALF_UP));
+        if (values.getChildCount() > 0) panel.addView(values);
+    }
+
+    private void value(LinearLayout parent, int id, int name, int unit, java.math.BigDecimal amount) {
+        if (amount == null) return;
+        String number = BodyRecords.formatNumber(amount);
+        LinearLayout row = EntryStyle.value(this, getString(name), unit == 0 ? number : getString(unit, number));
+        ((View) row.getTag()).setId(id);
+        Foundation.add(parent, row, R.dimen.space_small);
     }
 
     private LinearLayout chart(int id, int title, int unit, BodyRecords.Trend trend) {

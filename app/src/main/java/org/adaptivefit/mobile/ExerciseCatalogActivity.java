@@ -88,19 +88,17 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         if (!direct) label(getString(R.string.catalog_weight_section), true);
 
         if (!camera && !direct) {
-            button(getString(R.string.alias_manage), () -> new ExerciseAliasDialogs(this).manage())
-                    .setTag("alias_manage");
             try {
-                for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
-                    Button item = button("", null);
-                    item.setTag("catalog_item:" + entry.name());
-                    bindVisibility(item, entry);
-                }
+                for (ExerciseCatalog.Entry entry : store.catalogForScreen()) visibilityRow(entry);
             } catch (RuntimeException failure) {
                 label(getString(R.string.coaching_read_failed), false);
                 button(getString(R.string.feedback_retry), () -> render(draft));
                 return;
             }
+            Button aliases = button(getString(R.string.alias_manage), () -> new ExerciseAliasDialogs(this).manage());
+            aliases.setTag("alias_manage");
+            EntryStyle.link(aliases, R.drawable.ic_tab_camera);
+            label(getString(R.string.catalog_new_section), true);
         }
 
         name = field(R.string.catalog_name, "catalog_name", InputType.TYPE_CLASS_TEXT, value(draft, "name", ""));
@@ -125,11 +123,11 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         Button save = button(getString(direct ? R.string.chooser_save
                 : camera ? R.string.camera_register : R.string.catalog_save_exercise), this::register);
         save.setTag("catalog_save");
+        Foundation.setAction(save, true, R.style.FitBody, R.dimen.touch);
         if (direct) {
-            Foundation.setAction(save, true, R.style.FitBody, R.dimen.rep_touch);
             Button cancel = button(getString(R.string.chooser_back), this::finish);
             cancel.setTag("catalog_cancel");
-            Foundation.setAction(cancel, false, R.style.FitBody, R.dimen.touch);
+            EntryStyle.quiet(cancel);
             return;
         }
         if (camera) {
@@ -137,10 +135,12 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
             try {
                 for (ExerciseCatalog.Entry entry : store.catalogForScreen()) {
                     String title = entry.hidden() ? getString(R.string.camera_restore, entry.name()) : entry.name();
-                    button(title, () -> {
+                    Button existing = button(title, () -> {
                         if (entry.hidden()) confirmRestore(entry.name(), entry.name());
                         else returnExercise(entry.name(), R.string.camera_selected);
-                    }).setTag("camera_item:" + entry.name());
+                    });
+                    existing.setTag("camera_item:" + entry.name());
+                    EntryStyle.link(existing, 0);
                 }
             } catch (RuntimeException failure) {
                 label(getString(R.string.coaching_read_failed), false);
@@ -212,9 +212,12 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
     }
 
     private TextView label(String text, boolean heading) {
-        TextView view = Foundation.text(this, heading ? R.style.FitHeading : R.style.FitBody, heading);
+        // The first heading names the screen. The later ones start its parts.
+        boolean first = page.getChildCount() == 0;
+        TextView view = Foundation.text(this, !heading ? R.style.FitBody
+                : first ? R.style.FitTitle : R.style.FitHeading, heading);
         view.setText(text);
-        Foundation.add(page, view, R.dimen.space_small);
+        Foundation.add(page, view, heading && !first ? R.dimen.space_large : R.dimen.space_small);
         return view;
     }
 
@@ -264,10 +267,36 @@ public final class ExerciseCatalogActivity extends AppThemeActivity {
         return view;
     }
 
+    /** The name is only information. The button beside it says what touching it does. */
+    private void visibilityRow(ExerciseCatalog.Entry entry) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(new EntryStyle.Rule(this, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(0, Foundation.size(this, R.dimen.space_small), 0, Foundation.size(this, R.dimen.space_small));
+        TextView exercise = Foundation.text(this, R.style.FitBody, false);
+        exercise.setText(entry.name());
+        texts.addView(exercise);
+        texts.addView(Foundation.text(this, R.style.FitLabel, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        Button item = new Button(this);
+        EntryStyle.quiet(item);
+        item.setTag("catalog_item:" + entry.name());
+        row.addView(item, new LinearLayout.LayoutParams(-2, -2));
+        page.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        bindVisibility(item, entry);
+    }
+
     private void bindVisibility(Button item, ExerciseCatalog.Entry entry) {
         String body = getString(entry.part() == null ? R.string.catalog_unclassified : entry.part().labelResource);
         int action = entry.hidden() ? R.string.catalog_show : R.string.catalog_hide;
-        item.setText(getString(R.string.catalog_entry_action, entry.name(), body, getString(action)));
+        LinearLayout texts = (LinearLayout) ((LinearLayout) item.getParent()).getChildAt(0);
+        ((TextView) texts.getChildAt(0)).setTextColor(getColor(entry.hidden() ? R.color.muted : R.color.ink));
+        ((TextView) texts.getChildAt(1)).setText(entry.hidden()
+                ? getString(R.string.catalog_hidden_part, body) : body);
+        item.setText(action);
+        item.setContentDescription(getString(R.string.catalog_entry_action, entry.name(), body, getString(action)));
         item.setOnClickListener(view -> changeVisibility(item, entry));
     }
 

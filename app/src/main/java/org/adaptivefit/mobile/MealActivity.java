@@ -697,7 +697,7 @@ public final class MealActivity extends AppThemeActivity {
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         Button today = button(R.id.meal_today, getString(R.string.meal_today), false,
                 !busy() && screen.unchecked == null, () -> navigate(LocalDate.now()));
-        today.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        EntryStyle.quiet(today);
         if (compact) EntryStyle.symbols(today, R.drawable.entry_calendar, 0, R.color.active);
         header.addView(today);
         page.addView(header);
@@ -708,11 +708,12 @@ public final class MealActivity extends AppThemeActivity {
         Button previous = button(R.id.meal_previous, "‹", false, !busy() && screen.unchecked == null,
                 () -> navigate(screen.day.minusDays(1)));
         previous.setContentDescription(getString(R.string.meal_previous));
+        EntryStyle.quiet(previous);
         previous.setTextSize(24);
         dates.addView(previous, new LinearLayout.LayoutParams(touch, -1));
         Button date = dateButton(R.id.meal_list_date, screen.day, !busy() && screen.unchecked == null, this::navigate);
-        date.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        date.setTextSize(16);
+        EntryStyle.quiet(date);
+        date.setTextColor(getColor(R.color.ink));
         LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -1, 1);
         middle.setMarginStart(EntryStyle.dp(this, 6));
         middle.setMarginEnd(EntryStyle.dp(this, 6));
@@ -720,6 +721,7 @@ public final class MealActivity extends AppThemeActivity {
         Button next = button(R.id.meal_next, "›", false, !busy() && screen.unchecked == null,
                 () -> navigate(screen.day.plusDays(1)));
         next.setContentDescription(getString(R.string.meal_next));
+        EntryStyle.quiet(next);
         next.setTextSize(24);
         dates.addView(next, new LinearLayout.LayoutParams(touch, -1));
         add(page, dates);
@@ -733,7 +735,7 @@ public final class MealActivity extends AppThemeActivity {
                 screen.editorOpen = true;
                 render();
             });
-            action(card, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft);
+            EntryStyle.quiet(action(card, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft));
         } else {
             boolean ready = screen.listing != null && !busy() && screen.unchecked == null;
             Button create = button(R.id.meal_add, getString(R.string.meal_add), true, ready,
@@ -741,6 +743,7 @@ public final class MealActivity extends AppThemeActivity {
             create.setTextSize(16);
             create.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             EntryStyle.symbols(create, R.drawable.ic_tab_add, 0, R.color.on_active);
+            EntryStyle.centered(create);
             TextView recentStatus = Foundation.text(this, R.style.FitBody, false);
             recentStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             setNutritionText(recentStatus, "");
@@ -748,6 +751,7 @@ public final class MealActivity extends AppThemeActivity {
             Button copy = button(R.id.meal_recent, getString(R.string.meal_recent), false, ready,
                     () -> chooseRecentMeal(recentStatus, generation));
             EntryStyle.symbols(copy, R.drawable.entry_copy, 0, R.color.ink);
+            EntryStyle.centered(copy);
             actionPair(page, create, copy, compact);
             add(page, recentStatus);
         }
@@ -757,7 +761,7 @@ public final class MealActivity extends AppThemeActivity {
             dailySummary(page, snapshot, intake, compact);
             savedMeals(page, snapshot, compact);
         }
-        nutritionGoalSummary(page, intake);
+        nutritionGoalSummary(page);
         if (intake == null) return;
         EnergyComparisonView comparison = new EnergyComparisonView(this, false);
         comparison.bind(new EnergyComparison(intake, screen.expenditure), snapshot.day().equals(LocalDate.now()));
@@ -790,8 +794,11 @@ public final class MealActivity extends AppThemeActivity {
                     () -> openEditor(meal, false));
             Button delete = button(R.id.meal_delete, getString(R.string.meal_delete), false, enabled,
                     () -> confirmDelete(meal));
+            EntryStyle.quiet(edit);
+            EntryStyle.quiet(delete);
+            edit.setTextSize(14);
+            delete.setTextSize(14);
             if (enabled) delete.setTextColor(getColor(R.color.error));
-            EntryStyle.symbols(edit, R.drawable.entry_edit, 0, R.color.ink);
             String foodNames = TextUtils.join(", ", meal.entry().foods().stream().map(Food::name).toArray());
             edit.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, edit.getText()));
             delete.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, delete.getText()));
@@ -801,9 +808,7 @@ public final class MealActivity extends AppThemeActivity {
                 header.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 header.addView(slot, new LinearLayout.LayoutParams(0, -2, 1));
                 header.addView(edit);
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-                params.setMarginStart(Foundation.size(this, R.dimen.space_small));
-                header.addView(delete, params);
+                header.addView(delete);
                 card.addView(header);
             } else {
                 card.addView(slot);
@@ -816,80 +821,99 @@ public final class MealActivity extends AppThemeActivity {
                 TextView nutrition = Foundation.text(this, R.style.FitLabel, false);
                 nutrition.setId(R.id.meal_nutrition_saved);
                 nutrition.setText(savedNutrition(food));
-                nutrition.setLineSpacing(EntryStyle.dp(this, 2), 1);
-                add(card, nutrition);
+                card.addView(nutrition);
             }
         }
     }
 
-    private void nutritionGoalSummary(LinearLayout page, MealIntake intake) {
+    private void nutritionGoalSummary(LinearLayout page) {
         LinearLayout summary = card(page);
-        TextView heading = Foundation.text(this, R.style.FitHeading, true);
-        heading.setText(R.string.nutrition_goal_title);
-        add(summary, heading);
+        Button manage = button(R.id.nutrition_goal_manage, getString(R.string.nutrition_goal_manage), false, !busy(),
+                () -> startActivity(NutritionGoalActivity.forDay(this, screen.day)));
+        EntryStyle.link(manage, R.drawable.entry_target);
+        manage.setBackground(null);
+        manage.setPadding(0, 0, 0, 0);
+        summary.addView(manage, new LinearLayout.LayoutParams(-1, -2));
         var result = screen.nutritionGoal;
         if (result == null || !screen.day.equals(result.day())) {
-            label(summary, getString(R.string.nutrition_goal_loading)).setId(R.id.nutrition_goal_summary_status);
+            note(summary, getString(R.string.nutrition_goal_loading)).setId(R.id.nutrition_goal_summary_status);
         } else if (result.status() == NutritionGoalStore.Status.ACTIVE) {
-            NutritionGoal goal = result.goal();
-            label(summary, getString(R.string.nutrition_goal_active,
-                    getString(NutritionGoalActivity.purposeLabel(goal.purpose())), result.effectiveDay().toString()))
-                    .setId(R.id.nutrition_goal_summary_status);
-            List<String> targets = new ArrayList<>();
-            for (var field : NutritionGoalActivity.FIELDS) {
-                BigDecimal amount = goal.amount(field.nutrient());
-                if (amount == null) continue;
-                String name = getString(field.label());
-                BigDecimal percentage = goal.percentage(result.day(), intake, field.nutrient());
-                targets.add(percentage == null
-                        ? getString(R.string.nutrition_goal_amount, name, decimal(amount), field.unit())
-                        : getString(R.string.nutrition_goal_ratio, name, decimal(amount), field.unit(),
-                                percentage.toPlainString()));
-            }
-            label(summary, TextUtils.join("\n", targets)).setId(R.id.nutrition_goal_targets);
+            note(summary, getString(R.string.nutrition_goal_active,
+                    getString(NutritionGoalActivity.purposeLabel(result.goal().purpose())),
+                    result.effectiveDay().toString())).setId(R.id.nutrition_goal_summary_status);
         } else {
             int message = result.status() == NutritionGoalStore.Status.ABSENT
                     ? R.string.nutrition_goal_absent : R.string.nutrition_goal_unreadable;
-            label(summary, getString(message)).setId(R.id.nutrition_goal_summary_status);
+            note(summary, getString(message)).setId(R.id.nutrition_goal_summary_status);
         }
         var schedule = screen.nutritionGoalSchedule;
         if (result != null && screen.day.equals(result.day()) && schedule != null) {
             if (schedule.effectiveDay() != null) {
-                label(summary, getString(R.string.nutrition_goal_scheduled, schedule.effectiveDay().toString()))
+                note(summary, getString(R.string.nutrition_goal_scheduled, schedule.effectiveDay().toString()))
                         .setId(R.id.nutrition_goal_schedule);
             } else if (schedule.unreadable() && result.status() != NutritionGoalStore.Status.UNREADABLE) {
-                label(summary, getString(R.string.nutrition_goal_schedule_unreadable))
+                note(summary, getString(R.string.nutrition_goal_schedule_unreadable))
                         .setId(R.id.nutrition_goal_schedule);
             }
         }
-        action(summary, R.id.nutrition_goal_manage, R.string.nutrition_goal_manage, false, !busy(),
-                () -> startActivity(NutritionGoalActivity.forDay(this, screen.day)));
     }
 
+    private TextView note(LinearLayout parent, String text) {
+        TextView note = Foundation.text(this, R.style.FitLabel, false);
+        note.setText(text);
+        parent.addView(note);
+        return note;
+    }
+
+    /** What was eaten next to what was planned, one nutrient per line. */
     private void dailySummary(LinearLayout page, MealLog.Day snapshot, MealIntake intake, boolean compact) {
         LinearLayout summary = card(page);
-        EntryStyle.highlight(summary);
-        TextView heading = Foundation.text(this, R.style.FitHeading, true);
-        heading.setText(R.string.meal_day_summary);
-        EntryStyle.symbols(heading, R.drawable.ic_tab_meal, 0, R.color.active);
-        summary.addView(heading);
+        LinearLayout heading = new LinearLayout(this);
+        TextView title = Foundation.text(this, R.style.FitHeading, true);
+        title.setText(R.string.meal_day_summary);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         boolean empty = snapshot.meals().isEmpty();
         boolean complete = snapshot.completion() == DayCompletion.COMPLETE;
-        int status = empty ? R.string.meal_day_unrecorded
-                : complete ? R.string.meal_day_complete : R.string.meal_day_in_progress;
-        label(summary, getString(status)).setId(R.id.meal_day_status);
+        TextView status = Foundation.text(this, R.style.FitLabel, false);
+        status.setId(R.id.meal_day_status);
+        status.setText(empty ? R.string.meal_day_unrecorded
+                : complete ? R.string.meal_day_complete : R.string.meal_day_in_progress);
+        if (complete) status.setTextColor(getColor(R.color.active));
+        heading.addView(status);
+        summary.addView(heading);
+
+        var saved = screen.nutritionGoal;
+        NutritionGoal goal = saved != null && screen.day.equals(saved.day())
+                && saved.status() == NutritionGoalStore.Status.ACTIVE ? saved.goal() : null;
+        LinearLayout amounts = column();
+        for (var field : NutritionGoalActivity.FIELDS) {
+            BigDecimal target = goal == null ? null : goal.amount(field.nutrient());
+            if (empty && target == null) continue;
+            String name = getString(field.label());
+            // The value keeps its own wording for unknown and partly known amounts.
+            String amount = empty ? "" : intakeValue(intake, field.nutrient(), field.label(), field.unit())
+                    .substring(name.length()).trim();
+            if (target != null) {
+                String planned = getString(R.string.meal_day_target, decimal(target), field.unit());
+                amount = amount.isEmpty() ? planned : getString(R.string.meal_day_against, amount, planned);
+                BigDecimal percentage = goal.percentage(saved.day(), intake, field.nutrient());
+                if (percentage != null) amount = getString(R.string.meal_day_ratio, amount, percentage.toPlainString());
+            }
+            LinearLayout row = EntryStyle.value(this, name, amount);
+            if (field.nutrient() == Nutrient.CALORIES) {
+                ((TextView) row.getTag()).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            }
+            Foundation.add(amounts, row, R.dimen.space_small);
+        }
+        if (amounts.getChildCount() > 0) {
+            amounts.setId(empty ? R.id.nutrition_goal_targets : R.id.meal_day_totals);
+            summary.addView(amounts);
+        }
         if (empty) return;
 
-        String totals = TextUtils.join("\n", List.of(
-                intakeValue(intake, Nutrient.CALORIES, R.string.meal_nutrition_calories, "kcal"),
-                intakeValue(intake, Nutrient.CARBOHYDRATE, R.string.meal_nutrition_carbohydrate, "g"),
-                intakeValue(intake, Nutrient.PROTEIN, R.string.meal_nutrition_protein, "g"),
-                intakeValue(intake, Nutrient.FAT, R.string.meal_nutrition_fat, "g")));
-        TextView amounts = label(summary, totals);
-        amounts.setId(R.id.meal_day_totals);
-        amounts.setLineSpacing(EntryStyle.dp(this, 3), 1);
         Button details = button(R.id.meal_day_details, getString(R.string.meal_day_details), false, !busy(),
                 () -> showIntakeDetails(intake));
+        EntryStyle.quiet(details);
         if (complete) {
             add(summary, details);
         } else {
@@ -928,12 +952,12 @@ public final class MealActivity extends AppThemeActivity {
                 : draft.id == 0 ? R.string.meal_add : R.string.meal_edit_title;
         title(page, title);
         status(page);
-        label(page, getString(R.string.meal_date_label));
-        add(page, dateButton(R.id.meal_edit_date, draft.day, editable, day -> {
+        Button date = dateButton(R.id.meal_edit_date, draft.day, editable, day -> {
             draft.day = day;
             render();
-        }));
-        label(page, getString(R.string.meal_slot_label));
+        });
+        EntryStyle.quiet(date);
+        EntryStyle.symbols(date, R.drawable.entry_calendar, 0, R.color.active);
         Spinner slot = new Spinner(this);
         slot.setId(R.id.meal_slot);
         slot.setSaveEnabled(false);
@@ -954,18 +978,33 @@ public final class MealActivity extends AppThemeActivity {
 
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
-        add(page, slot);
-        action(page, R.id.meal_photo_open, R.string.meal_photo_title, false, editable, () -> openPhoto(draft));
+        // The day and the meal belong together. Both keep their full names for screen readers.
+        LinearLayout when = new LinearLayout(this);
+        when.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        if (EntryStyle.largeText(this)) {
+            when.setOrientation(LinearLayout.VERTICAL);
+            when.addView(date, new LinearLayout.LayoutParams(-1, -2));
+            when.addView(slot, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            when.addView(date, new LinearLayout.LayoutParams(0, -2, 1));
+            when.addView(slot, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        add(page, when);
+        Button photo = button(R.id.meal_photo_open, getString(R.string.meal_photo_title), false, editable,
+                () -> openPhoto(draft));
+        EntryStyle.link(photo, R.drawable.ic_tab_camera);
+        add(page, photo);
         if (draft.invalidRow >= 0) label(page, getString(R.string.meal_form_error, draft.invalidRow + 1));
         for (int index = 0; index < draft.rows.size(); index++) {
             foodFields(page, draft, index, editable, scroll);
         }
-        action(page, R.id.meal_food_add, R.string.meal_food_add, false, editable, () -> {
+        Button another = action(page, R.id.meal_food_add, R.string.meal_food_add, false, editable, () -> {
             draft.rows.add(blankFood());
             render();
         });
+        EntryStyle.quiet(another);
         action(page, R.id.meal_save, R.string.meal_save, true, editable && screen.listing != null, () -> save(draft));
-        action(page, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft);
+        EntryStyle.quiet(action(page, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft));
     }
 
     private void foodFields(LinearLayout page, Draft draft, int index, boolean editable, ScrollView scroll) {
@@ -980,6 +1019,14 @@ public final class MealActivity extends AppThemeActivity {
         EditText name = field(card, R.id.meal_food_name, R.string.meal_food_name, row.name(), index, false, editable);
         EditText amount = field(card, R.id.meal_food_amount, R.string.meal_food_amount, row.amount(), index, true, editable);
         EditText unit = field(card, R.id.meal_food_unit, R.string.meal_food_unit, row.unit(), index, false, editable);
+        if (!EntryStyle.largeText(this)) {
+            card.removeView(amount);
+            card.removeView(unit);
+            LinearLayout portion = new LinearLayout(this);
+            portion.addView(amount, new LinearLayout.LayoutParams(0, -2, 3));
+            portion.addView(unit, new LinearLayout.LayoutParams(0, -2, 2));
+            add(card, portion);
+        }
         Button basis = action(card, R.id.meal_food_basis, R.string.meal_basis_label, false, editable, () -> {
             FoodInput input = draftFood.input;
             AlertDialog choices = new AlertDialog.Builder(this).setTitle(R.string.meal_basis_label)
@@ -1008,12 +1055,14 @@ public final class MealActivity extends AppThemeActivity {
         int generation = viewGeneration;
         Button packaged = action(card, R.id.meal_packaged_open, R.string.packaged_title, false, editable,
                 () -> openPackagedFood(draft, draftFood));
+        EntryStyle.quiet(packaged);
         packaged.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, packaged.getText()));
         Button lookup = action(card, R.id.meal_nutrition_lookup, R.string.meal_nutrition_lookup, false, editable,
                 () -> lookupNutrition(draft, draftFood, generation, status));
         lookup.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, lookup.getText()));
         Button manual = action(card, R.id.meal_nutrition_edit, R.string.meal_nutrition_edit, false, editable,
                 () -> editManualNutrition(draft, draftFood, generation));
+        EntryStyle.quiet(manual);
         manual.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, manual.getText()));
         TextView changed = label(card, getString(R.string.meal_food_snapshot_change));
         Button clearSelection = action(card, R.id.meal_nutrition_clear, R.string.meal_nutrition_clear, false, editable,
@@ -1523,9 +1572,15 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private Button dateButton(int id, LocalDate day, boolean enabled, Consumer<LocalDate> selected) {
-        Button date = button(id, day.toString(), false, enabled, () -> chooseDate(day, selected));
+        Button date = button(id, dayLabel(day), false, enabled, () -> chooseDate(day, selected));
         date.setContentDescription(getString(R.string.meal_date, day));
         return date;
+    }
+
+    /** The year appears only when it is not this year. */
+    static String dayLabel(LocalDate day) {
+        return ExerciseRecordsDates.format(day, LocalDate.now()) + day.format(
+                java.time.format.DateTimeFormatter.ofPattern(" (E)", java.util.Locale.KOREAN));
     }
 
     private void chooseDate(LocalDate day, Consumer<LocalDate> selected) {
@@ -1594,10 +1649,9 @@ public final class MealActivity extends AppThemeActivity {
             default -> R.string.meal_nutrition_unclassified;
         };
         List<String> lines = new ArrayList<>();
-        lines.add(getString(type));
         boolean packaged = PackagedFood.hasSource(food);
-        lines.add(packaged ? PackagedFoodActivity.nutrientSummary(this, food.nutrients())
-                : nutrientValues(food.nutrients()));
+        lines.add((packaged ? PackagedFoodActivity.nutrientSummary(this, food.nutrients())
+                : nutrientValues(food.nutrients(), true)) + " · " + getString(type));
         addSourceDetails(lines, source);
         boolean converted = MealNutrition.showsConversion(food);
         if (converted || PackagedFood.showsConversion(food)) {
@@ -1638,6 +1692,10 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private String nutrientValues(Nutrients nutrients) {
+        return nutrientValues(nutrients, false);
+    }
+
+    private String nutrientValues(Nutrients nutrients, boolean saved) {
         List<String> values = new ArrayList<>();
         addNutrient(values, R.string.meal_nutrition_calories, nutrients.calories(), "kcal");
         addNutrient(values, R.string.meal_nutrition_carbohydrate, nutrients.carbohydrate(), "g");
@@ -1649,7 +1707,10 @@ public final class MealActivity extends AppThemeActivity {
         addNutrient(values, R.string.meal_nutrition_sodium, nutrients.sodium(), "mg");
         addNutrient(values, R.string.meal_nutrition_cholesterol, nutrients.cholesterol(), "mg");
         if (values.isEmpty()) return getString(R.string.meal_nutrition_all_unknown);
-        if (nutrients.hasUnknown()) values.add(getString(R.string.meal_food_unknown));
+        // In the day's list, only a gap in the four totals above it needs a remark on every food.
+        boolean gap = nutrients.calories() == null || nutrients.carbohydrate() == null
+                || nutrients.protein() == null || nutrients.fat() == null;
+        if (saved ? gap : nutrients.hasUnknown()) values.add(getString(R.string.meal_food_unknown));
         return TextUtils.join(" · ", values);
     }
 

@@ -69,6 +69,9 @@ final class TopLevelTabs {
         bar.setId(R.id.top_level_tabs);
         bar.setBaselineAligned(false);
         bar.setBackgroundColor(activity.getColor(R.color.surface));
+        View edge = new View(activity);
+        edge.setBackgroundColor(activity.getColor(R.color.entry_line));
+        root.addView(edge, new LinearLayout.LayoutParams(-1, Math.max(1, EntryStyle.dp(activity, 1))));
         int inset = Foundation.size(activity, R.dimen.space_small);
         bar.setPadding(inset, inset / 2, inset, inset / 2);
         int touch = Foundation.size(activity, R.dimen.touch);

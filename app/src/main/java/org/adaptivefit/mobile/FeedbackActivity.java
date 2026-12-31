@@ -185,12 +185,13 @@ public final class FeedbackActivity extends AppThemeActivity {
                 receiptHeader(result.kind(), result);
             }
             label(format.goal(result.goal()), false).setTag("feedback_goal");
-            if (period) label(getString(R.string.feedback_local), false);
             SessionSummaryView summary = new SessionSummaryView(this);
             Foundation.add(column, summary, R.dimen.space_medium);
             boolean infer = result.goal() != null && result.current().hasWorkout();
-            summary.showEvidence(format.summary(result), infer ? getString(R.string.feedback_loading) : "");
-            if (!period) label(getString(R.string.feedback_local), false);
+            summary.showEvidence(named(format.summary(result), result), infer ? getString(R.string.feedback_loading) : "");
+            TextView local = Foundation.text(this, R.style.FitLabel, false);
+            local.setText(R.string.feedback_local);
+            Foundation.add(column, local, R.dimen.space_medium);
             if (infer) {
                 pending = new Inference(result, summary);
                 pending.start();
@@ -204,6 +205,18 @@ public final class FeedbackActivity extends AppThemeActivity {
                 error("cardio".equals(mode) ? R.string.cardio_reopen : R.string.coaching_read_failed);
             }
         }
+    }
+
+    /** Exercise names in bold, so each one's lines can be found while scrolling. */
+    private static CharSequence named(String summary, FeedbackRepository.Result result) {
+        android.text.SpannableString text = new android.text.SpannableString(summary);
+        for (String name : result.current().exercises().keySet()) {
+            for (int at = summary.indexOf("\n" + name + " ·"); at >= 0; at = summary.indexOf("\n" + name + " ·", at + 1)) {
+                text.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at + 1,
+                        at + 1 + name.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return text;
     }
 
     private void receiptHeader(String kind, FeedbackRepository.Result result) {
@@ -265,12 +278,16 @@ public final class FeedbackActivity extends AppThemeActivity {
     }
 
     private void controls() {
-        button("feedback_date", getString(R.string.record_date, FeedbackText.date(day)), () -> {
+        LinearLayout units = new LinearLayout(this);
+        units.setBaselineAligned(false);
+        Foundation.add(column, units, R.dimen.space_small);
+        Button date = button("feedback_date", getString(R.string.record_date, FeedbackText.date(day)), () -> {
             new DatePickerDialog(this, (view, y, m, d) -> {
                 day = LocalDate.of(y, m + 1, d);
                 refresh();
             }, day.getYear(), day.getMonthValue() - 1, day.getDayOfMonth()).show();
         });
+        EntryStyle.link(date, R.drawable.entry_calendar);
         for (FeedbackRepository.Unit option : FeedbackRepository.Unit.values()) {
             int title = switch (option) {
                 case DAY -> R.string.feedback_day;
@@ -278,7 +295,13 @@ public final class FeedbackActivity extends AppThemeActivity {
                 case MONTH -> R.string.feedback_month;
             };
             Button tab = button("feedback_" + option, getString(title), () -> { unit = option; refresh(); });
+            column.removeView(tab);
+            EntryStyle.choice(tab, option == unit);
             tab.setEnabled(option != unit);
+            tab.setTextColor(getColor(option == unit ? R.color.on_active : R.color.ink));
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, -2, 1);
+            if (units.getChildCount() > 0) place.setMarginStart(Foundation.size(this, R.dimen.space_small));
+            units.addView(tab, place);
         }
     }
 

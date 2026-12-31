@@ -164,6 +164,7 @@ public final class NutritionGoalActivity extends AppThemeActivity {
         page.addView(text(R.style.FitTitle, R.string.nutrition_goal_manage, true));
 
         date = action(page, R.id.nutrition_goal_date, R.string.nutrition_goal_date, false, this::pickDate);
+        EntryStyle.link(date, R.drawable.entry_calendar);
         Foundation.add(page, text(R.style.FitHeading, R.string.nutrition_goal_purpose, true), R.dimen.space_medium);
         purposes = new RadioGroup(this);
         purposes.setOrientation(LinearLayout.VERTICAL);
@@ -203,6 +204,9 @@ public final class NutritionGoalActivity extends AppThemeActivity {
         save = action(page, R.id.nutrition_goal_save, R.string.nutrition_goal_save, true, this::prepareSave);
         clear = action(page, R.id.nutrition_goal_clear, R.string.nutrition_goal_clear, false, () -> confirm(null));
         cancel = action(page, R.id.nutrition_goal_cancel, android.R.string.cancel, false, this::cancel);
+        EntryStyle.quiet(clear);
+        EntryStyle.quiet(cancel);
+        EntryStyle.hideWhenEmpty(status);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
         restoreForm();

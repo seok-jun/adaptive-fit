@@ -2,7 +2,6 @@ package org.adaptivefit.mobile;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.TypedArray;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -53,22 +52,22 @@ public final class SettingsActivity extends AppThemeActivity {
         page.addView(title);
 
         connection = row(R.id.settings_connection, R.string.coach_settings_title);
-        provider = label(connection, R.style.FitBody, R.id.settings_provider);
-        model = label(connection, R.style.FitBody, R.id.settings_model);
+        provider = label(connection, R.style.FitLabel, R.id.settings_provider);
+        model = label(connection, R.style.FitLabel, R.id.settings_model);
         status = label(connection, R.style.FitLabel, R.id.settings_status);
         bind(new SettingsSummary(R.string.my_loading, 0, null));
         connection.setOnClickListener(view -> startActivity(new Intent(this, CoachSettingsActivity.class)));
-        Foundation.add(page, connection, R.dimen.space_medium);
+        Foundation.add(page, connection, R.dimen.space_small);
 
         SettingRow models = row(R.id.settings_model_inference, R.string.settings_model_inference);
         models.setContentDescription(getString(R.string.settings_model_inference));
         models.setOnClickListener(view -> startActivity(new Intent(this, CoachModelSettingsActivity.class)));
-        Foundation.add(page, models, R.dimen.space_small);
+        page.addView(models);
         theme = row(R.id.settings_theme, R.string.settings_theme);
         themeChoice = label(theme, R.style.FitLabel, View.NO_ID);
         bindTheme();
         theme.setOnClickListener(view -> startActivity(new Intent(this, ThemeSettingsActivity.class)));
-        Foundation.add(page, theme, R.dimen.space_small);
+        page.addView(theme);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
     }
@@ -141,17 +140,16 @@ public final class SettingsActivity extends AppThemeActivity {
     private SettingRow row(int id, int title) {
         SettingRow row = new SettingRow(this);
         row.setId(id);
-        Foundation.card(row);
-        row.setMinimumHeight(Foundation.size(this, R.dimen.touch));
+        row.setOrientation(LinearLayout.VERTICAL);
+        EntryStyle.row(row);
+        row.setMinimumHeight(EntryStyle.dp(this, 56));
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setFocusable(true);
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        TypedArray style = obtainStyledAttributes(new int[]{android.R.attr.selectableItemBackground});
-        try {
-            row.setForeground(style.getDrawable(0));
-        } finally {
-            style.recycle();
-        }
-        label(row, R.style.FitHeading, View.NO_ID).setText(title);
+        TextView name = label(row, R.style.FitBody, View.NO_ID);
+        name.setText(title);
+        name.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        EntryStyle.symbols(name, 0, R.drawable.entry_next, R.color.active);
         return row;
     }
 

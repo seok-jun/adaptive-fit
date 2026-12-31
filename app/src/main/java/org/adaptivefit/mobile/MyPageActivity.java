@@ -39,14 +39,14 @@ public final class MyPageActivity extends AppThemeActivity {
 
         LinearLayout profile = new LinearLayout(this);
         profile.setId(R.id.my_profile);
-        Foundation.card(profile);
-        EntryStyle.highlight(profile);
-        TextView heading = label(R.style.FitHeading, R.string.my_profile, true);
-        EntryStyle.symbols(heading, R.drawable.ic_tab_my_active, 0, R.color.active);
-        profile.addView(heading);
+        profile.setOrientation(LinearLayout.VERTICAL);
+        profile.setPadding(0, 0, 0, Foundation.size(this, R.dimen.space_medium));
         purpose = profileValue(profile, R.string.my_goal_label, R.id.my_goal);
         weight = profileValue(profile, R.string.my_weight_label, R.id.my_weight);
-        Foundation.add(page, profile, R.dimen.space_medium);
+        Foundation.add(page, profile, R.dimen.space_small);
+        View edge = new View(this);
+        edge.setBackgroundColor(getColor(R.color.entry_line));
+        page.addView(edge, new LinearLayout.LayoutParams(-1, Math.max(1, EntryStyle.dp(this, 1))));
 
         addMenu(page, R.id.my_personal, R.string.my_personal, R.drawable.ic_tab_my);
         addMenu(page, R.id.my_energy, R.string.energy_title, R.drawable.entry_energy);
@@ -134,7 +134,6 @@ public final class MyPageActivity extends AppThemeActivity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = label(R.style.FitLabel, caption, false);
-        name.setTextColor(getColor(R.color.ink));
         TextView value = label(R.style.FitBody, R.string.my_loading, false);
         value.setId(id);
         if (getResources().getConfiguration().fontScale > 1.2f) {
@@ -157,11 +156,8 @@ public final class MyPageActivity extends AppThemeActivity {
         row.setId(id);
         row.setMinimumHeight(Foundation.size(this, R.dimen.touch));
         row.setGravity(Gravity.CENTER_VERTICAL);
-        Foundation.card(row);
-        EntryStyle.surface(row, R.color.surface, false);
-        int side = Foundation.size(this, R.dimen.space_medium);
-        int vertical = EntryStyle.dp(this, 12);
-        row.setPadding(side, vertical, side, vertical);
+        EntryStyle.row(row);
+        row.setMinimumHeight(EntryStyle.dp(this, 56));
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if (Build.VERSION.SDK_INT >= 28) row.setScreenReaderFocusable(true);
         TextView name = label(R.style.FitBody, title, false);
@@ -199,6 +195,6 @@ public final class MyPageActivity extends AppThemeActivity {
             status.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(status);
         }
-        Foundation.add(page, row, R.dimen.space_small);
+        page.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 }

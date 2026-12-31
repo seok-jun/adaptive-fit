@@ -213,10 +213,6 @@ public final class AbilityActivity extends AppThemeActivity {
         page.setFocusableInTouchMode(true);
         Foundation.pad(page, R.dimen.page_margin);
         scroll.addView(page);
-        if (editing == null) {
-            int backTitle = !cardio && exercise != null ? R.string.ability_choose_back : R.string.ability_back;
-            button(page, getString(backTitle), "ability_back", false, this::back);
-        }
         heading(page, getString(R.string.my_ability), "ability_title", R.style.FitTitle);
         if (loading) {
             text(page, getString(R.string.ability_loading), "ability_loading", R.style.FitBody);
@@ -228,6 +224,10 @@ public final class AbilityActivity extends AppThemeActivity {
             else exerciseList();
         }
         setContentView(scroll);
+        View back = findViewById(R.id.screen_back);
+        back.setTag("ability_back");
+        back.setContentDescription(getString(editing != null ? R.string.ability_cancel
+                : !cardio && exercise != null ? R.string.ability_choose_back : R.string.ability_back));
         Foundation.applySystemBars(getWindow(), scroll, true);
         ScrollView screen = scroll;
         if (y > 0) screen.post(() -> screen.scrollTo(0, y));
@@ -240,6 +240,8 @@ public final class AbilityActivity extends AppThemeActivity {
                 () -> chooseCategory(false));
         Button aerobic = action(getString(R.string.ability_cardio), "ability_cardio", cardio,
                 () -> chooseCategory(true));
+        EntryStyle.choice(weights, !cardio);
+        EntryStyle.choice(aerobic, cardio);
         linkAccessibilityOrder(weights, aerobic);
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
         left.setMarginEnd(Foundation.size(this, R.dimen.space_small));
@@ -268,7 +270,9 @@ public final class AbilityActivity extends AppThemeActivity {
             text(list, getString(R.string.ability_catalog_failed), "ability_catalog_failed", R.style.FitLabel);
         }
         for (String name : catalog.weights()) {
-            button(list, name, "ability_exercise:" + name, false, () -> chooseExercise(name));
+            Button item = action(name, "ability_exercise:" + name, false, () -> chooseExercise(name));
+            EntryStyle.link(item, 0);
+            list.addView(item, new LinearLayout.LayoutParams(-1, -2));
         }
     }
 
@@ -320,6 +324,7 @@ public final class AbilityActivity extends AppThemeActivity {
         }
         Button edit = button(section, getString(latest == null ? R.string.ability_add : R.string.ability_edit),
                 "ability_edit:" + metric.key, false, () -> openEditor(metric, latest));
+        EntryStyle.quiet(edit);
         edit.setContentDescription(getString(latest == null ? R.string.ability_add_named
                 : R.string.ability_edit_named, getString(title(metric))));
         if (records.size() < 2) return;
@@ -329,6 +334,7 @@ public final class AbilityActivity extends AppThemeActivity {
                     if (!expanded.remove(metric)) expanded.add(metric);
                     render(scroll.getScrollY());
                 });
+        EntryStyle.quiet(toggle);
         toggle.setContentDescription(getString(visible ? R.string.ability_hide_history_named
                 : R.string.ability_show_history_named, getString(title(metric))));
         linkAccessibilityOrder(edit, toggle);
@@ -403,7 +409,9 @@ public final class AbilityActivity extends AppThemeActivity {
         if (second != null) second.setEnabled(!saving);
         button(section, getString(saving ? R.string.ability_saving : R.string.ability_save),
                 "ability_save", true, this::save).setEnabled(!saving);
-        button(section, getString(R.string.ability_cancel), "ability_cancel", false, this::back).setEnabled(!saving);
+        Button cancel = button(section, getString(R.string.ability_cancel), "ability_cancel", false, this::back);
+        EntryStyle.quiet(cancel);
+        cancel.setEnabled(!saving);
     }
 
     private EditText field(LinearLayout section, int labelId, String tag, String value, boolean decimal) {

@@ -19,10 +19,13 @@ final class EnergyComparisonView extends LinearLayout {
     EnergyComparisonView(Context context, boolean home) {
         super(context);
         this.home = home;
-        Foundation.card(this);
-        TextView title = Foundation.text(context, R.style.FitHeading, true);
-        title.setText(R.string.energy_balance_title);
-        addView(title);
+        setOrientation(VERTICAL);
+        if (!home) {
+            Foundation.card(this);
+            TextView title = Foundation.text(context, R.style.FitHeading, true);
+            title.setText(R.string.energy_balance_title);
+            addView(title);
+        }
         values = new LinearLayout(context);
         values.setOrientation(VERTICAL);
         addView(values);
@@ -30,16 +33,14 @@ final class EnergyComparisonView extends LinearLayout {
             meal = new Button(context);
             meal.setId(R.id.home_energy_meal);
             meal.setText(R.string.energy_balance_meal);
-            Foundation.koreanLines(meal);
-            Foundation.setAction(meal, false, R.style.FitBody, R.dimen.touch);
-            Foundation.add(this, meal, R.dimen.space_medium);
+            EntryStyle.link(meal, R.drawable.ic_tab_meal);
+            Foundation.add(this, meal, R.dimen.space_small);
 
             trends = new Button(context);
             trends.setId(R.id.home_nutrition_trends);
             trends.setText(R.string.nutrition_trends_open);
-            Foundation.koreanLines(trends);
-            Foundation.setAction(trends, false, R.style.FitBody, R.dimen.touch);
-            Foundation.add(this, trends, R.dimen.space_small);
+            EntryStyle.link(trends, R.drawable.entry_chart);
+            addView(trends, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
     }
 
@@ -47,6 +48,17 @@ final class EnergyComparisonView extends LinearLayout {
         meal.setOnClickListener(view -> openMeal.run());
         trends.setOnClickListener(view -> openTrends.run());
         bind(null, true);
+    }
+
+    /** The one value worth reading while the details are closed. */
+    String summary(EnergyComparison comparison) {
+        MealIntake intake = comparison.intake();
+        if (intake == null) return text(R.string.fold_failed);
+        var calories = intake.total(Nutrient.CALORIES);
+        if (calories.totalFoods() == 0) return text(R.string.energy_balance_no_meal);
+        if (calories.sum() == null) return text(R.string.energy_balance_intake_unknown);
+        return text(R.string.energy_balance_short,
+                EnergyComparison.number(MealIntake.displayed(calories.sum())));
     }
 
     void showError() {
@@ -70,9 +82,10 @@ final class EnergyComparisonView extends LinearLayout {
         int estimateLabel = today ? R.string.energy_balance_today_estimate : R.string.energy_balance_day_estimate;
         if (estimate.unavailableReason() == null) {
             line(R.id.energy_balance_estimate, text(estimateLabel, EnergyComparison.number(estimate.roundedKcal())),
-                    R.style.FitHeading);
+                    R.style.FitBody).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else {
-            line(R.id.energy_balance_estimate, text(R.string.energy_balance_estimate_missing), R.style.FitHeading);
+            line(R.id.energy_balance_estimate, text(R.string.energy_balance_estimate_missing), R.style.FitBody)
+                    .setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             line(0, text(EnergyExpenditureActivity.reasonMessage(estimate.unavailableReason())), R.style.FitBody);
         }
 
@@ -81,15 +94,15 @@ final class EnergyComparisonView extends LinearLayout {
             String sign = difference.signum() < 0 ? "−" : difference.signum() > 0 ? "+" : "";
             line(R.id.energy_balance_difference,
                     text(R.string.energy_balance_difference, sign + EnergyComparison.number(difference.abs())),
-                    R.style.FitHeading);
+                    R.style.FitHeading).setTextColor(context.getColor(R.color.active));
         }
         if (estimate.unavailableReason() == null) {
             line(R.id.energy_balance_basis, text(R.string.energy_basis, estimate.effectiveDay().toString(),
                     estimate.weightMeasuredDay().toString(), BodyRecords.formatNumber(estimate.currentHeightCm())),
-                    R.style.FitBody);
+                    R.style.FitLabel);
         }
         line(R.id.energy_balance_workout, EnergyExpenditureActivity.workoutMessage(context, expenditure.workout()),
-                R.style.FitBody);
+                R.style.FitLabel);
         line(0, text(R.string.energy_workout_explanation), R.style.FitLabel);
     }
 
@@ -110,15 +123,17 @@ final class EnergyComparisonView extends LinearLayout {
                 : text(R.string.energy_balance_kcal, EnergyComparison.number(MealIntake.displayed(calories.sum())));
         String intakeText = text(label, value);
         if (calories.partial()) intakeText = text(R.string.meal_day_partial, intakeText);
-        line(R.id.energy_balance_intake, intakeText, R.style.FitHeading);
+        line(R.id.energy_balance_intake, intakeText, R.style.FitBody)
+                .setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         if (!complete) line(0, text(R.string.meal_day_in_progress), R.style.FitLabel);
     }
 
-    private void line(int id, String value, int style) {
+    private TextView line(int id, String value, int style) {
         TextView view = Foundation.text(getContext(), style, false);
         if (id != 0) view.setId(id);
         view.setText(value);
         Foundation.add(values, view, R.dimen.space_small);
+        return view;
     }
 
     private String text(int resource, Object... args) {

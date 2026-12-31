@@ -9,6 +9,7 @@ import android.text.Spanned;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -40,7 +41,9 @@ final class DashboardHomeView extends ScrollView {
     private final TextView weekRange;
     private final TextView goalHint;
     private final GoalAchievementCard achievement;
+    private final Fold achievementFold;
     private final EnergyComparisonView energy;
+    private final Fold energyFold;
     private final Card volume;
     private final Card consistency;
     private final Card balance;
@@ -61,6 +64,7 @@ final class DashboardHomeView extends ScrollView {
     private DashboardHomeData.Volume weekly;
     private DashboardHomeData.Consistency recent;
     private final List<Button> volumeDays = new ArrayList<>();
+    private final List<Fold> folds = new ArrayList<>();
     private final List<DashboardHomeCharts.HeatColumn> heatColumns = new ArrayList<>();
     private TextView selectedVolume;
     private LinearLayout dateRows;
@@ -99,66 +103,61 @@ final class DashboardHomeView extends ScrollView {
         Foundation.pad(page, R.dimen.page_margin);
         addView(page);
 
-        LinearLayout panel = column();
-        Foundation.card(panel);
-        EntryStyle.highlight(panel);
-        page.addView(panel);
-        LinearLayout header = new LinearLayout(context);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        panel.addView(header);
         LinearLayout status = column();
-        header.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(status);
         date = label(R.style.FitLabel, 0, false);
-        date.setTextColor(context.getColor(R.color.ink));
         status.addView(date);
         title = label(R.style.FitTitle, R.string.home_title, true);
         status.addView(title);
         introduction = label(R.style.FitBody, 0, false);
         introduction.setVisibility(GONE);
         status.addView(introduction);
-        // Leave the full header width for the Korean date at larger font sizes.
-        var config = getResources().getConfiguration();
-        if (config.fontScale <= 1.2f && config.screenWidthDp >= 360) {
-            ImageView mark = new ImageView(context);
-            mark.setImageResource(R.drawable.entry_kettlebell);
-            mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            int width = config.fontScale > 1f ? 94 : 112;
-            header.addView(mark, dp(width), dp(100));
-        }
         workout = column();
-        panel.addView(workout);
+        page.addView(workout);
         goal = label(R.style.FitLabel, 0, false);
         goal.setId(R.id.home_goal);
         goal.setGravity(Gravity.CENTER_VERTICAL);
         goal.setMinHeight(dp(48));
         goal.setOnClickListener(view -> setGoal.run());
-        Foundation.pad(goal, R.dimen.space_small);
-        panel.addView(goal);
-        panel.setPadding(dp(16), dp(16), dp(16), dp(4));
+        page.addView(goal);
 
         weekRange = label(R.style.FitLabel, 0, false);
-        volume = new Card(R.id.home_volume, weekHeading());
+        volume = new Card(R.id.home_volume);
         goalHint = label(R.style.FitLabel, R.string.goal_achievement_empty, false);
         goalHint.setVisibility(GONE);
         balanceLines(goalHint);
         Foundation.add(volume.panel, goalHint, R.dimen.space_medium);
         energy = new EnergyComparisonView(context, true);
         energy.setId(R.id.home_energy);
-        Foundation.add(page, energy, R.dimen.space_medium);
+        energyFold = new Fold("energy", R.string.energy_balance_title);
+        energyFold.content.addView(energy);
+        energyFold.panel.setBackground(new EntryStyle.Rule(context, true));
         achievement = new GoalAchievementCard(context, retry);
-        Foundation.add(page, achievement, R.dimen.space_medium);
-        consistency = new Card(R.id.home_consistency, R.string.home_consistency);
-        balance = new Card(R.id.home_balance, R.string.home_balance);
+        achievementFold = new Fold("achievement", R.string.goal_achievement_title);
+        achievementFold.content.addView(achievement);
+        consistency = new Card(R.id.home_consistency, new Fold("consistency", R.string.home_consistency));
+        balance = new Card(R.id.home_balance, new Fold("balance", R.string.home_balance));
+        consistency.fold.opened = this::scrollToWeek;
+        if (state != null) {
+            List<String> open = state.getStringArrayList("homeOpen");
+            if (open != null) for (Fold fold : folds) fold.open(open.contains(fold.key));
+        }
         body = new BodyCard(context, showBody, retry);
-        Foundation.add(page, body, R.dimen.space_medium);
+        page.addView(body);
         coach = new CoachCardView(context, coachSettings, coachEvidence);
         coach.setVisibility(GONE);
         Foundation.add(page, coach, R.dimen.space_medium);
     }
 
-    void loadingEnergy(Runnable openMeal, Runnable openTrends) { energy.loading(openMeal, openTrends); }
+    void loadingEnergy(Runnable openMeal, Runnable openTrends) {
+        energyFold.loading();
+        energy.loading(openMeal, openTrends);
+    }
 
-    void showEnergy(EnergyComparison comparison) { energy.bind(comparison, true); }
+    void showEnergy(EnergyComparison comparison) {
+        energy.bind(comparison, true);
+        energyFold.summary(energy.summary(comparison));
+    }
 
     void loadingWorkout() {
         workout.removeAllViews();
@@ -264,7 +263,7 @@ final class DashboardHomeView extends ScrollView {
             EntryStyle.symbols(item, 0, R.drawable.entry_arrow, R.color.on_active);
             item.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
         }
-        if (!primary) EntryStyle.surface(item, R.color.surface, false);
+        if (label.equals(text(R.string.home_record))) EntryStyle.quiet(item);
         if (primary && large) item.setTypeface(item.getTypeface(), android.graphics.Typeface.BOLD);
         Foundation.add(workout, item, primary ? R.dimen.space_medium : R.dimen.space_small);
         return item;
@@ -286,6 +285,9 @@ final class DashboardHomeView extends ScrollView {
         if (selectedWeek != null) state.putString("homeWeek", selectedWeek.toString());
         state.putBoolean("homeAllDates", allDates);
         state.putBoolean("homeExploringWeeks", exploringWeeks);
+        ArrayList<String> open = new ArrayList<>();
+        for (Fold fold : folds) if (fold.open) open.add(fold.key);
+        state.putStringArrayList("homeOpen", open);
         state.putInt("homeScroll", initialScroll != 0 ? initialScroll : getScrollY());
     }
 
@@ -295,6 +297,7 @@ final class DashboardHomeView extends ScrollView {
         selectedWeek = null;
         allDates = false;
         exploringWeeks = false;
+        for (Fold fold : folds) fold.open(false);
         if (weekly != null) showVolume(weekly);
         if (recent != null && dateRows != null) showWeek();
         scrollTo(0, 0);
@@ -310,6 +313,7 @@ final class DashboardHomeView extends ScrollView {
             // Activity labels and controls must refer to the same range as their data.
             goalHint.setVisibility(GONE);
             achievement.loading();
+            achievementFold.loading();
             weekly = null;
             recent = null;
             for (Card card : new Card[]{volume, consistency, balance}) card.loading();
@@ -351,8 +355,13 @@ final class DashboardHomeView extends ScrollView {
         boolean hasGoals = weeks.stream().anyMatch(week -> week.average() != null);
         goalHint.setTag(hasGoals ? null : "goal_achievement_empty");
         goalHint.setVisibility(hasGoals ? GONE : VISIBLE);
-        if (hasGoals) achievement.show(weeks, dates.today());
-        else achievement.setVisibility(GONE);
+        achievementFold.panel.setVisibility(hasGoals ? VISIBLE : GONE);
+        if (hasGoals) {
+            achievement.show(weeks, dates.today());
+            achievementFold.summary(achievement.summary(weeks));
+        } else {
+            achievement.setVisibility(GONE);
+        }
     }
 
     void showBody(BodyRecords records) { body.bind(records); }
@@ -370,11 +379,13 @@ final class DashboardHomeView extends ScrollView {
     void showError(int cardId) {
         if (cardId == R.id.home_energy) {
             energy.showError();
+            energyFold.failed();
             return;
         }
         if (cardId == R.id.home_goal_slot) {
             goalHint.setVisibility(GONE);
             achievement.error();
+            achievementFold.failed();
             return;
         }
         Card card;
@@ -384,12 +395,16 @@ final class DashboardHomeView extends ScrollView {
         if (card == volume) weekly = null;
         if (card == consistency) recent = null;
         card.clear();
+        if (card.fold != null) card.fold.failed();
         card.body.addView(label(R.style.FitBody, R.string.home_card_error, false));
         Foundation.add(card.body, button(R.string.home_retry, () -> {
             card.loading();
             retry.run();
         }, false), R.dimen.space_small);
-        if (card == volume) Foundation.add(card.body, reportsButton(), R.dimen.space_small);
+        if (card == volume) {
+            Foundation.add(card.body, reportsButton(), R.dimen.space_small);
+            widenChart();
+        }
         if (card == balance) restoreScroll();
     }
 
@@ -437,21 +452,35 @@ final class DashboardHomeView extends ScrollView {
         rows.setId(R.id.home_current_dates);
         Button toggle = button(0, this::toggleDates, false);
         toggle.setId(R.id.home_toggle_dates);
+        EntryStyle.quiet(toggle);
+        toggle.setTextSize(14);
         Button reports = reportsButton();
-        if (getResources().getConfiguration().fontScale <= 1.2f) {
-            toggle.setTextSize(14);
-            reports.setTextSize(14);
-            EntryStyle.symbols(toggle, R.drawable.entry_calendar, 0, R.color.active);
-            EntryStyle.symbols(reports, R.drawable.entry_chart, 0, R.color.active);
-        }
-        Foundation.add(volume.body, actions(toggle, reports), R.dimen.space_medium);
+        if (active) showChart(value);
+        Foundation.add(volume.body, actions(toggle, reports), R.dimen.space_small);
         volume.body.addView(rows);
         showCurrentDates(rows, toggle);
-        if (active) showChart(value);
+        widenChart();
+    }
+
+    /**
+     * Seven 48dp days need 336dp. On a 360dp screen the week therefore reaches 8dp into both page margins, and
+     * everything else keeps the page's edge.
+     */
+    private void widenChart() {
+        int reach = dp(8);
+        for (int i = 0; i < volume.body.getChildCount(); i++) {
+            View child = volume.body.getChildAt(i);
+            if (child instanceof HorizontalScrollView) continue;
+            LinearLayout.LayoutParams place = (LinearLayout.LayoutParams) child.getLayoutParams();
+            place.setMarginStart(reach);
+            place.setMarginEnd(reach);
+        }
     }
 
     private Button reportsButton() {
         Button reports = button(R.string.records_open, showRecords, false);
+        EntryStyle.quiet(reports);
+        reports.setTextSize(14);
         reports.setId(R.id.home_exercise_reports_slot);
         return reports;
     }
@@ -488,9 +517,8 @@ final class DashboardHomeView extends ScrollView {
     private void showCurrentDates(LinearLayout rows, Button toggle) {
         rows.removeAllViews();
         toggle.setText(allDates ? R.string.home_fold_dates : R.string.home_all_dates);
-        for (DashboardHomeData.Day day : weekly.days()) {
-            if (allDates || day.active()) addDate(rows, day, null);
-        }
+        if (!allDates) return;
+        for (DashboardHomeData.Day day : weekly.days()) addDate(rows, day, null);
     }
 
     private void showChart(DashboardHomeData.Volume value) {
@@ -501,6 +529,7 @@ final class DashboardHomeView extends ScrollView {
         viewport.setFillViewport(true);
         viewport.addView(chart);
         Foundation.add(volume.body, viewport, R.dimen.space_medium);
+        viewport.setHorizontalScrollBarEnabled(false);
         List<Map<ExerciseBodyPart, BigDecimal>> bars = new ArrayList<>();
         BigDecimal max = BigDecimal.ZERO;
         for (DashboardHomeData.Day day : value.days()) {
@@ -540,8 +569,10 @@ final class DashboardHomeView extends ScrollView {
             }
         }
         if (hasCardio) volume.body.addView(label(R.style.FitLabel, R.string.home_cardio_legend, false));
-        selectedVolume = label(R.style.FitBody, 0, false);
-        balanceLines(selectedVolume);
+        Button selected = button(0, () -> showDay.accept((LocalDate) selectedVolume.getTag()), false);
+        EntryStyle.link(selected, 0);
+        selected.setTextAppearance(R.style.FitLabel);
+        selectedVolume = selected;
         selectedVolume.setId(R.id.home_selected_volume);
         selectedVolume.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         Foundation.add(volume.body, selectedVolume, R.dimen.space_small);
@@ -612,10 +643,15 @@ final class DashboardHomeView extends ScrollView {
             boolean selected = day.date().equals(selection);
             Button button = volumeDays.get(i);
             button.setSelected(selected);
-            GradientDrawable outline = shape(selected ? R.color.action_secondary : R.color.surface);
-            if (selected) outline.setStroke(dp(2), getContext().getColor(R.color.active));
-            button.setBackground(outline);
-            if (selected) selectedVolume.setText(text(R.string.home_day_button, DATE.format(day.date()), dayDetails(day)));
+            button.setTextColor(getContext().getColor(selected ? R.color.active : R.color.ink));
+            button.setTypeface(selected ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+            button.setBackground(shape(selected ? R.color.action_secondary : R.color.canvas));
+            if (!selected) continue;
+            selectedVolume.setText(text(R.string.home_day_button, DATE.format(day.date()), dayDetails(day)));
+            selectedVolume.setTag(day.date());
+            // An empty day has no summary to open.
+            selectedVolume.setEnabled(day.active());
+            EntryStyle.symbols(selectedVolume, 0, day.active() ? R.drawable.entry_next : 0, R.color.active);
         }
     }
 
@@ -632,12 +668,19 @@ final class DashboardHomeView extends ScrollView {
         dateRows = column();
         dateRows.setId(R.id.home_date_rows);
         Foundation.add(consistency.body, dateRows, R.dimen.space_small);
+        long weeks = value.levels().keySet().stream()
+                .map(day -> day.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)))
+                .distinct().count();
+        consistency.fold.summary(text(R.string.home_consistency_summary, DashboardHomeData.WEEKS, weeks));
         showWeek();
     }
 
     private void updateHistoryVisibility() {
         if (recent != null) {
-            consistency.panel.setVisibility(!recent.levels().isEmpty() || allDates || exploringWeeks ? VISIBLE : GONE);
+            boolean empty = recent.levels().isEmpty();
+            consistency.panel.setVisibility(!empty || allDates || exploringWeeks ? VISIBLE : GONE);
+            // Without any record this part is only the way to earlier weeks, so show its controls at once.
+            if (empty && allDates) consistency.fold.open(true);
         }
     }
 
@@ -700,10 +743,7 @@ final class DashboardHomeView extends ScrollView {
             column.setSelected(i == activeIndex);
             column.invalidate();
         }
-        if (!heatColumns.isEmpty()) {
-            HorizontalScrollView scroller = heatScroll;
-            scroller.post(() -> scroller.smoothScrollTo(activeIndex * dp(48) + dp(24) - scroller.getWidth() / 2, 0));
-        }
+        scrollToWeek();
         previous.setEnabled(week.isAfter(dates.firstMonday()));
         next.setEnabled(week.isBefore(dates.monday()));
         updateHistoryVisibility();
@@ -715,9 +755,16 @@ final class DashboardHomeView extends ScrollView {
         }
     }
 
+    private void scrollToWeek() {
+        if (heatColumns.isEmpty()) return;
+        int index = (int) java.time.temporal.ChronoUnit.WEEKS.between(dates.firstMonday(), activeWeek());
+        HorizontalScrollView scroller = heatScroll;
+        scroller.post(() -> scroller.smoothScrollTo(index * dp(48) + dp(24) - scroller.getWidth() / 2, 0));
+    }
+
     private void addDate(LinearLayout rows, DashboardHomeData.Day day, Integer level) {
         Button row = button(0, () -> showDay.accept(day.date()), false);
-        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        EntryStyle.link(row, 0);
         row.setTag(day.date());
         String date = DATE.format(day.date());
         if (day.active()) {
@@ -739,7 +786,7 @@ final class DashboardHomeView extends ScrollView {
             row.setText(text(R.string.home_date_empty, date));
         }
         if (level != null) row.setContentDescription(text(R.string.home_date_accessible, row.getText(), level));
-        Foundation.add(rows, row, R.dimen.space_small);
+        rows.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     void showBalance(List<DashboardHomeData.BalanceWeek> weeks) {
@@ -751,6 +798,7 @@ final class DashboardHomeView extends ScrollView {
         }
         TextView summary = label(R.style.FitBody, R.string.home_balance_empty, false);
         balance.body.addView(summary);
+        balance.fold.summary(text(R.string.home_no_records));
         for (int i = 0; i < weeks.size(); i++) {
             DashboardHomeData.BalanceWeek week = weeks.get(i);
             if (week.sets().isEmpty()) continue;
@@ -774,6 +822,9 @@ final class DashboardHomeView extends ScrollView {
             balance.body.addView(new ShareRow(segments, i == 0));
             if (i == 0 && sum > 0) {
                 summary.setText(text(R.string.home_balance_summary, segments.size(), sum));
+                DashboardHomeCharts.Share most = segments.stream()
+                        .max(java.util.Comparator.comparingLong(DashboardHomeCharts.Share::sets)).orElseThrow();
+                balance.fold.summary(most.description());
             }
         }
         restoreScroll();
@@ -787,10 +838,9 @@ final class DashboardHomeView extends ScrollView {
         }
     }
 
+    /** A week's share of sets. The current week also lists every body part as a way into its records. */
     private final class ShareRow extends LinearLayout {
-        private final DashboardHomeCharts.BalancePlot plot;
         private final List<DashboardHomeCharts.Share> shares;
-        private final List<TextView> labels = new ArrayList<>();
         private final List<Button> segmentButtons = new ArrayList<>();
 
         ShareRow(List<DashboardHomeCharts.Share> shares, boolean opensRecords) {
@@ -799,76 +849,71 @@ final class DashboardHomeView extends ScrollView {
             setOrientation(VERTICAL);
             setImportantForAccessibility(opensRecords ? IMPORTANT_FOR_ACCESSIBILITY_NO
                     : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            plot = new DashboardHomeCharts.BalancePlot(getContext(), shares,
+            View plot = new DashboardHomeCharts.BalancePlot(getContext(), shares,
                     label(R.style.FitLabel, 0, false).getTextSize());
-            if (opensRecords) {
-                FrameLayout segments = new FrameLayout(getContext());
-                segments.setLayoutDirection(LAYOUT_DIRECTION_LTR);
-                segments.addView(plot, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-                addView(segments, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
-                for (DashboardHomeCharts.Share share : shares) {
-                    Button target = new Button(getContext());
-                    target.setBackground(null);
-                    connect(target, share);
-                    segments.addView(target, new FrameLayout.LayoutParams(0, LayoutParams.MATCH_PARENT));
-                    segmentButtons.add(target);
-                }
-            } else {
-                addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
+            if (!opensRecords) {
+                addView(plot, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(28)));
+                List<String> values = new ArrayList<>();
+                for (DashboardHomeCharts.Share share : shares) values.add(share.description());
+                TextView line = label(R.style.FitLabel, 0, false);
+                line.setText(String.join(" · ", values));
+                addView(line);
+                return;
             }
+            FrameLayout segments = new FrameLayout(getContext());
+            segments.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+            segments.addView(plot, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            addView(segments, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
             for (DashboardHomeCharts.Share share : shares) {
-                TextView label = label(R.style.FitLabel, 0, false);
-                label.setText(share.label());
-                label.setTextColor(getContext().getColor(share.part().textColorResource));
-                label.setBackground(shape(share.part().colorResource));
-                Foundation.pad(label, R.dimen.space_small);
-                if (opensRecords) {
-                    label.setMinHeight(dp(48));
-                    label.setGravity(Gravity.CENTER_VERTICAL);
-                    connect(label, share);
-                }
-                Foundation.add(this, label, R.dimen.space_small);
-                labels.add(label);
+                Button target = new Button(getContext());
+                target.setBackground(null);
+                target.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                target.setFocusable(false);
+                target.setOnClickListener(view -> showBodyPart.accept(share.part()));
+                segments.addView(target, new FrameLayout.LayoutParams(0, LayoutParams.MATCH_PARENT));
+                segmentButtons.add(target);
             }
+            boolean large = EntryStyle.largeText(getContext());
+            LinearLayout line = null;
+            for (DashboardHomeCharts.Share share : shares) {
+                if (line == null || large || line.getChildCount() == 2) {
+                    line = new LinearLayout(getContext());
+                    addView(line);
+                }
+                line.addView(part(share), new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            if (!large && line != null && line.getChildCount() == 1) {
+                line.addView(new View(getContext()), new LinearLayout.LayoutParams(0, 1, 1));
+            }
+        }
+
+        private Button part(DashboardHomeCharts.Share share) {
+            Button item = button(0, () -> showBodyPart.accept(share.part()), false);
+            EntryStyle.link(item, 0);
+            item.setText(share.description());
+            item.setContentDescription(share.description());
+            GradientDrawable dot = shape(share.part().colorResource);
+            dot.setBounds(0, 0, dp(12), dp(12));
+            item.setCompoundDrawablesRelative(dot, null, null, null);
+            return item;
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = MeasureSpec.getSize(widthSpec);
-            List<DashboardHomeCharts.Share> fallback = plot.fallback(width);
-            if (segmentButtons.isEmpty()) {
-                for (int i = 0; i < shares.size(); i++) {
-                    labels.get(i).setVisibility(fallback.contains(shares.get(i)) ? VISIBLE : GONE);
-                }
-            } else {
-                measureTargets(width, fallback);
-            }
-            super.onMeasure(widthSpec, heightSpec);
-        }
-
-        private void connect(View target, DashboardHomeCharts.Share share) {
-            target.setContentDescription(share.description());
-            target.setFocusable(true);
-            target.setOnClickListener(view -> showBodyPart.accept(share.part()));
-        }
-
-        private void measureTargets(int width, List<DashboardHomeCharts.Share> fallback) {
             int gap = dp(2);
             // Match the existing BalancePlot's painted spans and gaps.
-            int available = Math.max(0, width - gap * (shares.size() - 1));
+            int available = Math.max(0, MeasureSpec.getSize(widthSpec) - gap * (shares.size() - 1));
             long total = shares.stream().mapToLong(DashboardHomeCharts.Share::sets).sum();
             float left = 0;
-            for (int i = 0; i < shares.size(); i++) {
-                DashboardHomeCharts.Share share = shares.get(i);
-                float right = left + available * (share.sets() / (float) total);
+            for (int i = 0; i < segmentButtons.size(); i++) {
+                float right = left + available * (shares.get(i).sets() / (float) total);
                 Button target = segmentButtons.get(i);
                 FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) target.getLayoutParams();
                 bounds.leftMargin = Math.round(left);
                 bounds.width = Math.round(right) - bounds.leftMargin;
-                boolean useRow = bounds.width < dp(48) || fallback.contains(share);
-                target.setVisibility(useRow ? GONE : VISIBLE);
-                labels.get(i).setVisibility(useRow ? VISIBLE : GONE);
+                target.setVisibility(bounds.width < dp(48) ? GONE : VISIBLE);
                 left = right + gap;
             }
+            super.onMeasure(widthSpec, heightSpec);
         }
     }
 
@@ -882,29 +927,45 @@ final class DashboardHomeView extends ScrollView {
             header.addView(weekRange);
         } else {
             header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-            weekRange.setTextColor(getContext().getColor(R.color.active));
-            weekRange.setBackground(shape(R.color.action_secondary));
-            weekRange.setPadding(dp(10), dp(4), dp(10), dp(4));
             header.addView(weekRange);
         }
         return header;
     }
 
     private final class Card {
-        final LinearLayout panel = column();
-        final LinearLayout body;
+        final LinearLayout panel;
+        final LinearLayout body = column();
+        final Fold fold;
 
-        Card(int id, int title) {
-            this(id, label(R.style.FitHeading, title, true));
-        }
-
-        Card(int id, View heading) {
+        /** The week stays open. It is what the page is about. */
+        Card(int id) {
+            fold = null;
+            panel = column();
             panel.setId(id);
             Foundation.card(panel);
-            panel.addView(heading);
-            body = column();
+            int reach = dp(8);
+            panel.setBackground(new android.graphics.drawable.InsetDrawable(panel.getBackground(), reach, 0, reach, 0));
+            // An inset background brings its own padding.
+            panel.setPadding(0, dp(16), 0, 0);
+            View heading = weekHeading();
+            LinearLayout.LayoutParams edge = new LinearLayout.LayoutParams(-1, -2);
+            edge.setMarginStart(reach);
+            edge.setMarginEnd(reach);
+            panel.addView(heading, edge);
             Foundation.add(panel, body, R.dimen.space_small);
             Foundation.add(page, panel, R.dimen.space_medium);
+            LinearLayout.LayoutParams wide = (LinearLayout.LayoutParams) panel.getLayoutParams();
+            wide.setMarginStart(-reach);
+            wide.setMarginEnd(-reach);
+            page.setClipToPadding(false);
+            loading();
+        }
+
+        Card(int id, Fold fold) {
+            this.fold = fold;
+            panel = fold.panel;
+            panel.setId(id);
+            fold.content.addView(body);
             loading();
         }
 
@@ -915,15 +976,95 @@ final class DashboardHomeView extends ScrollView {
 
         void loading() {
             clear();
+            if (fold != null) fold.loading();
             body.addView(label(R.style.FitBody, R.string.home_loading, false));
+            if (fold == null) body.getChildAt(0).setPadding(dp(8), 0, dp(8), 0);
         }
     }
 
-    private void reserve(LinearLayout parent, int id) {
-        FrameLayout slot = new FrameLayout(getContext());
-        slot.setId(id);
-        slot.setVisibility(GONE);
-        parent.addView(slot);
+    /** One line with the value that matters. Touching it opens the details in place. */
+    private final class Fold {
+        final String key;
+        final LinearLayout panel = column();
+        final LinearLayout content = column();
+        private final LinearLayout header = new LinearLayout(getContext());
+        private final String title;
+        private final TextView value = label(R.style.FitBody, 0, false);
+        private final ImageView arrow = new ImageView(getContext());
+        boolean open;
+        Runnable opened;
+
+        Fold(String key, int titleResource) {
+            this.key = key;
+            title = text(titleResource);
+            EntryStyle.row(header);
+            header.setMinimumHeight(dp(56));
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setTag("fold:" + key);
+            header.setFocusable(true);
+            header.setOnClickListener(view -> {
+                open(!open);
+                if (open && opened != null) opened.run();
+            });
+            header.setAccessibilityDelegate(new AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
+                }
+            });
+            if (android.os.Build.VERSION.SDK_INT >= 28) header.setAccessibilityHeading(true);
+            TextView name = label(R.style.FitHeading, 0, false);
+            name.setText(title);
+            value.setTextColor(getContext().getColor(R.color.active));
+            LinearLayout texts = new LinearLayout(getContext());
+            if (EntryStyle.largeText(getContext())) {
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.addView(name);
+                texts.addView(value);
+            } else {
+                texts.addView(name);
+                value.setGravity(Gravity.END);
+                LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(0, -2, 1);
+                rest.setMarginStart(dp(12));
+                texts.addView(value, rest);
+            }
+            texts.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            header.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+            arrow.setImageTintList(ColorStateList.valueOf(getContext().getColor(R.color.muted)));
+            arrow.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(20), dp(20));
+            place.setMarginStart(dp(12));
+            header.addView(arrow, place);
+            panel.addView(header);
+            content.setPadding(0, dp(12), 0, dp(16));
+            panel.addView(content);
+            page.addView(panel);
+            folds.add(this);
+            loading();
+            open(false);
+        }
+
+        void summary(String text) {
+            value.setText(text);
+            header.setContentDescription(title + ", " + text);
+        }
+
+        void loading() { summary(text(R.string.my_loading)); }
+
+        /** The retry button must not hide behind a closed line. */
+        void failed() {
+            summary(text(R.string.fold_failed));
+            open(true);
+        }
+
+        void open(boolean show) {
+            open = show;
+            content.setVisibility(show ? VISIBLE : GONE);
+            arrow.setImageResource(show ? R.drawable.entry_collapse : R.drawable.entry_expand);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                header.setStateDescription(text(show ? R.string.fold_open : R.string.fold_closed));
+            }
+        }
     }
 
     private LinearLayout column() {

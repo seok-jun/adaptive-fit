@@ -55,7 +55,9 @@ final class Foundation {
 
     static void pad(View view, int resource) {
         int pixels = size(view.getContext(), resource);
-        view.setPadding(pixels, pixels, pixels, pixels);
+        // The status bar or the back button already separates a page from the top edge.
+        int top = resource == R.dimen.page_margin ? size(view.getContext(), R.dimen.space_small) : pixels;
+        view.setPadding(pixels, top, pixels, pixels);
     }
 
     static void add(LinearLayout column, View child, int spacing) {
@@ -64,14 +66,11 @@ final class Foundation {
         column.addView(child, params);
     }
 
+    /** A flat part of the page: a hairline and space above it, and no box around it. */
     static void card(LinearLayout column) {
-        Context context = column.getContext();
         column.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(context.getColor(R.color.surface));
-        shape.setCornerRadius(size(context, R.dimen.space_medium));
-        column.setBackground(shape);
-        pad(column, R.dimen.space_medium);
+        column.setBackground(new EntryStyle.Rule(column.getContext(), true));
+        column.setPadding(0, size(column.getContext(), R.dimen.space_medium), 0, 0);
     }
 
     static TextView text(Context context, int style, boolean heading) {
@@ -108,7 +107,7 @@ final class Foundation {
     }
 
     static void repAction(Button button, boolean recommended) {
-        setAction(button, recommended, R.style.FitHeading, R.dimen.rep_touch);
+        setAction(button, recommended, R.style.FitRep, R.dimen.rep_touch);
     }
 
     /** A decorative, non-animated check. The label carries the full meaning for screen readers. */

@@ -201,6 +201,7 @@ final class MealPhotoReview {
                 false, () -> chooseBasis(row));
         Button choose = activity.button(card, R.id.meal_photo_history_choice, R.string.meal_photo_history_choice,
                 false, () -> chooseHistory(row));
+        for (Button minor : new Button[]{sauce, basis, choose}) EntryStyle.quiet(minor);
         RowControls rowControls = new RowControls(row, choose);
         controls.add(rowControls);
         Runnable refreshName = () -> {
@@ -258,6 +259,7 @@ final class MealPhotoReview {
                 row.adjusting = true;
                 amounts.setVisibility(View.VISIBLE);
             });
+            EntryStyle.quiet(adjust);
             amounts.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, h) -> {
                 if (row.adjusting) adjust.setVisibility(View.GONE);
             });
@@ -270,6 +272,8 @@ final class MealPhotoReview {
                 edited();
                 render();
             });
+            EntryStyle.quiet(remove);
+            remove.setTextColor(activity.getColor(R.color.error));
             remove.setContentDescription(activity.getString(R.string.meal_food_remove, index));
         }
     }
