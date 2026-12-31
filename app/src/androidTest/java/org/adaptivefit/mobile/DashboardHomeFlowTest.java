@@ -247,6 +247,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
         dashboard = launch(this);
         try {
             awaitLoaded();
+            openFolds();
             ui(() -> {
                 check(text(R.id.home_days_metric).equals("2일"), "malformed source hid workout days");
                 check(text(R.id.home_volume_metric).contains(number(1300)), "malformed source hid volume");
@@ -279,6 +280,7 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 && canonical.days().get(MONDAY.plusDays(1)).cardioMinutes() == 30, "canonical per-day source");
         dashboard = launch(this);
         awaitLoaded();
+        openFolds();
         ui(() -> {
             check(text(R.id.home_goal).equals(target.getString(R.string.home_goal_value,
                     target.getString(R.string.goal_growth))), "goal badge");
@@ -315,8 +317,14 @@ public final class DashboardHomeFlowTest extends Instrumentation {
             String balance = target.getString(R.string.home_balance_week, "이번 주", "가슴 50% · 하체 50%");
             check(findDescription(dashboard.findViewById(R.id.home_balance), balance), "current shares");
             check(findDescription(dashboard.findViewById(R.id.home_balance), "5/27 월 · 등 100%"), "previous shares");
+            return null;
+        });
+        waitForIdleSync();
+        ui(() -> {
             verifyA11y();
             saveScreenshot();
+            click(dashboard.findViewById(R.id.home_toggle_dates));
+            check(currentDates().getChildCount() == 0, "dates fold again");
             return null;
         });
         check(before.equals(storage()) && requests.get() == 0, "populated launch changed storage or sent a request");
@@ -562,19 +570,16 @@ public final class DashboardHomeFlowTest extends Instrumentation {
                 new Stop(date.format(MONDAY) + " · 가슴", true),
                 new Stop(date.format(MONDAY.plusDays(1)) + " · 유산소", true)));
         for (int i = 2; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 기록 없음", true));
-        visualOrder.add(new Stop(date.format(MONDAY.plusDays(1)) + " · 유산소", true));
-        visualOrder.add(new Stop(target.getString(R.string.home_fold_dates), true));
+        visualOrder.add(new Stop(target.getString(R.string.home_open_day, date.format(MONDAY.plusDays(1))), true));
+        visualOrder.add(new Stop(target.getString(R.string.home_all_dates), true));
         visualOrder.add(new Stop(target.getString(R.string.records_open), true));
-        visualOrder.add(new Stop(date.format(MONDAY) + (large ? "\n" : " · ") + "2세트", true));
-        visualOrder.add(new Stop(date.format(MONDAY.plusDays(1)) + (large ? "\n" : " · ") + "30분", true));
-        for (int i = 2; i < 7; i++) visualOrder.add(new Stop(date.format(MONDAY.plusDays(i)) + " · 기록 없음", true));
         visualOrder.add(new Stop(target.getString(R.string.goal_achievement_empty), false));
-        visualOrder.add(new Stop(target.getString(R.string.home_consistency), false));
+        visualOrder.add(new Stop(target.getString(R.string.home_consistency), true));
         visualOrder.add(new Stop(target.getString(R.string.home_heat_legend), false));
         for (int i = 11; i >= 0; i--) visualOrder.add(new Stop(date.format(MONDAY.minusWeeks(i)) + " 시작 주 · ", true));
         visualOrder.add(new Stop(target.getString(R.string.home_previous_week), true));
         visualOrder.add(new Stop(target.getString(R.string.home_next_week), true));
-        visualOrder.add(new Stop(target.getString(R.string.home_balance), false));
+        visualOrder.add(new Stop(target.getString(R.string.home_balance), true));
         visualOrder.add(new Stop(target.getString(R.string.home_balance_summary, 2, 2), false));
         visualOrder.add(new Stop(target.getString(R.string.home_this_week) + " · ", false));
         visualOrder.add(new Stop("가슴 50%", true));
@@ -635,6 +640,11 @@ public final class DashboardHomeFlowTest extends Instrumentation {
             }
         }
         return values;
+    }
+
+    private void openFolds() throws Exception {
+        runOnMainSync(() -> HomeFolds.open(dashboard));
+        waitForIdleSync();
     }
 
     private void awaitLoaded() throws Exception {

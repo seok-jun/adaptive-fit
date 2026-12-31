@@ -70,6 +70,7 @@
     <string name="home_comparison">지난주 같은 요일까지의 기록과 비교\n운동일 %1$s일 · 웨이트 %2$s kg×회 · 유산소 %3$s분</string>
     <string name="home_cardio_legend">유산소 (분)</string>
     <string name="home_day_button">%1$s · %2$s</string>
+    <string name="home_open_day">기록 열기 · %1$s</string>
     <string name="home_part_volume">%1$s %2$s kg×회</string>
     <string name="home_day_cardio">유산소 %1$s분</string>
     <string name="home_current_empty">이번 주에는 아직 기록이 없어요.</string>

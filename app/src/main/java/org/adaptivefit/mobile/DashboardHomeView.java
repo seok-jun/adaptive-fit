@@ -649,6 +649,9 @@ final class DashboardHomeView extends ScrollView {
             button.setBackground(shape(selected ? R.color.action_secondary : R.color.canvas));
             if (!selected) continue;
             selectedVolume.setText(text(R.string.home_day_button, DATE.format(day.date()), dayDetails(day)));
+            // The day button above reads the same amounts. This line is the way into that day.
+            selectedVolume.setContentDescription(day.active()
+                    ? text(R.string.home_open_day, selectedVolume.getText()) : selectedVolume.getText());
             selectedVolume.setTag(day.date());
             // An empty day has no summary to open.
             selectedVolume.setEnabled(day.active());

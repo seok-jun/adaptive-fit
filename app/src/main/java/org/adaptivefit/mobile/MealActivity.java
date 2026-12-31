@@ -958,6 +958,8 @@ public final class MealActivity extends AppThemeActivity {
         });
         EntryStyle.quiet(date);
         EntryStyle.symbols(date, R.drawable.entry_calendar, 0, R.color.active);
+        date.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+        date.setPadding(0, 0, 0, 0);
         Spinner slot = new Spinner(this);
         slot.setId(R.id.meal_slot);
         slot.setSaveEnabled(false);
@@ -993,6 +995,8 @@ public final class MealActivity extends AppThemeActivity {
         Button photo = button(R.id.meal_photo_open, getString(R.string.meal_photo_title), false, editable,
                 () -> openPhoto(draft));
         EntryStyle.link(photo, R.drawable.ic_tab_camera);
+        // The first food below starts with its own hairline.
+        EntryStyle.row(photo, false);
         add(page, photo);
         if (draft.invalidRow >= 0) label(page, getString(R.string.meal_form_error, draft.invalidRow + 1));
         for (int index = 0; index < draft.rows.size(); index++) {
@@ -1052,6 +1056,8 @@ public final class MealActivity extends AppThemeActivity {
         TextView preview = label(card, "");
         preview.setId(R.id.meal_nutrition_preview);
         preview.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        EntryStyle.hideWhenEmpty(status);
+        EntryStyle.hideWhenEmpty(preview);
         int generation = viewGeneration;
         Button packaged = action(card, R.id.meal_packaged_open, R.string.packaged_title, false, editable,
                 () -> openPackagedFood(draft, draftFood));
@@ -1064,6 +1070,12 @@ public final class MealActivity extends AppThemeActivity {
                 () -> editManualNutrition(draft, draftFood, generation));
         EntryStyle.quiet(manual);
         manual.setContentDescription(getString(R.string.meal_food_accessibility, index + 1, manual.getText()));
+        if (!EntryStyle.largeText(this)) {
+            // Search is the usual way. The other two sources share the line below it.
+            card.removeView(packaged);
+            card.removeView(manual);
+            actionPair(card, packaged, manual, true);
+        }
         TextView changed = label(card, getString(R.string.meal_food_snapshot_change));
         Button clearSelection = action(card, R.id.meal_nutrition_clear, R.string.meal_nutrition_clear, false, editable,
                 () -> {

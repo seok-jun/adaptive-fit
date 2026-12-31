@@ -621,10 +621,11 @@ public final class BodyRecordsScreenTest extends Instrumentation
     }
 
     private void verifyRow(int index, LocalDate day, String amount) throws Exception {
-        TextView row = ui(() -> (TextView) ((ViewGroup) detail.findViewById(R.id.body_measurement_list)).getChildAt(index));
+        ViewGroup row = ui(() -> (ViewGroup) ((ViewGroup) detail.findViewById(R.id.body_measurement_list)).getChildAt(index));
         reveal(row);
         ui(() -> {
-            completeText(row, date(day) + " · " + amount);
+            completeText((TextView) row.getChildAt(0), date(day));
+            completeText((TextView) row.getChildAt(1), amount);
             return null;
         });
     }
