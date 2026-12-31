@@ -812,8 +812,7 @@ public final class MealActivity extends AppThemeActivity {
                 card.addView(header);
             } else {
                 card.addView(slot);
-                add(card, edit);
-                add(card, delete);
+                actionPair(card, edit, delete, true);
             }
             for (Food food : meal.entry().foods()) {
                 TextView name = label(card, foodTitle(food));
