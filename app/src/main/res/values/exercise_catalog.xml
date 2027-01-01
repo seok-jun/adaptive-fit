@@ -57,4 +57,6 @@
     <string name="alias_existing">이미 %1$s에 연결돼 있어요. 마이의 ‘이름표 연결 관리’에서 바꿔 주세요.</string>
     <string name="alias_stale">연결이나 운동 목록이 바뀌었어요. 다시 확인해 주세요.</string>
     <string name="alias_read_error">이름표 연결을 불러오지 못했어요. 다시 시도하거나 운동을 직접 골라 주세요.</string>
+    <string name="catalog_new_section">새 웨이트 종목</string>
+    <string name="catalog_hidden_part">%1$s · 숨김</string>
 </resources>

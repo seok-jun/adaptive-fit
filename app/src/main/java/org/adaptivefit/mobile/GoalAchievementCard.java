@@ -29,17 +29,17 @@ final class GoalAchievementCard extends LinearLayout {
         super(context);
         this.retry = retry;
         setId(R.id.home_goal_slot);
-        Foundation.card(this);
+        setOrientation(VERTICAL);
         loading();
     }
 
     void loading() {
-        clearWithTitle();
+        clear();
         addText(R.style.FitBody, text(R.string.home_loading), null);
     }
 
     void error() {
-        clearWithTitle();
+        clear();
         addText(R.style.FitBody, text(R.string.goal_achievement_error), null);
         Button button = new Button(getContext());
         Foundation.repAction(button, false);
@@ -59,7 +59,6 @@ final class GoalAchievementCard extends LinearLayout {
         GoalAchievement.Week previous = weeks.get(last - 1);
         setVisibility(VISIBLE);
         if (current.average() == null) {
-            title(this);
             addText(R.style.FitLabel, text(R.string.goal_achievement_empty), "goal_achievement_gap");
         } else {
             showOverview(current);
@@ -82,7 +81,6 @@ final class GoalAchievementCard extends LinearLayout {
             overview.setAccessibilityHeading(true);
         }
         addView(overview, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        title(overview);
         TextView value = label(R.style.FitMetric, percent(current.average().percent()));
         value.setTag("goal_achievement_average");
         overview.addView(value);
@@ -156,16 +154,14 @@ final class GoalAchievementCard extends LinearLayout {
         return week.average() == null ? text(R.string.goal_achievement_gap) : percent(week.average().percent());
     }
 
-    private void clearWithTitle() {
+    private void clear() {
         setVisibility(VISIBLE);
         removeAllViews();
-        title(this);
     }
 
-    private void title(LinearLayout parent) {
-        TextView heading = Foundation.text(getContext(), R.style.FitHeading, true);
-        heading.setText(R.string.goal_achievement_title);
-        parent.addView(heading);
+    /** This week's average, or that this week has no goal yet. */
+    String summary(List<GoalAchievement.Week> weeks) {
+        return value(weeks.get(weeks.size() - 1));
     }
 
     private TextView label(int style, String value) {

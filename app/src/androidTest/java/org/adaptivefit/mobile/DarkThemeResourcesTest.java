@@ -28,7 +28,7 @@ public final class DarkThemeResourcesTest extends Instrumentation {
             R.color.inactive, R.color.error, R.color.control_track, R.color.action_secondary, R.color.disabled_surface
     };
     private static final int[] LIGHT = {
-            0xfff3f5ef, 0xffffffff, 0xff152b22, 0xff465c50, 0xff185a41, 0xffffffff,
+            0xffffffff, 0xffffffff, 0xff152b22, 0xff465c50, 0xff185a41, 0xffffffff,
             0xff525d56, 0xff9b282e, 0xffe2e9e3, 0xffe7eee8, 0xffe4e6e3
     };
     private static final int[] DARK = {

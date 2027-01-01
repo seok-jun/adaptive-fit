@@ -44,12 +44,11 @@ public final class ThemeSettingsActivity extends AppThemeActivity {
 
         RadioGroup choices = new RadioGroup(this);
         choices.setSaveEnabled(false);
-        Foundation.card(choices);
         addOption(choices, AppTheme.Choice.LIGHT, R.id.theme_light);
         addOption(choices, AppTheme.Choice.DARK, R.id.theme_dark);
         addOption(choices, AppTheme.Choice.DEVICE, R.id.theme_device);
         choices.check(optionId(AppTheme.selected(this)));
-        Foundation.add(page, choices, R.dimen.space_medium);
+        Foundation.add(page, choices, R.dimen.space_small);
         setContentView(scroll);
         Foundation.applySystemBars(getWindow(), scroll, true);
     }

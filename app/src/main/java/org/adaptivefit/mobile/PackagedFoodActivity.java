@@ -158,8 +158,10 @@ public final class PackagedFoodActivity extends AppThemeActivity {
         }
         button(R.id.packaged_scan_barcode, R.string.packaged_scan_barcode, code == null,
                 () -> cameraPage(Mode.BARCODE));
-        button(R.id.packaged_scan_label, R.string.packaged_scan_label, false, () -> cameraPage(Mode.LABEL));
-        button(R.id.packaged_manual, R.string.packaged_manual, false, () -> form(null, false));
+        EntryStyle.link(button(R.id.packaged_scan_label, R.string.packaged_scan_label, false,
+                () -> cameraPage(Mode.LABEL)), R.drawable.ic_tab_camera);
+        EntryStyle.link(button(R.id.packaged_manual, R.string.packaged_manual, false,
+                () -> form(null, false)), R.drawable.entry_edit);
         returnToEditor();
     }
 
@@ -717,7 +719,7 @@ public final class PackagedFoodActivity extends AppThemeActivity {
     }
 
     private void returnToEditor() {
-        button(R.id.packaged_return, R.string.packaged_return, false, this::finish);
+        EntryStyle.quiet(button(R.id.packaged_return, R.string.packaged_return, false, this::finish));
     }
 
     private Button button(int id, int label, boolean primary, Runnable click) {

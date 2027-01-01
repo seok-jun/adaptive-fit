@@ -3,7 +3,12 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -25,6 +30,48 @@ abstract class AppThemeActivity extends Activity {
     @Override protected void onDestroy() {
         legacyWindows.remove(this);
         super.onDestroy();
+    }
+
+    /** The four tabs draw their own navigation. Every other screen starts with the same back button. */
+    @Override public void setContentView(View content) {
+        super.setContentView(content.findViewById(R.id.top_level_tabs) == null ? withBackButton(content) : content);
+    }
+
+    /** Runs what the system back gesture runs on this screen. */
+    protected void goBack() {
+        onBackPressed();
+    }
+
+    private View withBackButton(View content) {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(getColor(R.color.canvas));
+        int touch = Foundation.size(this, R.dimen.touch);
+        ImageButton back = new ImageButton(this, null, android.R.attr.borderlessButtonStyle);
+        back.setId(R.id.screen_back);
+        back.setImageResource(R.drawable.entry_back);
+        back.setImageTintList(ColorStateList.valueOf(getColor(R.color.ink)));
+        back.setContentDescription(getString(R.string.screen_back));
+        back.setPadding(0, 0, 0, 0);
+        back.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        back.setOnClickListener(view -> goBack());
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(touch, touch);
+        // Line the arrow itself up with the page text below it.
+        int start = Foundation.size(this, R.dimen.space_small);
+        place.leftMargin = start;
+        root.addView(back, place);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            view.setPadding(0, top, 0, 0);
+            place.leftMargin = start + insets.getSystemWindowInsetLeft();
+            back.setLayoutParams(place);
+            // The page below still keeps clear of the sides, the keyboard and the navigation bar.
+            return Build.VERSION.SDK_INT >= 29 ? insets.inset(0, top, 0, 0)
+                    : insets.replaceSystemWindowInsets(insets.getSystemWindowInsetLeft(), 0,
+                            insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+        });
+        return root;
     }
 
     final boolean selectTheme(AppTheme.Choice choice) {

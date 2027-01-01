@@ -73,12 +73,11 @@ public final class NutritionTrendsActivity extends AppThemeActivity {
             month = checked == R.id.nutrition_trends_month;
             refresh();
         });
-        Foundation.add(page, modes, R.dimen.space_medium);
+        Foundation.add(page, modes, R.dimen.space_small);
 
         dateButton = new Button(this);
         dateButton.setId(R.id.nutrition_trends_date);
-        Foundation.setAction(dateButton, false, R.style.FitBody, R.dimen.touch);
-        Foundation.koreanLines(dateButton);
+        EntryStyle.link(dateButton, R.drawable.entry_calendar);
         dateButton.setOnClickListener(view -> pickDate());
         Foundation.add(page, dateButton, R.dimen.space_small);
         period = line(page, R.style.FitHeading, true, R.id.nutrition_trends_period, "");
@@ -168,39 +167,33 @@ public final class NutritionTrendsActivity extends AppThemeActivity {
         LinearLayout intake = card(R.string.nutrition_trends_intake);
         for (Nutrient metric : NutritionTrends.METRICS) {
             NutritionTrends.Intake row = trends.intake().get(metric);
-            String name = metricName(metric);
-            String unit = getString(metric == Nutrient.CALORIES ? R.string.nutrition_trends_kcal : R.string.nutrition_trends_g);
-            line(intake, R.style.FitBody, false, 0, mean(name, row.average(), days, unit, false));
-            line(intake, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_intake_excluded,
-                    row.unlogged(), row.incomplete(), row.missing(), row.unreadable()));
+            mean(intake, metricName(metric), row.average(), days, unit(metric), false);
+            excluded(intake, R.array.nutrition_trends_intake_reasons,
+                    row.unlogged(), row.incomplete(), row.missing(), row.unreadable());
         }
 
         LinearLayout energy = card(R.string.nutrition_trends_energy);
         String kcal = getString(R.string.nutrition_trends_kcal);
         NutritionTrends.Energy comparison = trends.energy();
-        String estimated = getString(R.string.nutrition_trends_expenditure);
-        line(energy, R.style.FitBody, false, 0, mean(estimated, comparison.expenditure(), days, kcal, false));
-        line(energy, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_expenditure_excluded,
-                comparison.unavailable(), comparison.unreadable()));
-        String difference = getString(R.string.nutrition_trends_energy_diff);
-        line(energy, R.style.FitBody, false, 0, mean(difference, comparison.difference(), days, kcal, true));
+        mean(energy, getString(R.string.nutrition_trends_expenditure), comparison.expenditure(), days, kcal, false);
+        excluded(energy, R.array.nutrition_trends_expenditure_reasons, comparison.unavailable(), comparison.unreadable());
+        mean(energy, getString(R.string.nutrition_trends_energy_diff), comparison.difference(), days, kcal, true);
         int kcalDays = trends.intake().get(Nutrient.CALORIES).average().days();
-        line(energy, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_energy_excluded,
-                days - kcalDays, comparison.pairedUnavailable(), comparison.pairedUnreadable()));
+        excluded(energy, R.array.nutrition_trends_energy_reasons,
+                days - kcalDays, comparison.pairedUnavailable(), comparison.pairedUnreadable());
 
         LinearLayout goals = card(R.string.nutrition_trends_goals);
         for (Nutrient metric : NutritionTrends.METRICS) {
             NutritionTrends.Intake row = trends.intake().get(metric);
             NutritionTrends.Goal goal = row.goal();
-            String name = metricName(metric);
-            String unit = getString(metric == Nutrient.CALORIES ? R.string.nutrition_trends_kcal : R.string.nutrition_trends_g);
-            String goalText = goal.difference().days() == 0
-                    ? mean(name, goal.difference(), days, unit, true)
-                    : getString(R.string.nutrition_trends_goal_compare, name, number(goal.actual().value()),
-                    number(goal.target().value()), signed(goal.difference().value()), unit, goal.difference().days(), days);
-            line(goals, R.style.FitBody, false, 0, goalText);
-            line(goals, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_goal_excluded,
-                    days - row.average().days(), goal.noTarget(), goal.unreadable()));
+            String unit = unit(metric);
+            mean(goals, metricName(metric), goal.difference(), days, unit, true);
+            if (goal.difference().days() > 0) {
+                line(goals, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_goal_compare,
+                        number(goal.actual().value()), number(goal.target().value()), unit));
+            }
+            excluded(goals, R.array.nutrition_trends_goal_reasons,
+                    days - row.average().days(), goal.noTarget(), goal.unreadable());
         }
 
         LinearLayout weight = card(R.string.nutrition_trends_weight);
@@ -208,14 +201,11 @@ public final class NutritionTrendsActivity extends AppThemeActivity {
         if (measured.days() == 0) {
             line(weight, R.style.FitBody, false, 0, getString(R.string.nutrition_trends_weight_empty, days));
         } else {
-            line(weight, R.style.FitBody, false, 0, getString(R.string.nutrition_trends_weight_days, measured.days(), days));
-            if (measured.days() == 1) {
-                line(weight, R.style.FitBody, false, 0, getString(R.string.nutrition_trends_weight_single,
-                        measured.first().day().toString(), number(measured.first().kg())));
-            } else {
-                line(weight, R.style.FitBody, false, 0, getString(R.string.nutrition_trends_weight_span,
-                        measured.first().day().toString(), number(measured.first().kg()),
-                        measured.last().day().toString(), number(measured.last().kg()), signed(measured.difference())));
+            line(weight, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_weight_days, measured.days(), days));
+            weight(weight, measured.first().day().toString(), number(measured.first().kg()));
+            if (measured.days() > 1) {
+                weight(weight, measured.last().day().toString(), number(measured.last().kg()));
+                weight(weight, getString(R.string.nutrition_trends_weight_change), signed(measured.difference()));
             }
         }
         if (measured.unreadable() > 0) {
@@ -225,6 +215,28 @@ public final class NutritionTrendsActivity extends AppThemeActivity {
         if (measured.historyUnreadable()) {
             line(weight, R.style.FitLabel, false, 0, getString(R.string.nutrition_trends_weight_history_failed));
         }
+    }
+
+    private void weight(LinearLayout parent, String name, String kg) {
+        Foundation.add(parent, EntryStyle.value(this, name, getString(R.string.nutrition_trends_weight_value, kg)),
+                R.dimen.space_small);
+    }
+
+    /** Days left out of an average, with only the reasons that apply. */
+    private void excluded(LinearLayout parent, int reasons, int... days) {
+        String[] names = getResources().getStringArray(reasons);
+        java.util.StringJoiner text = new java.util.StringJoiner(" · ");
+        for (int index = 0; index < days.length; index++) {
+            if (days[index] > 0) text.add(getString(R.string.nutrition_trends_excluded_days, names[index], days[index]));
+        }
+        if (text.length() == 0) return;
+        TextView note = Foundation.text(this, R.style.FitLabel, false);
+        note.setText(getString(R.string.nutrition_trends_excluded, text));
+        parent.addView(note);
+    }
+
+    private String unit(Nutrient metric) {
+        return getString(metric == Nutrient.CALORIES ? R.string.nutrition_trends_kcal : R.string.nutrition_trends_g);
     }
 
     private String metricName(Nutrient metric) {
@@ -237,10 +249,11 @@ public final class NutritionTrendsActivity extends AppThemeActivity {
         });
     }
 
-    private String mean(String name, Mean mean, int days, String unit, boolean difference) {
-        if (mean.value() == null) return getString(R.string.nutrition_trends_mean_empty, name, days);
-        return getString(R.string.nutrition_trends_mean, name,
-                difference ? signed(mean.value()) : number(mean.value()), unit, mean.days(), days);
+    private void mean(LinearLayout parent, String name, Mean mean, int days, String unit, boolean difference) {
+        String value = mean.value() == null ? getString(R.string.nutrition_trends_mean_empty, days)
+                : getString(R.string.nutrition_trends_mean,
+                        difference ? signed(mean.value()) : number(mean.value()), unit, mean.days(), days);
+        Foundation.add(parent, EntryStyle.value(this, name, value), R.dimen.space_small);
     }
 
     private static String number(BigDecimal value) { return EnergyComparison.number(value); }

@@ -150,12 +150,10 @@ public final class BodyRecordsScreenTest extends Instrumentation
         ui(() -> {
             completeText(card.findViewById(R.id.body_latest), "74.8 kg");
             check(card.findViewById(R.id.body_month_change) == null, "one measurement hides 30-day change");
-            TextView button = card.findViewById(R.id.body_open_detail);
-            completeText(button, "신체 기록 상세 보기");
-            check(button.isClickable() && touchSize(button), "visible detail button target");
+            check(card.isClickable() && touchSize(card), "the whole line opens the detail");
             return null;
         });
-        openDetail(card.findViewById(R.id.body_open_detail));
+        openDetail(card);
         await(() -> chartSummary().contains("74.8 kg"), "legacy detail weight");
         tap(detail.findViewById(R.id.body_measurements));
         verifyRow(0, today.minusDays(1), "74.8 kg");
@@ -254,7 +252,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
         ui(() -> {
             fullView(card);
             completeText(card.findViewById(R.id.body_latest), "74.2 kg");
-            completeText(card.findViewById(R.id.body_date), date(today));
+            completeText(card.findViewById(R.id.body_date), date(today) + " 측정");
             completeText(card.findViewById(R.id.body_month_change), "30일간 1.9 kg 감소");
             check(touchSize(card), "home body card target");
             check(card.findViewById(R.id.body_bmi) == null && card.findViewById(R.id.body_height) == null
@@ -262,7 +260,7 @@ public final class BodyRecordsScreenTest extends Instrumentation
                     && card.findViewById(R.id.body_fat) == null && card.findViewById(R.id.body_muscle) == null,
                     "default home hides optional items");
             assertNode(card, "최근 체중 74.2 kg, 30일간 1.9 kg 감소", true);
-            check(pixelCount(plot(home), R.color.chart_body_soft) > 0, "home has soft measurement points");
+            check(home.findViewById(R.id.body_weight_chart) == null, "the chart belongs to the detail screen");
             return null;
         });
         screenshot(card, "home");
@@ -295,6 +293,11 @@ public final class BodyRecordsScreenTest extends Instrumentation
             verifyLegend(detail, "체중 측정점", "7일 평균", "목표선 72.0 kg");
             return null;
         });
+        verifyChip(detail, R.id.body_height, "175.0 cm");
+        verifyChip(detail, R.id.body_bmi, "24.2");
+        verifyChip(detail, R.id.body_fat, "22.1%");
+        verifyChip(detail, R.id.body_muscle, "36.4 kg");
+        verifyChip(detail, R.id.body_goal, "72.0 kg");
         reveal(plot(detail));
         ui(() -> {
             check(pixelCount(plot(detail), R.color.ink) > 0, "supplied dashed target line");
@@ -332,18 +335,12 @@ public final class BodyRecordsScreenTest extends Instrumentation
             assertNode(resumedCard, "최근 체중 74.2 kg, 30일간 1.9 kg 감소, 목표 72.0 kg까지 2.2 kg", true);
             return null;
         });
-        verifyChip(resumedCard, R.id.body_height, "키 175.0 cm");
-        verifyChip(resumedCard, R.id.body_bmi, "BMI 24.2");
-        verifyChip(resumedCard, R.id.body_fat, "체지방률 22.1%");
-        verifyChip(resumedCard, R.id.body_muscle, "골격근량 36.4 kg");
-        verifyChip(resumedCard, R.id.body_goal, "목표 체중 72.0 kg");
-        verifyChip(resumedCard, R.id.body_remaining, "목표까지 -2.2 kg");
+        verifyChip((TextView) resumedCard.findViewById(R.id.body_remaining), "목표까지 -2.2 kg");
 
         BodyRecords increase = new BodyRecords(today, Map.of(today.minusDays(4), kg("72.3"), today, kg("74.2")),
                 last -> BodyRecords.Extras.EMPTY);
         verifyHomeChange(resumedCard, increase, "30일간 1.9 kg 증가");
         verifyHomeChange(resumedCard, equal, "30일간 체중 변화 없음");
-        verifyCoincidentMarkers(home);
         screenshot(resumedCard, "home-equal");
         check(before.equals(fingerprint()) && requests.get() == 0, "populated screens changed stores or called provider");
     }
@@ -624,10 +621,11 @@ public final class BodyRecordsScreenTest extends Instrumentation
     }
 
     private void verifyRow(int index, LocalDate day, String amount) throws Exception {
-        TextView row = ui(() -> (TextView) ((ViewGroup) detail.findViewById(R.id.body_measurement_list)).getChildAt(index));
+        ViewGroup row = ui(() -> (ViewGroup) ((ViewGroup) detail.findViewById(R.id.body_measurement_list)).getChildAt(index));
         reveal(row);
         ui(() -> {
-            completeText(row, date(day) + " · " + amount);
+            completeText((TextView) row.getChildAt(0), date(day));
+            completeText((TextView) row.getChildAt(1), amount);
             return null;
         });
     }
@@ -636,8 +634,11 @@ public final class BodyRecordsScreenTest extends Instrumentation
         return ui(() -> ((ViewGroup) detail.findViewById(R.id.body_measurement_list)).getChildCount());
     }
 
-    private void verifyChip(View card, int id, String expected) throws Exception {
-        TextView chip = card.findViewById(id);
+    private void verifyChip(Activity screen, int id, String expected) throws Exception {
+        verifyChip(screen.findViewById(id), expected);
+    }
+
+    private void verifyChip(TextView chip, String expected) throws Exception {
         reveal(chip);
         ui(() -> {
             completeText(chip, expected);

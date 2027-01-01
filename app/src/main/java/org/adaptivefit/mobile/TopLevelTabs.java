@@ -10,8 +10,7 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.widget.ImageButton;
-import android.widget.ImageView;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.window.OnBackInvokedDispatcher;
 
@@ -70,25 +69,45 @@ final class TopLevelTabs {
         bar.setId(R.id.top_level_tabs);
         bar.setBaselineAligned(false);
         bar.setBackgroundColor(activity.getColor(R.color.surface));
-        Foundation.pad(bar, R.dimen.space_small);
+        View edge = new View(activity);
+        edge.setBackgroundColor(activity.getColor(R.color.entry_line));
+        root.addView(edge, new LinearLayout.LayoutParams(-1, Math.max(1, EntryStyle.dp(activity, 1))));
+        int inset = Foundation.size(activity, R.dimen.space_small);
+        bar.setPadding(inset, inset / 2, inset, inset / 2);
         int touch = Foundation.size(activity, R.dimen.touch);
         for (Tab tab : Tab.values()) {
             boolean active = tab == selected;
-            ImageButton item = new ImageButton(activity);
+            Button item = new Button(activity);
             item.setId(tab.id);
-            item.setContentDescription(activity.getString(tab.label));
-            item.setImageResource(active ? tab.activeIcon : tab.icon);
-            item.setImageTintList(ColorStateList.valueOf(activity.getColor(active ? R.color.on_active : R.color.muted)));
-            item.setScaleType(ImageView.ScaleType.CENTER);
+            // The caption itself names the button. A second description would repeat it.
+            item.setText(tab.label);
+            item.setAllCaps(false);
+            item.setTextSize(12);
+            item.setTextColor(activity.getColor(active ? R.color.active : R.color.muted));
+            item.setTypeface(android.graphics.Typeface.DEFAULT, active
+                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            item.setIncludeFontPadding(false);
+            item.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            item.setCompoundDrawablesWithIntrinsicBounds(0, active ? tab.activeIcon : tab.icon, 0, 0);
+            item.setCompoundDrawableTintList(ColorStateList.valueOf(activity.getColor(
+                    active ? R.color.on_active : R.color.muted)));
+            item.setCompoundDrawablePadding(inset);
             item.setSelected(active);
             item.setSaveEnabled(false);
+            item.setStateListAnimator(null);
+            item.setElevation(0);
+            item.setBackgroundTintList(null);
             item.setBackground(indicator(activity, active));
-            item.setPadding(0, 0, 0, 0);
+            int top = (Foundation.size(activity, R.dimen.tab_indicator_height)
+                    - item.getCompoundDrawables()[1].getIntrinsicHeight()) / 2;
+            item.setPadding(0, top, 0, inset / 2);
+            item.setMinHeight(touch);
+            item.setMinWidth(touch);
             item.setOnClickListener(view -> {
                 if (active) reselect.run();
                 else open(activity, tab, true);
             });
-            bar.addView(item, new LinearLayout.LayoutParams(0, touch, 1));
+            bar.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         }
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         activity.setContentView(root);
@@ -104,7 +123,7 @@ final class TopLevelTabs {
         RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(activity.getColor(
                 active ? R.color.on_active : R.color.control_track)), fill, null);
         ripple.setLayerSize(0, Foundation.size(activity, R.dimen.tab_indicator_width), height);
-        ripple.setLayerGravity(0, Gravity.CENTER);
+        ripple.setLayerGravity(0, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         return ripple;
     }
 

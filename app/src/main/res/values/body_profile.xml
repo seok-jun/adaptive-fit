@@ -40,4 +40,7 @@
     <item type="id" name="profile_row_edit" />
     <item type="id" name="profile_row_compare" />
     <item type="id" name="profile_row_delete" />
+    <string name="profile_more">이전 기록 더 보기</string>
+    <string name="profile_compare_short">비교</string>
+    <item type="id" name="profile_more" />
 </resources>

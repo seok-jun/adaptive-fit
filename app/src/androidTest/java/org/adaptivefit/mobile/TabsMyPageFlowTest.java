@@ -28,7 +28,6 @@ import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageButton;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
@@ -57,9 +56,11 @@ import java.util.stream.Stream;
 
 /** API 36. Start with cleared app data and use only the fixtures defined here. */
 public final class TabsMyPageFlowTest extends Instrumentation {
-    private static final int[] MENU_IDS = {R.id.my_personal, R.id.my_ability, R.id.my_exercises, R.id.my_settings};
+    private static final int[] MENU_IDS = {
+            R.id.my_personal, R.id.my_energy, R.id.my_ability, R.id.my_exercises, R.id.my_settings
+    };
     private static final int[] MENU_TITLES = {
-            R.string.my_personal, R.string.my_ability, R.string.my_exercises, R.string.my_settings
+            R.string.my_personal, R.string.energy_title, R.string.my_ability, R.string.my_exercises, R.string.my_settings
     };
 
     private final AtomicReference<Activity> resumed = new AtomicReference<>();
@@ -232,6 +233,13 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         screen(DashboardActivity.class);
     }
 
+    void awaitWeightKeyboard(View weight, boolean open) throws Exception {
+        // Toggling partial repetitions hides the keyboard and moves the tab bar.
+        await(() -> weight.getRootWindowInsets().isVisible(WindowInsets.Type.ime()) == open,
+                open ? "weight keyboard opens" : "weight keyboard closes before switching tabs");
+        getUiAutomation().waitForIdle(200, 5000);
+    }
+
     private void verifyExerciseDraft(long session) throws Exception {
         DashboardActivity home = screen(DashboardActivity.class);
         if (!displayOnly) verifyLegacyWorkoutStatuses(home);
@@ -243,7 +251,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         require(ui(() -> input.findViewWithTag(7) != null), "planned repetition choices");
         tap(button(workout, app.getString(R.string.edit_weight, "100")));
         EditText edit = descendant(input, EditText.class, view -> true);
-        await(() -> edit.getRootWindowInsets().isVisible(WindowInsets.Type.ime()), "weight keyboard opens");
+        awaitWeightKeyboard(edit, true);
         runOnMainSync(() -> edit.setText("92.5"));
         screenshot(workout, "keyboard", edit);
         verifyTabs(workout, TopLevelTabs.Tab.WORKOUT);
@@ -254,6 +262,7 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         }), "weight input above tabs and tabs above keyboard");
         if (displayOnly) return;
         tap(descendant(input, Switch.class, view -> true));
+        awaitWeightKeyboard(edit, false);
         Spinner partial = descendant(input, Spinner.class, view -> true);
         runOnMainSync(() -> partial.setSelection(2));
         verifyDraft(workout);
@@ -409,11 +418,13 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                         && row.getWidth() >= Foundation.size(my, R.dimen.touch), "menu target at least 48dp");
                 TextView label = (TextView) row.getChildAt(0);
                 require(name.contentEquals(label.getText()), "menu name");
+                var symbols = label.getCompoundDrawablesRelative();
+                require(symbols[0] != null && symbols[2] != null, "menu icon and direction for " + name);
                 verifyText(label);
                 AccessibilityNodeInfo node = row.createAccessibilityNodeInfo();
-                if (id == R.id.my_personal) {
+                if (id == R.id.my_personal || id == R.id.my_energy) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
-                            && name.contentEquals(node.getContentDescription()), "Personal is an accessible entry");
+                            && name.contentEquals(node.getContentDescription()), "accessible entry for " + name);
                 } else if (id == R.id.my_exercises || id == R.id.my_settings) {
                     require(row.getChildCount() == 1 && node.isVisibleToUser() && node.isClickable()
                             && name.contentEquals(node.getContentDescription()), "active My menu is an accessible entry");
@@ -445,6 +456,10 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 });
                 back();
                 require(screen(MyPageActivity.class) == my, "Personal Back returns to My");
+            } else if (id == R.id.my_energy) {
+                screen(EnergyExpenditureActivity.class);
+                back();
+                require(screen(MyPageActivity.class) == my, "energy settings return to My");
             } else if (id == R.id.my_exercises) {
                 screen(ExerciseCatalogActivity.class);
                 back();
@@ -473,14 +488,18 @@ public final class TabsMyPageFlowTest extends Instrumentation {
             int selectedCount = 0;
             Rect previous = new Rect();
             for (TopLevelTabs.Tab tab : TopLevelTabs.Tab.values()) {
-                ImageButton button = activity.findViewById(tab.id);
+                Button button = activity.findViewById(tab.id);
                 boolean active = tab == selected;
                 AccessibilityNodeInfo node = button.createAccessibilityNodeInfo();
                 require(bar.getChildAt(tab.ordinal()) == button && button.isAttachedToWindow()
                         && node.isVisibleToUser() && node.isClickable() && node.getChildCount() == 0
-                        && labels[tab.ordinal()].contentEquals(node.getContentDescription())
-                        && node.getText() == null && node.getStateDescription() == null
+                        && labels[tab.ordinal()].contentEquals(node.getText())
+                        && node.getContentDescription() == null && node.getStateDescription() == null
                         && node.isSelected() == active, "attached tab name and selected state for " + tab);
+                verifyText(button);
+                require(button.getLineCount() == 1 && labels[tab.ordinal()].contentEquals(button.getText())
+                        && button.getTypeface().isBold() == active, "visible tab caption " + tab);
+                require(contrast(button.getCurrentTextColor(), surface) >= 4.5, "tab caption contrast");
                 if (node.isSelected()) selectedCount++;
                 Rect bounds = visible(button);
                 require(bounds.width() >= touch && bounds.height() >= touch
@@ -488,15 +507,17 @@ public final class TabsMyPageFlowTest extends Instrumentation {
                 previous.set(bounds);
                 require(bounds.width() == button.getWidth() && bounds.height() == button.getHeight(),
                         "whole tab visible");
-                require(button.getDrawable() != null && button.getDrawable().getIntrinsicWidth() <= bounds.width()
-                        && button.getDrawable().getIntrinsicHeight() <= bounds.height(), "icon fits");
+                var icon = button.getCompoundDrawables()[1];
+                require(icon != null && icon.getBounds().width() <= bounds.width()
+                        && icon.getBounds().height() + button.getLayout().getHeight() <= bounds.height(), "icon fits");
                 GradientDrawable fill = (GradientDrawable) ((RippleDrawable) button.getBackground()).getDrawable(0);
                 int background = fill.getColor().getDefaultColor();
-                require(contrast(button.getImageTintList().getDefaultColor(), background) >= 4.5, "icon contrast");
+                require(contrast(button.getCompoundDrawableTintList().getDefaultColor(), background) >= 4.5,
+                        "icon contrast");
                 if (active) {
                     require(contrast(background, surface) >= 3.0 && fill.getCornerRadius() > 0
                             && fill.getBounds().width() > fill.getBounds().height()
-                            && fill.getBounds().height() >= button.getDrawable().getIntrinsicHeight(), "selected pill");
+                            && fill.getBounds().height() >= icon.getBounds().height(), "selected pill");
                 } else require(background == surface, "unselected tab has no pill");
             }
             require(selectedCount == 1, "one selected tab");
@@ -687,6 +708,17 @@ public final class TabsMyPageFlowTest extends Instrumentation {
         FutureTask<T> task = new FutureTask<>(action);
         runOnMainSync(task);
         return task.get(5, TimeUnit.SECONDS);
+    }
+
+    /** What a person reads: cells of a line separated by spaces, lines of a list by line breaks. */
+    static String lines(View view) {
+        if (view instanceof TextView text) return text.getText().toString();
+        if (!(view instanceof ViewGroup group)) return "";
+        boolean list = group instanceof android.widget.LinearLayout column
+                && column.getOrientation() == android.widget.LinearLayout.VERTICAL;
+        java.util.StringJoiner result = new java.util.StringJoiner(list ? "\n" : " ");
+        for (int index = 0; index < group.getChildCount(); index++) result.add(lines(group.getChildAt(index)));
+        return result.toString();
     }
 
     static void require(boolean condition, String message) {

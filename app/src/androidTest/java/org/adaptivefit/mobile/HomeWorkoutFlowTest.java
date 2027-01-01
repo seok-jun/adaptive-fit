@@ -80,6 +80,17 @@ public final class HomeWorkoutFlowTest extends Instrumentation {
         TextView first = label(home, "첫 운동 기록하기");
         label(home, "운동 목적 설정 (선택)");
         capture("first", first);
+        TextView week = label(home, home.getString(R.string.home_volume));
+        screen.ui(() -> {
+            View volume = home.findViewById(R.id.home_volume);
+            View energy = (View) home.getWindow().getDecorView().findViewWithTag("fold:energy").getParent();
+            check(volume.getBottom() <= energy.getTop(), "weekly records precede energy guidance");
+            var config = home.getResources().getConfiguration();
+            if (config.fontScale <= 1f && config.screenWidthDp >= 360 && config.screenHeightDp >= 560) {
+                check(week.getHeight() > 0 && bounds(week).height() == week.getHeight(), "week visible at launch");
+            }
+            return null;
+        });
         TextView date = label(home, LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE", Locale.KOREAN)));
         check(screen.ui(() -> date.getLineCount() == 1), "date fits on one line");
         if ("full".equals(phase)) {

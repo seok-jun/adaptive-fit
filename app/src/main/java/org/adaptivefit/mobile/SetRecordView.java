@@ -22,7 +22,8 @@ public final class SetRecordView extends LinearLayout {
     public SetRecordView(Context context, String label, BigDecimal kg, int count, int partial) {
         super(context);
         Foundation.card(this);
-        Foundation.pad(this, R.dimen.space_small);
+        int space = EntryStyle.dp(context, 12);
+        setPadding(0, space, 0, space);
         if (Build.VERSION.SDK_INT >= 28) setScreenReaderFocusable(true);
         else setFocusable(true);
         TextView status = Foundation.text(context, R.style.FitLabel, false);

@@ -78,19 +78,20 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         page.addView(text(R.style.FitTitle, R.string.energy_title, true));
 
         dateButton = action(R.id.energy_date, R.string.energy_date, false, this::pickDate);
-        Foundation.add(page, dateButton, R.dimen.space_medium);
+        EntryStyle.link(dateButton, R.drawable.entry_calendar);
+        Foundation.add(page, dateButton, R.dimen.space_small);
 
         LinearLayout estimate = column();
         Foundation.card(estimate);
         estimate.addView(text(R.style.FitHeading, R.string.energy_expected, true));
-        resultText = text(R.style.FitHeading, R.string.energy_loading, false);
+        resultText = text(R.style.FitTitle, R.string.energy_loading, false);
         resultText.setId(R.id.energy_result);
         resultText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         Foundation.add(estimate, resultText, R.dimen.space_small);
-        basis = text(R.style.FitBody, 0, false);
+        basis = text(R.style.FitLabel, 0, false);
         basis.setId(R.id.energy_basis);
         Foundation.add(estimate, basis, R.dimen.space_small);
-        Foundation.add(estimate, text(R.style.FitBody, R.string.energy_uncertainty, false),
+        Foundation.add(estimate, text(R.style.FitLabel, R.string.energy_uncertainty, false),
                 R.dimen.space_small);
         settingsButton = action(R.id.energy_open_settings, R.string.energy_open_settings, true, this::openEditor);
         Foundation.add(estimate, settingsButton, R.dimen.space_medium);
@@ -111,7 +112,7 @@ public final class EnergyExpenditureActivity extends AppThemeActivity {
         workoutText = text(R.style.FitBody, R.string.energy_loading, false);
         workoutText.setId(R.id.energy_workout_result);
         Foundation.add(workout, workoutText, R.dimen.space_small);
-        Foundation.add(workout, text(R.style.FitBody, R.string.energy_workout_explanation, false),
+        Foundation.add(workout, text(R.style.FitLabel, R.string.energy_workout_explanation, false),
                 R.dimen.space_small);
         Foundation.add(page, workout, R.dimen.space_medium);
         setContentView(scroll);

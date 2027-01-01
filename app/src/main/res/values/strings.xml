@@ -117,6 +117,8 @@
     <string name="feedback_ongoing">진행 중</string>
     <string name="feedback_empty">이 기간에는 아직 운동 기록이 없어요.</string>
     <string name="feedback_sets">웨이트 %1$d세트 · 전 구간 %2$d회 · 구간 반복 %3$d회</string>
+    <string name="feedback_sets_full">웨이트 %1$d세트 · %2$d회</string>
+    <string name="feedback_exercise_full">%1$s · %2$d세트 · %3$d회 · 운동량 %4$s kg×회</string>
     <string name="feedback_exercise">%1$s · %2$d세트 · 전 구간 %3$d회 · 구간 반복 %4$d회 · 운동량 %5$s kg×회</string>
     <string name="feedback_exercise_change">%1$s · 이전 기간과 비교 · 운동량 %2$s kg×회 · 전 구간 %3$s회 · 구간 반복 %4$s회</string>
     <string name="feedback_load">%1$s kg × %2$d회</string>

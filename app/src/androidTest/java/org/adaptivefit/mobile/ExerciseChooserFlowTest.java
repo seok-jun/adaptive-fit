@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.EditText;
 import android.widget.Spinner;
@@ -93,6 +94,11 @@ public final class ExerciseChooserFlowTest extends Instrumentation {
         check(ui.ui(() -> root(main).findViewWithTag("exercise:숨긴 로우") == null
                 && root(main).findViewWithTag("recent:숨긴 로우") == null), "hidden in chooser");
         capture("thirty");
+        TextView recent = (TextView) tagged(main, "recent:" + LEG);
+        TextView regular = (TextView) tagged(main, "exercise:" + LEG);
+        check(ui.ui(() -> recent.getCompoundDrawablesRelative()[0] != null
+                && regular.getCompoundDrawablesRelative()[0] == null && recent.getText().equals(regular.getText())),
+                "recent marker distinguishes two targets for the same exercise");
         filters();
         if ("beforeRestart".equals(phase)) ui.tap(tagged(main, "filter:등"));
         else if (!"display".equals(phase)) flow();
@@ -174,6 +180,19 @@ public final class ExerciseChooserFlowTest extends Instrumentation {
         ui.tap(main.findViewById(R.id.tab_workout));
         check(items("filter:").isEmpty() && items("exercise:").equals(
                 List.of("등 운동 2", "등 운동 3", "등 운동 4", "등 운동 5", "등 운동 10")), "single group");
+        String longName = "케이블 시티드 로우 뉴트럴 그립";
+        store.registerExercise(longName, ExerciseBodyPart.BACK, BigDecimal.TEN, 10);
+        ui.tap(main.findViewById(R.id.tab_workout));
+        TextView longButton = (TextView) tagged(main, "exercise:" + longName);
+        ui.reveal(longButton);
+        visible(longButton);
+        check(ui.ui(() -> {
+            var layout = longButton.getLayout();
+            int last = layout.getLineCount() - 1;
+            return layout.getLineEnd(last) == longName.length() && layout.getEllipsisCount(last) == 0
+                    && layout.getHeight() <= longButton.getHeight() - longButton.getCompoundPaddingTop()
+                    - longButton.getCompoundPaddingBottom();
+        }), "long exercise name fits");
     }
 
     private void filters() throws Exception {
@@ -198,6 +217,14 @@ public final class ExerciseChooserFlowTest extends Instrumentation {
                 && all.containsAll(List.of(ExerciseCatalog.visibleNames(store.catalog()))), "all exercises");
     }
 
+    private void awaitKeyboard(boolean open) throws Exception {
+        ui.await(() -> ui.ui(() -> {
+            var insets = root(main).getRootWindowInsets();
+            return insets != null && insets.isVisible(WindowInsets.Type.ime()) == open ? true : null;
+        }), open ? "weight keyboard opens" : "keyboard closes before filters");
+        getUiAutomation().waitForIdle(200, 5000);
+    }
+
     private void flow() throws Exception {
         long session = store.openWeight();
         ui.reveal(tagged(main, "exercise:등 운동 9"));
@@ -209,7 +236,10 @@ public final class ExerciseChooserFlowTest extends Instrumentation {
         ui.tap(label(main.getString(R.string.edit_weight, "10")));
         TextView weight = label(main.getString(R.string.weight));
         runOnMainSync(() -> ((EditText) main.findViewById(weight.getLabelFor())).setText("42.5"));
-        ui.tap(label("운동 선택"));
+        // Let the viewport settle on both sides of the keyboard transition before real taps.
+        awaitKeyboard(true);
+        ui.tap(label("종목 변경"));
+        awaitKeyboard(false);
         filter("등", 27, true);
         ui.tap(filter("하체", 2, false));
         ui.tap(filter("전체", 30, false));

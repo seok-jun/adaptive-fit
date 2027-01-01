@@ -4,5 +4,13 @@
         <item name="android:statusBarColor">@color/canvas</item>
         <item name="android:navigationBarColor">@color/canvas</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/active</item>
+        <item name="android:buttonStyle">@style/FitButton</item>
+        <item name="android:radioButtonStyle">@style/FitRadio</item>
+        <item name="android:alertDialogTheme">@style/FitDialog</item>
+        <item name="android:datePickerDialogTheme">@style/FitDialog</item>
+    </style>
+    <style name="FitDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/active</item>
     </style>
 </resources>

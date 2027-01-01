@@ -3,7 +3,7 @@ package org.adaptivefit.mobile;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.widget.TextView;
+import android.view.View;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -63,12 +63,13 @@ final class EnergyComparisonFlowTest {
             absent(home, R.id.energy_balance_difference);
             contains(home, R.id.energy_balance_workout, "저장한 세트 1개 · 완료한 유산소 20분");
 
+            runner.runOnMainSync(() -> HomeFolds.open(home));
             click(home, R.id.home_energy_meal);
             MealActivity meal = runner.screen(MealActivity.class);
-            contains(meal, R.id.meal_list_date, today.toString());
+            contains(meal, R.id.meal_list_date, MealActivity.dayLabel(today));
             contains(meal, R.id.energy_balance_estimate, "오늘 하루 총소모 추정 2650 kcal");
             click(meal, R.id.meal_previous);
-            contains(meal, R.id.meal_list_date, yesterday.toString());
+            contains(meal, R.id.meal_list_date, MealActivity.dayLabel(yesterday));
             contains(meal, R.id.energy_balance_estimate, "하루 총소모 추정 2639 kcal");
             contains(meal, R.id.energy_balance_basis, "설정 적용일 " + yesterday);
             contains(meal, R.id.energy_balance_basis, "체중 측정일 " + measurement);
@@ -77,7 +78,7 @@ final class EnergyComparisonFlowTest {
             absent(meal, R.id.energy_balance_difference);
 
             click(meal, R.id.meal_previous);
-            contains(meal, R.id.meal_list_date, measurement.toString());
+            contains(meal, R.id.meal_list_date, MealActivity.dayLabel(measurement));
             contains(meal, R.id.energy_balance_estimate, "하루 총소모 추정 불가");
             absent(meal, R.id.energy_balance_difference);
 
@@ -87,9 +88,10 @@ final class EnergyComparisonFlowTest {
             contains(home, R.id.energy_balance_intake, "오늘 지금까지 기록한 섭취 2200 kcal");
             absent(home, R.id.energy_balance_difference);
 
+            runner.runOnMainSync(() -> HomeFolds.open(home));
             click(home, R.id.home_energy_meal);
             runner.screen(MealActivity.class);
-            contains(meal, R.id.meal_list_date, today.toString());
+            contains(meal, R.id.meal_list_date, MealActivity.dayLabel(today));
             contains(meal, R.id.meal_day_totals, "열량 2200 kcal");
             click(meal, R.id.meal_mark_complete);
             contains(meal, R.id.energy_balance_difference, "섭취 − 추정 소모 −450 kcal");
@@ -100,6 +102,7 @@ final class EnergyComparisonFlowTest {
             contains(home, R.id.energy_balance_difference, "섭취 − 추정 소모 −450 kcal");
 
             meals.update(meals.day(today).revision(), id, entry(today, "2300", false));
+            runner.runOnMainSync(() -> HomeFolds.open(home));
             click(home, R.id.home_energy_meal);
             runner.screen(MealActivity.class);
             contains(meal, R.id.meal_day_totals, "열량 2300 kcal");
@@ -128,8 +131,8 @@ final class EnergyComparisonFlowTest {
 
     private void contains(Activity activity, int id, String value) throws Exception {
         runner.await(() -> {
-            TextView view = activity.findViewById(id);
-            return view != null && view.getText().toString().contains(value);
+            View view = activity.findViewById(id);
+            return view != null && TabsMyPageFlowTest.lines(view).contains(value);
         }, "displayed " + value);
     }
 

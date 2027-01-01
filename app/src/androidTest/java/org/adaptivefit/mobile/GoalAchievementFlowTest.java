@@ -468,6 +468,10 @@ public final class GoalAchievementFlowTest extends Instrumentation {
         clock.set(date.atTime(12, 0).atZone(zone));
         home = open(new Intent(app, DashboardActivity.class));
         id(home, R.id.home_exercise_reports_slot);
+        ui(() -> {
+            HomeFolds.open((DashboardActivity) home);
+            return null;
+        });
     }
 
     private void openReport(String exercise) throws Exception {

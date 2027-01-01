@@ -81,7 +81,9 @@ final class FeedbackText {
 
     private String performance(FeedbackRepository.Totals totals) {
         StringJoiner lines = new StringJoiner("\n");
-        if (totals.sets() > 0) lines.add(text(R.string.feedback_sets, totals.sets(), totals.full(), totals.partial()));
+        if (totals.sets() > 0) lines.add(totals.partial() == 0
+                ? text(R.string.feedback_sets_full, totals.sets(), totals.full())
+                : text(R.string.feedback_sets, totals.sets(), totals.full(), totals.partial()));
         if (totals.minutes() > 0) lines.add(text(R.string.feedback_duration, totals.minutes()));
         return lines.toString();
     }
@@ -90,7 +92,9 @@ final class FeedbackText {
         StringJoiner lines = new StringJoiner("\n");
         for (Map.Entry<String,FeedbackRepository.Exercise> line : totals.exercises().entrySet()) {
             FeedbackRepository.Exercise e = line.getValue();
-            lines.add(text(R.string.feedback_exercise, line.getKey(), e.sets(), e.full(), e.partial(), number(e.volume())));
+            lines.add(e.partial() == 0
+                    ? text(R.string.feedback_exercise_full, line.getKey(), e.sets(), e.full(), number(e.volume()))
+                    : text(R.string.feedback_exercise, line.getKey(), e.sets(), e.full(), e.partial(), number(e.volume())));
             StringJoiner loads = new StringJoiner(" · ");
             e.repsAtWeight().forEach((kg, reps) -> loads.add(text(R.string.feedback_load, number(kg), reps)));
             lines.add(loads.toString());

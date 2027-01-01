@@ -198,10 +198,17 @@ public final class DailyCoachFlowTest extends Instrumentation {
         check(goals.target(null, yesterday).minutes() == 30, "rewritten goal");
     }
 
+    /** The same button says 종목 변경 once a set of this workout is saved. */
+    private View exercisePicker() {
+        View root = main.getWindow().getDecorView();
+        View picker = findText(root, main.getString(R.string.choose_exercise));
+        return picker != null ? picker : findText(root, main.getString(R.string.finish_change));
+    }
+
     private void choose(String exercise, boolean fromSetPage) throws Exception {
         ui(() -> {
             if (fromSetPage) {
-                View switchExercise = findText(main.getWindow().getDecorView(), main.getString(R.string.choose_exercise));
+                View switchExercise = exercisePicker();
                 check(switchExercise != null && switchExercise.performClick(), "exercise picker is not available");
             }
             View item = findText(main.getWindow().getDecorView(), exercise);
@@ -608,7 +615,7 @@ public final class DailyCoachFlowTest extends Instrumentation {
                 "fixture unexpectedly has a daily target");
         ui(() -> {
             View root = main.getWindow().getDecorView();
-            findText(root, main.getString(R.string.choose_exercise)).performClick();
+            exercisePicker().performClick();
             findText(main.getWindow().getDecorView(), OTHER).performClick();
             return null;
         });

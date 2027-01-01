@@ -130,7 +130,9 @@ final class MealFlowTest {
                 view -> view.getText().toString().endsWith(weightSuffix))));
         EditText weight = TabsMyPageFlowTest.descendant(input, EditText.class, view -> true);
         runner.runOnMainSync(() -> weight.setText("91.25"));
+        runner.awaitWeightKeyboard(weight, true);
         runner.tap(TabsMyPageFlowTest.descendant(input, Switch.class, view -> true));
+        runner.awaitWeightKeyboard(weight, false);
         Spinner partial = TabsMyPageFlowTest.descendant(input, Spinner.class, view -> true);
         runner.runOnMainSync(() -> partial.setSelection(2));
         long session = openWeight();
@@ -334,6 +336,35 @@ final class MealFlowTest {
         awaitDayStatus(meal, R.string.meal_day_in_progress);
         requireDate(meal, R.id.meal_list_date, MOVED);
         assertDailyTotals(meal, false);
+        runner.await(() -> {
+            ViewGroup page = meal.findViewById(R.id.meal_list);
+            if (page == null || page.isLayoutRequested()) return false;
+            int meals = 0;
+            int lastMealBottom = 0;
+            int goalsTop = -1;
+            int energyTop = -1;
+            for (int i = 0; i < page.getChildCount(); i++) {
+                View item = page.getChildAt(i);
+                if (item.getId() == R.id.meal_item) {
+                    View edit = item.findViewById(R.id.meal_edit);
+                    View delete = item.findViewById(R.id.meal_delete);
+                    View nutrition = item.findViewById(R.id.meal_nutrition_saved);
+                    if (edit == null || delete == null || nutrition == null) return false;
+                    int[] position = new int[2];
+                    nutrition.getLocationOnScreen(position);
+                    int nutritionTop = position[1];
+                    for (View action : List.of(edit, delete)) {
+                        action.getLocationOnScreen(position);
+                        if (position[1] + action.getHeight() > nutritionTop) return false;
+                    }
+                    meals++;
+                    lastMealBottom = item.getBottom();
+                }
+                if (item.findViewById(R.id.nutrition_goal_manage) != null) goalsTop = item.getTop();
+                if (item instanceof EnergyComparisonView) energyTop = item.getTop();
+            }
+            return meals == 2 && lastMealBottom > 0 && lastMealBottom <= Math.min(goalsTop, energyTop);
+        }, "meal actions before food details, both meals before goals and energy estimates");
 
         var beforeDraft = store.day(MOVED);
         startEditor(meal);
@@ -458,8 +489,8 @@ final class MealFlowTest {
         String expected = String.join("\n", "열량 0.01 kcal" + coverage, "탄수화물 2.5 g · 부분 합계",
                 "단백질 0 g" + coverage, "지방 미확인");
         require(runner.ui(() -> {
-            var values = (TextView) meal.findViewById(R.id.meal_day_totals);
-            return values != null && expected.contentEquals(values.getText());
+            View values = meal.findViewById(R.id.meal_day_totals);
+            return values != null && expected.equals(TabsMyPageFlowTest.lines(values));
         }), "daily totals round once and distinguish zero, unknown and partial values");
     }
 
@@ -595,7 +626,7 @@ final class MealFlowTest {
     }
 
     private void requireDate(MealActivity meal, int id, LocalDate day) throws Exception {
-        require(runner.ui(() -> day.toString().contentEquals(((TextView) meal.findViewById(id)).getText())),
+        require(runner.ui(() -> MealActivity.dayLabel(day).contentEquals(((TextView) meal.findViewById(id)).getText())),
                 "expected screen date " + day);
     }
 

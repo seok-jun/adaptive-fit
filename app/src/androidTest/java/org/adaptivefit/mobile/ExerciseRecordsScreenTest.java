@@ -313,6 +313,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
             String share = NumberFormat.getPercentInstance(app.getResources().getConfiguration().getLocales().get(0))
                     .format(0.25);
             String lowerName = app.getString(R.string.home_share, app.getString(R.string.chart_lower_label), share);
+            runOnMainSync(() -> HomeFolds.open(dashboard));
             View lower = awaitView(dashboard, root -> root.findViewById(R.id.home_exercise_reports_slot) == reports
                     ? null : namedAction(root, lowerName), "refreshed current lower-body balance target");
             verifyDashboardAction(lower, lowerName);
@@ -846,7 +847,7 @@ public final class ExerciseRecordsScreenTest extends Instrumentation {
     }
 
     private static void scrollToCard(View window, String cardChildTag) {
-        ScrollView scroll = (ScrollView) ((ViewGroup) window).getChildAt(0);
+        ScrollView scroll = TabsMyPageFlowTest.descendant(window, ScrollView.class, view -> true);
         View card = (View) first(window, cardChildTag).getParent();
         scroll.scrollTo(0, card.getTop());
     }

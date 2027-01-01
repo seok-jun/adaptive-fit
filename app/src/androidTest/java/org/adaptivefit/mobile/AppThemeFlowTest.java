@@ -538,7 +538,7 @@ public final class AppThemeFlowTest extends Instrumentation {
     private void assertPalette(Activity activity, boolean dark) throws Exception {
         ui(() -> {
             String name = activity.getClass().getSimpleName();
-            int canvas = dark ? 0xff0f1412 : 0xfff3f5ef;
+            int canvas = dark ? 0xff0f1412 : 0xffffffff;
             int ink = dark ? 0xffe8efea : 0xff152b22;
             int muted = dark ? 0xff9db0a6 : 0xff465c50;
             check(DarkThemeResourcesTest.isDark(activity) == dark, name + " effective night");

@@ -107,7 +107,7 @@ public final class SessionSetFlowTest extends Instrumentation {
     }
 
     private void choose(String exercise) throws Exception {
-        click(label(app.getString(R.string.choose_exercise)));
+        click(label(app.getString(R.string.finish_change)));
         click(label(exercise));
     }
 
@@ -170,7 +170,7 @@ public final class SessionSetFlowTest extends Instrumentation {
         Activity page = launch(FeedbackActivity.class, screen.ui(() -> root().findViewWithTag(tag)));
         String actual = screen.ui(() -> ((TextView) page.getWindow().getDecorView()
                 .findViewWithTag("feedback_body")).getText().toString());
-        check(actual.contains(app.getString(R.string.feedback_sets, sets, reps, 0)), "summary " + actual);
+        check(actual.contains(app.getString(R.string.feedback_sets_full, sets, reps)), "summary " + actual);
         screen.record(tag + " total sets=" + sets + " reps=" + reps);
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         focus(main);

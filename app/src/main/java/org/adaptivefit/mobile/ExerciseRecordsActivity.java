@@ -171,6 +171,8 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
         if (Build.VERSION.SDK_INT < 33) back();
     }
 
+    @Override protected void goBack() { back(); }
+
     private void back() {
         if (exercise == null || data == null) {
             finish();
@@ -294,9 +296,11 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
         column.setOrientation(LinearLayout.VERTICAL);
         Foundation.pad(column, R.dimen.page_margin);
         scroll.addView(column);
-        action(column, exercise == null ? R.string.records_back : R.string.records_list_back, "records_back", this::back);
         label(column, R.style.FitTitle, getString(title), "records_title");
         setContentView(scroll);
+        View back = findViewById(R.id.screen_back);
+        back.setTag("records_back");
+        back.setContentDescription(getString(exercise == null ? R.string.screen_back : R.string.records_list_back));
         Foundation.applySystemBars(getWindow(), scroll, true);
     }
 
@@ -378,7 +382,10 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
                         exercise = item.name;
                         renderAt(0);
                     });
-            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            EntryStyle.link(row, 0);
+            row.setBackground(null);
+            row.setPadding(0, 0, 0, 0);
+            emphasize(row, item.name.length());
             row.setContentDescription(getString(R.string.records_row_summary, item.name, date,
                     setSummary(item.latestSession, true)));
             card.addView(row);
@@ -501,8 +508,9 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
             if (!row.sets().isEmpty()) title += "\n" + setSummary(row.sets(), false);
             Button button = button(title, row.evidence() ? "records_evidence_session" : "records_session",
                     () -> openDaySummary(row.date()));
-            button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            Foundation.add(sessions, button, R.dimen.space_small);
+            EntryStyle.link(button, 0);
+            emphasize(button, title.contains("\n") ? title.indexOf('\n') : title.length());
+            sessions.addView(button, new LinearLayout.LayoutParams(-1, -2));
             if (row.evidence()) {
                 String description = getString(R.string.records_evidence);
                 button.setContentDescription(title + " · " + description);
@@ -668,6 +676,7 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
     private LinearLayout controls(LinearLayout parent, boolean fillViewport) {
         HorizontalScrollView choices = new HorizontalScrollView(this);
         choices.setFillViewport(fillViewport);
+        choices.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(this);
         choices.addView(row);
         Foundation.add(parent, choices, R.dimen.space_small);
@@ -677,16 +686,16 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
     private Button choice(LinearLayout parent, String title, String tag, boolean selected,
                           ExerciseBodyPart part, Runnable action) {
         Button button = button(title, tag, action);
-        button.setSelected(selected);
+        EntryStyle.choice(button, selected);
         if (part != null) {
-            GradientDrawable chip = new GradientDrawable();
-            chip.setCornerRadius(Foundation.size(this, R.dimen.radius_control));
-            chip.setColor(getColor(part.colorResource));
-            if (selected) chip.setStroke(dp(3), getColor(R.color.ink));
-            button.setBackground(chip);
-            button.setTextColor(getColor(part.textColorResource));
-        } else if (selected) {
-            Foundation.repAction(button, true);
+            // The dot repeats the color this body part has in the charts.
+            GradientDrawable dot = new GradientDrawable();
+            dot.setCornerRadius(dp(5));
+            dot.setColor(getColor(part.colorResource));
+            if (selected) dot.setStroke(dp(1), getColor(R.color.on_active));
+            dot.setBounds(0, 0, dp(10), dp(10));
+            button.setCompoundDrawablePadding(dp(6));
+            button.setCompoundDrawablesRelative(dot, null, null, null);
         }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.setMarginEnd(dp(8));
@@ -695,7 +704,23 @@ public final class ExerciseRecordsActivity extends AppThemeActivity {
     }
 
     private void action(LinearLayout parent, int title, String tag, Runnable run) {
-        Foundation.add(parent, button(getString(title), tag, run), R.dimen.space_small);
+        Button button = button(getString(title), tag, run);
+        EntryStyle.quiet(button);
+        Foundation.add(parent, button, R.dimen.space_small);
+    }
+
+    /** The first line names the entry. The rest is supporting detail. */
+    private void emphasize(Button row, int end) {
+        SpannableString text = new SpannableString(row.getText());
+        text.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (end < text.length()) {
+            text.setSpan(new ForegroundColorSpan(getColor(R.color.muted)), end, text.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new android.text.style.RelativeSizeSpan(0.88f), end, text.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        row.setText(text);
     }
 
     private Button button(String title, String tag, Runnable run) {

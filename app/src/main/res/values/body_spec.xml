@@ -2,7 +2,6 @@
 <resources>
     <string name="body_title">신체 기록</string>
     <string name="body_detail">신체 기록 상세</string>
-    <string name="body_open_detail">신체 기록 상세 보기</string>
     <string name="body_weight">체중</string>
     <string name="body_empty">체중을 기록하면 변화를 볼 수 있어요.</string>
     <string name="body_loading">신체 기록을 불러오는 중</string>
@@ -14,11 +13,10 @@
     <string name="body_cm">%1$s cm</string>
     <string name="body_weight_amount">%1$s kg</string>
     <string name="body_percent">%1$s%%</string>
-    <string name="body_height_value">키 %1$s</string>
-    <string name="body_bmi_value">BMI %1$s</string>
-    <string name="body_fat_value">체지방률 %1$s</string>
-    <string name="body_muscle_value">골격근량 %1$s</string>
-    <string name="body_goal_value">목표 체중 %1$s</string>
+    <string name="body_height">키</string>
+    <string name="body_bmi">BMI</string>
+    <string name="body_goal">목표 체중</string>
+    <string name="body_measured">%1$s 측정</string>
     <string name="body_remaining">목표까지 %1$s</string>
     <string name="body_recent_a11y">최근 체중 %1$s kg</string>
     <string name="body_month_down">30일간 %1$s kg 감소</string>
@@ -44,7 +42,6 @@
     <item type="id" name="body_latest"/>
     <item type="id" name="body_date"/>
     <item type="id" name="body_month_change"/>
-    <item type="id" name="body_open_detail"/>
     <item type="id" name="body_remaining"/>
     <item type="id" name="body_height"/>
     <item type="id" name="body_bmi"/>
