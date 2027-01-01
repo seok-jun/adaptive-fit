@@ -60,7 +60,8 @@ final class MealStore extends SQLiteOpenHelper {
 
     MealStore(Context context, String name) {
         super(context, name, null, VERSION, KEEP_DATABASE);
-        file = context.getDatabasePath(name);
+        // Context.getDatabasePath() can create the databases directory even for a path lookup.
+        file = new File(context.getDataDir(), "databases/" + name);
     }
 
     @Override public void onConfigure(SQLiteDatabase db) {
