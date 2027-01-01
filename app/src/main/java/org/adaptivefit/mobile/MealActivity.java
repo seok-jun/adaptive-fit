@@ -687,22 +687,42 @@ public final class MealActivity extends AppThemeActivity {
     }
 
     private void listing(LinearLayout page) {
-        title(page, R.string.meal_title);
+        boolean compact = getResources().getConfiguration().fontScale <= 1.2f
+                && getResources().getConfiguration().screenWidthDp >= 360;
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.setBaselineAligned(false);
+        TextView heading = Foundation.text(this, R.style.FitTitle, true);
+        heading.setText(R.string.meal_title);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        Button today = button(R.id.meal_today, getString(R.string.meal_today), false,
+                !busy() && screen.unchecked == null, () -> navigate(LocalDate.now()));
+        today.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        if (compact) EntryStyle.symbols(today, R.drawable.entry_calendar, 0, R.color.active);
+        header.addView(today);
+        page.addView(header);
+
         LinearLayout dates = new LinearLayout(this);
         dates.setBaselineAligned(false);
+        int touch = Foundation.size(this, R.dimen.touch);
         Button previous = button(R.id.meal_previous, "‹", false, !busy() && screen.unchecked == null,
                 () -> navigate(screen.day.minusDays(1)));
         previous.setContentDescription(getString(R.string.meal_previous));
-        dates.addView(previous, new LinearLayout.LayoutParams(-2, -2));
+        previous.setTextSize(24);
+        dates.addView(previous, new LinearLayout.LayoutParams(touch, -1));
         Button date = dateButton(R.id.meal_list_date, screen.day, !busy() && screen.unchecked == null, this::navigate);
-        dates.addView(date, new LinearLayout.LayoutParams(0, -2, 1));
+        date.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        date.setTextSize(16);
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -1, 1);
+        middle.setMarginStart(EntryStyle.dp(this, 6));
+        middle.setMarginEnd(EntryStyle.dp(this, 6));
+        dates.addView(date, middle);
         Button next = button(R.id.meal_next, "›", false, !busy() && screen.unchecked == null,
                 () -> navigate(screen.day.plusDays(1)));
         next.setContentDescription(getString(R.string.meal_next));
-        dates.addView(next, new LinearLayout.LayoutParams(-2, -2));
+        next.setTextSize(24);
+        dates.addView(next, new LinearLayout.LayoutParams(touch, -1));
         add(page, dates);
-        action(page, R.id.meal_today, R.string.meal_today, false, !busy() && screen.unchecked == null,
-                () -> navigate(LocalDate.now()));
         status(page);
 
         if (screen.draft != null) {
@@ -716,38 +736,89 @@ public final class MealActivity extends AppThemeActivity {
             action(card, R.id.meal_cancel, R.string.meal_cancel, false, !busy(), this::cancelDraft);
         } else {
             boolean ready = screen.listing != null && !busy() && screen.unchecked == null;
-            action(page, R.id.meal_add, R.string.meal_add, true, ready, () -> openEditor(null, false));
-            TextView recentStatus = label(page, "");
+            Button create = button(R.id.meal_add, getString(R.string.meal_add), true, ready,
+                    () -> openEditor(null, false));
+            create.setTextSize(16);
+            create.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            EntryStyle.symbols(create, R.drawable.ic_tab_add, 0, R.color.on_active);
+            TextView recentStatus = Foundation.text(this, R.style.FitBody, false);
             recentStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             setNutritionText(recentStatus, "");
             int generation = viewGeneration;
-            action(page, R.id.meal_recent, R.string.meal_recent, false, ready,
+            Button copy = button(R.id.meal_recent, getString(R.string.meal_recent), false, ready,
                     () -> chooseRecentMeal(recentStatus, generation));
+            EntryStyle.symbols(copy, R.drawable.entry_copy, 0, R.color.ink);
+            actionPair(page, create, copy, compact);
+            add(page, recentStatus);
         }
         MealLog.Day snapshot = screen.listing;
         MealIntake intake = snapshot != null && screen.day.equals(snapshot.day()) ? MealIntake.from(snapshot) : null;
-        if (intake != null) dailySummary(page, snapshot, intake);
+        if (intake != null) {
+            dailySummary(page, snapshot, intake, compact);
+            savedMeals(page, snapshot, compact);
+        }
         nutritionGoalSummary(page, intake);
         if (intake == null) return;
         EnergyComparisonView comparison = new EnergyComparisonView(this, false);
         comparison.bind(new EnergyComparison(intake, screen.expenditure), snapshot.day().equals(LocalDate.now()));
         add(page, comparison);
+    }
+
+    private void actionPair(LinearLayout page, Button first, Button second, boolean compact) {
+        if (!compact) {
+            add(page, first);
+            add(page, second);
+            return;
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setBaselineAligned(false);
+        row.addView(first, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -1, 1);
+        right.setMarginStart(Foundation.size(this, R.dimen.space_small));
+        row.addView(second, right);
+        add(page, row);
+    }
+
+    private void savedMeals(LinearLayout page, MealLog.Day snapshot, boolean compact) {
         for (Meal meal : snapshot.meals()) {
             LinearLayout card = card(page);
             card.setId(R.id.meal_item);
             TextView slot = Foundation.text(this, R.style.FitHeading, true);
             slot.setText(slotLabel(meal.entry().slot()));
-            add(card, slot);
-            for (Food food : meal.entry().foods()) {
-                label(card, foodTitle(food));
-                label(card, savedNutrition(food)).setId(R.id.meal_nutrition_saved);
-            }
             boolean enabled = screen.draft == null && !busy() && screen.unchecked == null;
-            Button edit = action(card, R.id.meal_edit, R.string.meal_edit, false, enabled, () -> openEditor(meal, false));
-            Button delete = action(card, R.id.meal_delete, R.string.meal_delete, false, enabled, () -> confirmDelete(meal));
+            Button edit = button(R.id.meal_edit, getString(R.string.meal_edit), false, enabled,
+                    () -> openEditor(meal, false));
+            Button delete = button(R.id.meal_delete, getString(R.string.meal_delete), false, enabled,
+                    () -> confirmDelete(meal));
+            if (enabled) delete.setTextColor(getColor(R.color.error));
+            EntryStyle.symbols(edit, R.drawable.entry_edit, 0, R.color.ink);
             String foodNames = TextUtils.join(", ", meal.entry().foods().stream().map(Food::name).toArray());
             edit.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, edit.getText()));
             delete.setContentDescription(getString(R.string.meal_item_action, slot.getText(), foodNames, delete.getText()));
+            if (compact) {
+                LinearLayout header = new LinearLayout(this);
+                header.setBaselineAligned(false);
+                header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                header.addView(slot, new LinearLayout.LayoutParams(0, -2, 1));
+                header.addView(edit);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+                params.setMarginStart(Foundation.size(this, R.dimen.space_small));
+                header.addView(delete, params);
+                card.addView(header);
+            } else {
+                card.addView(slot);
+                add(card, edit);
+                add(card, delete);
+            }
+            for (Food food : meal.entry().foods()) {
+                TextView name = label(card, foodTitle(food));
+                name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                TextView nutrition = Foundation.text(this, R.style.FitLabel, false);
+                nutrition.setId(R.id.meal_nutrition_saved);
+                nutrition.setText(savedNutrition(food));
+                nutrition.setLineSpacing(EntryStyle.dp(this, 2), 1);
+                add(card, nutrition);
+            }
         }
     }
 
@@ -795,11 +866,13 @@ public final class MealActivity extends AppThemeActivity {
                 () -> startActivity(NutritionGoalActivity.forDay(this, screen.day)));
     }
 
-    private void dailySummary(LinearLayout page, MealLog.Day snapshot, MealIntake intake) {
+    private void dailySummary(LinearLayout page, MealLog.Day snapshot, MealIntake intake, boolean compact) {
         LinearLayout summary = card(page);
+        EntryStyle.highlight(summary);
         TextView heading = Foundation.text(this, R.style.FitHeading, true);
         heading.setText(R.string.meal_day_summary);
-        add(summary, heading);
+        EntryStyle.symbols(heading, R.drawable.ic_tab_meal, 0, R.color.active);
+        summary.addView(heading);
         boolean empty = snapshot.meals().isEmpty();
         boolean complete = snapshot.completion() == DayCompletion.COMPLETE;
         int status = empty ? R.string.meal_day_unrecorded
@@ -812,13 +885,18 @@ public final class MealActivity extends AppThemeActivity {
                 intakeValue(intake, Nutrient.CARBOHYDRATE, R.string.meal_nutrition_carbohydrate, "g"),
                 intakeValue(intake, Nutrient.PROTEIN, R.string.meal_nutrition_protein, "g"),
                 intakeValue(intake, Nutrient.FAT, R.string.meal_nutrition_fat, "g")));
-        label(summary, totals).setId(R.id.meal_day_totals);
-        action(summary, R.id.meal_day_details, R.string.meal_day_details, false, !busy(),
+        TextView amounts = label(summary, totals);
+        amounts.setId(R.id.meal_day_totals);
+        amounts.setLineSpacing(EntryStyle.dp(this, 3), 1);
+        Button details = button(R.id.meal_day_details, getString(R.string.meal_day_details), false, !busy(),
                 () -> showIntakeDetails(intake));
-        if (!complete) {
+        if (complete) {
+            add(summary, details);
+        } else {
             boolean enabled = screen.draft == null && !busy() && screen.unchecked == null && !screen.readFailed;
-            action(summary, R.id.meal_mark_complete, R.string.meal_mark_complete, false, enabled,
-                    () -> completeDay(snapshot));
+            Button finish = button(R.id.meal_mark_complete, getString(R.string.meal_mark_complete),
+                    false, enabled, () -> completeDay(snapshot));
+            actionPair(summary, details, finish, compact);
         }
     }
 

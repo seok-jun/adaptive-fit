@@ -1,0 +1,6 @@
+<resources>
+    <color name="entry_start">#213F35</color>
+    <color name="entry_end">#194F3E</color>
+    <color name="entry_tint">#203B33</color>
+    <color name="entry_line">#374B42</color>
+</resources>
